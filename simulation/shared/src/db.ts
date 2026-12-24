@@ -1,0 +1,70 @@
+import pg from 'pg';
+import type { Pool as PgPool, PoolClient, QueryResult, QueryResultRow } from 'pg';
+
+const { Pool } = pg;
+
+export interface Queryable {
+  query<R extends QueryResultRow = QueryResultRow>(
+    text: string,
+    values?: unknown[]
+  ): Promise<QueryResult<R>>;
+}
+
+export interface SimDb extends Queryable {
+  connect(): Promise<SimDbClient>;
+  end(): Promise<void>;
+}
+
+export interface SimDbClient extends Queryable {
+  release(): void;
+}
+
+export function createSimPool(connectionString = process.env.DATABASE_URL_SIMULATION): PgPool {
+  if (!connectionString) {
+    throw new Error('DATABASE_URL_SIMULATION is required for simulation database access');
+  }
+
+  const pool = new Pool({
+    connectionString,
+    max: 10,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 5_000
+  });
+
+  pool.on('connect', (client: PoolClient) => {
+    void client.query('SET search_path TO simulation');
+  });
+
+  return pool;
+}
+
+export async function checkDbReady(db: Queryable): Promise<boolean> {
+  try {
+    await db.query('SELECT 1');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function withTransaction<T>(
+  db: SimDb,
+  fn: (client: SimDbClient) => Promise<T>
+): Promise<T> {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // ignore rollback errors
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
+}

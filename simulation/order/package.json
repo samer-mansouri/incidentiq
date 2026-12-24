@@ -1,0 +1,23 @@
+{
+  "name": "@incidentiq/sim-order",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test dist/test/*.test.js",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@incidentiq/sim-shared": "workspace:*",
+    "pg": "8.13.1"
+  },
+  "devDependencies": {
+    "@incidentiq/sim-inventory": "workspace:*",
+    "@incidentiq/sim-payment": "workspace:*",
+    "@types/node": "22.10.2",
+    "@types/pg": "8.11.10",
+    "typescript": "5.7.2"
+  }
+}
