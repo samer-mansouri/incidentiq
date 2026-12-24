@@ -26,6 +26,8 @@ const REQUIRED_SCOPES = new Set([
   'chunks:search',
   'internal:read',
   'investigations:execute',
+  'investigations:context:read',
+  'knowledge:search',
   '*',
 ]);
 

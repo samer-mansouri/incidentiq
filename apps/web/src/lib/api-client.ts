@@ -442,11 +442,57 @@ export class ApiClient {
   }
 
   // Investigations
+  private normalizeInvestigationRun(raw: unknown): InvestigationRun {
+    const rec = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const findings =
+      rec.findings && typeof rec.findings === "object"
+        ? (rec.findings as Record<string, unknown>)
+        : null;
+    const rawStatus =
+      typeof rec.status === "string"
+        ? rec.status
+        : typeof rec.state === "string"
+          ? rec.state
+          : "UNKNOWN";
+    const status = rawStatus === "SUCCEEDED" ? "COMPLETED" : rawStatus;
+    const result =
+      (rec.result as InvestigationRun["result"]) ??
+      (findings?.structured_output as InvestigationRun["result"]) ??
+      null;
+    return {
+      ...(rec as unknown as InvestigationRun),
+      status,
+      current_stage:
+        typeof rec.current_stage === "string"
+          ? rec.current_stage
+          : typeof rec.stage === "string"
+            ? rec.stage
+            : null,
+      result,
+    };
+  }
+
   async listIncidentInvestigations(incidentId: string): Promise<InvestigationRun[]> {
     const data = await this.request<unknown>(
       `/incidents/${encodeURIComponent(incidentId)}/investigations`
     );
-    return normalizeCollection<InvestigationRun>(data);
+    const runs = normalizeCollection<unknown>(data).map((item) =>
+      this.normalizeInvestigationRun(item)
+    );
+    const latest = runs[0];
+    if (
+      latest &&
+      !latest.result &&
+      latest.status !== "QUEUED" &&
+      latest.status !== "RUNNING"
+    ) {
+      try {
+        runs[0] = await this.getInvestigation(latest.id);
+      } catch {
+        // Keep summary run if detail fetch fails
+      }
+    }
+    return runs;
   }
 
   async triggerInvestigation(
@@ -457,7 +503,7 @@ export class ApiClient {
     if (options?.idempotencyKey) {
       headers["Idempotency-Key"] = options.idempotencyKey;
     }
-    return this.request<InvestigationRun>(
+    const raw = await this.request<unknown>(
       `/incidents/${encodeURIComponent(incidentId)}/investigations`,
       {
         method: "POST",
@@ -465,24 +511,28 @@ export class ApiClient {
         body: JSON.stringify({ force: Boolean(options?.force) }),
       }
     );
+    return this.normalizeInvestigationRun(raw);
   }
 
   async getInvestigation(runId: string): Promise<InvestigationRun> {
-    return this.request<InvestigationRun>(`/investigations/${encodeURIComponent(runId)}`);
+    const raw = await this.request<unknown>(`/investigations/${encodeURIComponent(runId)}`);
+    return this.normalizeInvestigationRun(raw);
   }
 
   async cancelInvestigation(runId: string): Promise<InvestigationRun> {
-    return this.request<InvestigationRun>(
+    const raw = await this.request<unknown>(
       `/investigations/${encodeURIComponent(runId)}/cancel`,
       { method: "POST" }
     );
+    return this.normalizeInvestigationRun(raw);
   }
 
   async retryInvestigation(runId: string): Promise<InvestigationRun> {
-    return this.request<InvestigationRun>(
+    const raw = await this.request<unknown>(
       `/investigations/${encodeURIComponent(runId)}/retry`,
       { method: "POST" }
     );
+    return this.normalizeInvestigationRun(raw);
   }
 
   async askIncidentQuestion(
