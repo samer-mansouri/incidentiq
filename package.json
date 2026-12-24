@@ -13,7 +13,7 @@
     "contracts:validate:ts": "pnpm --filter @incidentiq/contracts validate:ts",
     "typecheck": "pnpm --filter \"./simulation/*\" build && pnpm -r --if-present typecheck",
     "lint": "pnpm -r --if-present lint",
-    "test": "pnpm -r --if-present test",
+    "test": "pnpm --filter \"./simulation/*\" build && pnpm -r --if-present test",
     "check:hygiene": "bash infrastructure/scripts/check-hygiene.sh"
   }
 }
