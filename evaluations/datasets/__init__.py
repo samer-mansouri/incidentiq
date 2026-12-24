@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 DATASETS_DIR = Path(__file__).resolve().parent
-REQUIRED_SCENARIO_IDS = frozenset({"S00", "S01", "S09", "S10"})
+REQUIRED_SCENARIO_IDS = frozenset({"S00", "S01", "S02", "S03", "S04", "S05", "S09", "S10"})
 GROUND_TRUTH_KEYS = frozenset(
     {
         "ground_truth",
@@ -98,6 +98,24 @@ def validate_dataset_payload(payload: dict[str, Any]) -> None:
     missing = REQUIRED_SCENARIO_IDS - seen_scenario_types
     if missing:
         raise ValueError(f"Dataset missing required scenario types: {sorted(missing)}")
+
+
+def validate_disjoint_splits(
+    dev_dataset: EvaluationDataset,
+    held_out_dataset: EvaluationDataset,
+) -> None:
+    """Ensure dev and held-out splits have strictly disjoint case IDs and seeds."""
+    dev_ids = {s.case_id for s in dev_dataset.scenarios}
+    held_ids = {s.case_id for s in held_out_dataset.scenarios}
+    overlap_ids = dev_ids.intersection(held_ids)
+    if overlap_ids:
+        raise ValueError(f"Overlapping case_ids between splits: {sorted(overlap_ids)}")
+
+    dev_seeds = {s.seed for s in dev_dataset.scenarios}
+    held_seeds = {s.seed for s in held_out_dataset.scenarios}
+    overlap_seeds = dev_seeds.intersection(held_seeds)
+    if overlap_seeds:
+        raise ValueError(f"Overlapping seeds between splits: {sorted(overlap_seeds)}")
 
 
 def load_dataset(name_or_path: str | Path) -> EvaluationDataset:

@@ -55,6 +55,7 @@ def run_evaluation(
     provider_mode: str = "fixture",
     mode: str = "plumbing",
     output_path: str | Path | None = None,
+    markdown_output_path: str | Path | None = None,
     controller_url: str = "http://127.0.0.1:4100",
     api_url: str = "http://127.0.0.1:4000",
     ai_engine_url: str = "http://127.0.0.1:5000",
@@ -187,6 +188,7 @@ def run_evaluation(
             evaluation_result=evaluation_result,
             retrieval_comparison=retrieval_comparison,
             cost_report=scored["cost_report"],
+            markdown_output_path=markdown_output_path,
         )
 
     return {
@@ -217,6 +219,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         default="evaluations/results/fixture-plumbing-dev.json",
         help="Output JSON report path",
     )
+    parser.add_argument(
+        "--markdown-output",
+        default=None,
+        help="Optional output Markdown report path",
+    )
     parser.add_argument("--controller-url", default="http://127.0.0.1:4100")
     parser.add_argument("--api-url", default="http://127.0.0.1:4000")
     parser.add_argument("--ai-engine-url", default="http://127.0.0.1:5000")
@@ -229,6 +236,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         provider_mode=args.provider_mode,
         mode=args.mode,
         output_path=args.output,
+        markdown_output_path=args.markdown_output,
         controller_url=args.controller_url,
         api_url=args.api_url,
         ai_engine_url=args.ai_engine_url,

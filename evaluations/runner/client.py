@@ -17,14 +17,14 @@ from evaluations.runner.ground_truth import (
 from evaluations.scorers.metrics import ScenarioObservation
 
 
-def _http_json(
+def _http_json_with_headers(
     url: str,
     *,
     method: str = "GET",
     payload: dict[str, Any] | None = None,
     headers: dict[str, str] | None = None,
     timeout_seconds: float = 30.0,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], dict[str, str]]:
     req_headers = {"Accept": "application/json", **(headers or {})}
     data: bytes | None = None
     if payload is not None:
@@ -34,7 +34,22 @@ def _http_json(
 
     req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
     with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+        return json.loads(resp.read().decode("utf-8")), resp_headers
+
+
+def _http_json(
+    url: str,
+    *,
+    method: str = "GET",
+    payload: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+    timeout_seconds: float = 30.0,
+) -> dict[str, Any]:
+    body, _ = _http_json_with_headers(
+        url, method=method, payload=payload, headers=headers, timeout_seconds=timeout_seconds
+    )
+    return body
 
 
 def _build_plumbing_evidence_registry(case: ScenarioCase) -> list[dict[str, Any]]:
@@ -159,13 +174,16 @@ def run_plumbing_scenario(
     response = _build_plumbing_investigation_response(case, evidence_registry)
     elapsed_ms = round((time.perf_counter() - start) * 1000.0, 3)
 
-    # In plumbing mode, detection reflects whether a sustained fault (>10s) was injected in input.
+    # In plumbing mode, detection reflects whether a sustained fault (>=15s) was injected in input.
     fault_req = case.input_data.get("fault_request") or {}
     fault_dur = int(fault_req.get("duration_seconds") or 0)
+    sustained_scenarios = {"S01", "S02", "S03", "S04", "S05"}
     detected_incident = (
-        case.scenario_id == "S01"
+        case.scenario_id in sustained_scenarios
         or (fault_req.get("scenario_id") not in (None, "S00") and fault_dur >= 15)
     )
+    detection_time_ms = 1200.0 if detected_incident else None
+    recovery_time_ms = float(fault_dur * 1000) if detected_incident and fault_dur > 0 else None
 
     gt = case.ground_truth
     return ScenarioObservation(
@@ -181,9 +199,15 @@ def run_plumbing_scenario(
         retrieved_doc_ids=retrieved_doc_ids,
         investigation_response=response,
         latency_ms=elapsed_ms,
+        detection_time_ms=detection_time_ms,
+        recovery_time_ms=recovery_time_ms,
         input_tokens=0,
         output_tokens=0,
+        embedding_tokens=0,
+        token_source="fixture_zero_tokens",
         cost_usd=0.0,
+        generation_cost_usd=0.0,
+        embedding_cost_usd=0.0,
         cost_source="fixture_zero_cost",
         notes="fixture-mode plumbing verification only (not model accuracy)",
     )
@@ -247,6 +271,7 @@ def run_live_scenario(
     detected_incident = len(incidents) > 0
 
     ai_resp: dict[str, Any] | None = None
+    ai_headers: dict[str, str] = {}
     if incidents:
         target_inc = incidents[0]
         ai_req = {
@@ -260,7 +285,7 @@ def run_live_scenario(
                 "prompt_version": "v1",
             },
         }
-        ai_resp = _http_json(
+        ai_resp, ai_headers = _http_json_with_headers(
             f"{ai_engine_url.rstrip('/')}/internal/v1/investigations/execute",
             method="POST",
             payload=ai_req,
@@ -274,6 +299,18 @@ def run_live_scenario(
         headers=ctrl_headers,
     )
     elapsed_ms = round((time.perf_counter() - start) * 1000.0, 3)
+
+    in_tok: int | None = 0 if provider_mode == "fixture" else None
+    out_tok: int | None = 0 if provider_mode == "fixture" else None
+    emb_tok: int | None = 0 if provider_mode == "fixture" else None
+    token_source = "fixture_zero_tokens" if provider_mode == "fixture" else "unknown"
+    if provider_mode != "fixture" and ai_headers:
+        raw_in = ai_headers.get("x-ai-input-tokens")
+        raw_out = ai_headers.get("x-ai-output-tokens")
+        if raw_in is not None and raw_out is not None and raw_in.isdigit() and raw_out.isdigit():
+            in_tok = int(raw_in)
+            out_tok = int(raw_out)
+            token_source = "reported" if emb_tok is not None else "unknown"
 
     gt = case.ground_truth
     return ScenarioObservation(
@@ -289,9 +326,13 @@ def run_live_scenario(
         retrieved_doc_ids=(),
         investigation_response=ai_resp,
         latency_ms=elapsed_ms,
-        input_tokens=0 if provider_mode == "fixture" else None,
-        output_tokens=0 if provider_mode == "fixture" else None,
+        input_tokens=in_tok,
+        output_tokens=out_tok,
+        embedding_tokens=emb_tok,
+        token_source=token_source,
         cost_usd=0.0 if provider_mode == "fixture" else None,
+        generation_cost_usd=0.0 if provider_mode == "fixture" else None,
+        embedding_cost_usd=0.0 if provider_mode == "fixture" else None,
         cost_source="fixture_zero_cost" if provider_mode == "fixture" else "unknown",
         notes=f"live run sim_run_id={sim_run_id}",
     )

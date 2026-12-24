@@ -1,7 +1,7 @@
 {
-  "dataset_version": "held-out-v1.0.0",
+  "dataset_version": "held-out-v2.0.0",
   "split": "held_out",
-  "description": "Held-out evaluation dataset with disjoint seeds and scenarios covering S00, S01, S09, and S10.",
+  "description": "Held-out evaluation dataset with strictly disjoint seeds and cases covering all 8 MVP scenarios (S00, S01, S02, S03, S04, S05, S09, S10).",
   "scenarios": [
     {
       "case_id": "heldout-s00-healthy-01",
@@ -12,12 +12,7 @@
           "target_rps": 14,
           "duration_seconds": 40,
           "warmup_seconds": 5,
-          "mix": {
-            "browse": 0.35,
-            "auth": 0.25,
-            "checkout": 0.25,
-            "order_lookup": 0.15
-          }
+          "mix": { "browse": 0.35, "auth": 0.25, "checkout": 0.25, "order_lookup": 0.15 }
         },
         "fault_request": {
           "scenario_id": "S00",
@@ -41,28 +36,53 @@
       }
     },
     {
+      "case_id": "heldout-s00-healthy-02",
+      "scenario_id": "S00",
+      "seed": 2002,
+      "input": {
+        "workload_config": {
+          "target_rps": 8,
+          "duration_seconds": 30,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.4, "auth": 0.2, "checkout": 0.25, "order_lookup": 0.15 }
+        },
+        "fault_request": {
+          "scenario_id": "S00",
+          "service": "inventory",
+          "duration_seconds": 30,
+          "parameters": {}
+        },
+        "query": "Verify healthy product catalog reads and stock reservations with zero fault injection",
+        "service_hint": null,
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": false,
+        "expected_cause_category": null,
+        "expected_origin_service": null,
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md"
+        ]
+      }
+    },
+    {
       "case_id": "heldout-s01-payment-outage-01",
       "scenario_id": "S01",
-      "seed": 2002,
+      "seed": 2011,
       "input": {
         "workload_config": {
           "target_rps": 15,
           "duration_seconds": 75,
           "warmup_seconds": 10,
-          "mix": {
-            "browse": 0.2,
-            "auth": 0.15,
-            "checkout": 0.5,
-            "order_lookup": 0.15
-          }
+          "mix": { "browse": 0.2, "auth": 0.15, "checkout": 0.5, "order_lookup": 0.15 }
         },
         "fault_request": {
           "scenario_id": "S01",
           "service": "payment",
           "duration_seconds": 75,
-          "parameters": {
-            "status_code": 503
-          }
+          "parameters": { "status_code": 503 }
         },
         "query": "Sustained checkout 503 failures and inventory reservation rollbacks across orders",
         "service_hint": "order",
@@ -81,29 +101,310 @@
       }
     },
     {
+      "case_id": "heldout-s01-payment-outage-02",
+      "scenario_id": "S01",
+      "seed": 2012,
+      "input": {
+        "workload_config": {
+          "target_rps": 11,
+          "duration_seconds": 65,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.25, "auth": 0.15, "checkout": 0.45, "order_lookup": 0.15 }
+        },
+        "fault_request": {
+          "scenario_id": "S01",
+          "service": "payment",
+          "duration_seconds": 65,
+          "parameters": { "status_code": 503, "error_rate": 0.9 }
+        },
+        "query": "High rate of 5xx errors from PAYMENT_URL causing sim-order checkout compensations",
+        "service_hint": "payment",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "dependency_outage",
+        "expected_origin_service": "payment",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md"
+        ]
+      }
+    },
+    {
+      "case_id": "heldout-s02-latency-cascade-01",
+      "scenario_id": "S02",
+      "seed": 2021,
+      "input": {
+        "workload_config": {
+          "target_rps": 13,
+          "duration_seconds": 70,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.2, "auth": 0.15, "checkout": 0.5, "order_lookup": 0.15 }
+        },
+        "fault_request": {
+          "scenario_id": "S02",
+          "service": "payment",
+          "duration_seconds": 70,
+          "parameters": { "mode": "latency", "latency_ms": 10500 }
+        },
+        "query": "Checkout requests timing out at 10s gateway limit due to slow payment authorization",
+        "service_hint": "gateway",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "latency_degradation",
+        "expected_origin_service": "payment",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md"
+        ]
+      }
+    },
+    {
+      "case_id": "heldout-s02-latency-cascade-02",
+      "scenario_id": "S02",
+      "seed": 2022,
+      "input": {
+        "workload_config": {
+          "target_rps": 12,
+          "duration_seconds": 60,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.25, "auth": 0.2, "checkout": 0.4, "order_lookup": 0.15 }
+        },
+        "fault_request": {
+          "scenario_id": "S02",
+          "service": "payment",
+          "duration_seconds": 60,
+          "parameters": { "mode": "latency", "latency_ms": 6000 }
+        },
+        "query": "Sustained multi-second latency on POST /payments/authorize degrading checkout SLOs",
+        "service_hint": "payment",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "latency_degradation",
+        "expected_origin_service": "payment",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md"
+        ]
+      }
+    },
+    {
+      "case_id": "heldout-s03-inventory-db-01",
+      "scenario_id": "S03",
+      "seed": 2031,
+      "input": {
+        "workload_config": {
+          "target_rps": 16,
+          "duration_seconds": 65,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.2, "auth": 0.15, "checkout": 0.5, "order_lookup": 0.15 }
+        },
+        "fault_request": {
+          "scenario_id": "S03",
+          "service": "inventory",
+          "duration_seconds": 65,
+          "parameters": { "mode": "db_lock_contention", "status_code": 500 }
+        },
+        "query": "Database lock wait timeout on simulation.products during POST /inventory/reserve",
+        "service_hint": "inventory",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "database_error",
+        "expected_origin_service": "inventory",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md"
+        ]
+      }
+    },
+    {
+      "case_id": "heldout-s03-inventory-db-02",
+      "scenario_id": "S03",
+      "seed": 2032,
+      "input": {
+        "workload_config": {
+          "target_rps": 14,
+          "duration_seconds": 60,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.25, "auth": 0.15, "checkout": 0.45, "order_lookup": 0.15 }
+        },
+        "fault_request": {
+          "scenario_id": "S03",
+          "service": "inventory",
+          "duration_seconds": 60,
+          "parameters": { "mode": "insufficient_stock_spike", "status_code": 409 }
+        },
+        "query": "Checkout failures caused by 409 insufficient_stock and unreleased inventory reservations",
+        "service_hint": "order",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "database_error",
+        "expected_origin_service": "inventory",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md"
+        ]
+      }
+    },
+    {
+      "case_id": "heldout-s04-auth-outage-01",
+      "scenario_id": "S04",
+      "seed": 2041,
+      "input": {
+        "workload_config": {
+          "target_rps": 13,
+          "duration_seconds": 60,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.2, "auth": 0.5, "checkout": 0.2, "order_lookup": 0.1 }
+        },
+        "fault_request": {
+          "scenario_id": "S04",
+          "service": "auth",
+          "duration_seconds": 60,
+          "parameters": { "mode": "verify_failure", "status_code": 401 }
+        },
+        "query": "Token verification failures on sim-auth /auth/verify rejecting valid bearer sessions",
+        "service_hint": "auth",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "auth_failure",
+        "expected_origin_service": "auth",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/auth-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md"
+        ]
+      }
+    },
+    {
+      "case_id": "heldout-s04-auth-outage-02",
+      "scenario_id": "S04",
+      "seed": 2042,
+      "input": {
+        "workload_config": {
+          "target_rps": 11,
+          "duration_seconds": 55,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.2, "auth": 0.55, "checkout": 0.15, "order_lookup": 0.1 }
+        },
+        "fault_request": {
+          "scenario_id": "S04",
+          "service": "auth",
+          "duration_seconds": 55,
+          "parameters": { "mode": "db_unreachable", "status_code": 503 }
+        },
+        "query": "POST /auth/login failing with 503 because simulation.demo_sessions database check fails",
+        "service_hint": "auth",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "auth_failure",
+        "expected_origin_service": "auth",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/auth-runbook.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md"
+        ]
+      }
+    },
+    {
+      "case_id": "heldout-s05-gateway-502-01",
+      "scenario_id": "S05",
+      "seed": 2051,
+      "input": {
+        "workload_config": {
+          "target_rps": 15,
+          "duration_seconds": 60,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.3, "auth": 0.2, "checkout": 0.35, "order_lookup": 0.15 }
+        },
+        "fault_request": {
+          "scenario_id": "S05",
+          "service": "gateway",
+          "duration_seconds": 60,
+          "parameters": { "mode": "upstream_unavailable", "status_code": 502 }
+        },
+        "query": "Upstream service unavailable 502 bad_gateway errors logged by sim-gateway",
+        "service_hint": "gateway",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "gateway_error",
+        "expected_origin_service": "gateway",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md"
+        ]
+      }
+    },
+    {
+      "case_id": "heldout-s05-gateway-502-02",
+      "scenario_id": "S05",
+      "seed": 2052,
+      "input": {
+        "workload_config": {
+          "target_rps": 14,
+          "duration_seconds": 55,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.25, "auth": 0.2, "checkout": 0.4, "order_lookup": 0.15 }
+        },
+        "fault_request": {
+          "scenario_id": "S05",
+          "service": "gateway",
+          "duration_seconds": 55,
+          "parameters": { "mode": "proxy_timeout", "status_code": 502 }
+        },
+        "query": "Gateway reverse proxy failing /checkout and /products routes with 502 status codes",
+        "service_hint": "gateway",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "gateway_error",
+        "expected_origin_service": "gateway",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md"
+        ]
+      }
+    },
+    {
       "case_id": "heldout-s09-transient-01",
       "scenario_id": "S09",
-      "seed": 2003,
+      "seed": 2091,
       "input": {
         "workload_config": {
           "target_rps": 12,
           "duration_seconds": 35,
           "warmup_seconds": 5,
-          "mix": {
-            "browse": 0.3,
-            "auth": 0.2,
-            "checkout": 0.35,
-            "order_lookup": 0.15
-          }
+          "mix": { "browse": 0.3, "auth": 0.2, "checkout": 0.35, "order_lookup": 0.15 }
         },
         "fault_request": {
           "scenario_id": "S09",
           "service": "payment",
           "duration_seconds": 3,
-          "parameters": {
-            "mode": "error_503",
-            "status_code": 503
-          }
+          "parameters": { "mode": "error_503", "status_code": 503 }
         },
         "query": "Short 3-second payment authorization error blip that cleared without sustained impact",
         "service_hint": "payment",
@@ -120,23 +421,73 @@
       }
     },
     {
+      "case_id": "heldout-s09-transient-02",
+      "scenario_id": "S09",
+      "seed": 2092,
+      "input": {
+        "workload_config": {
+          "target_rps": 10,
+          "duration_seconds": 30,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.35, "auth": 0.2, "checkout": 0.3, "order_lookup": 0.15 }
+        },
+        "fault_request": {
+          "scenario_id": "S09",
+          "service": "inventory",
+          "duration_seconds": 4,
+          "parameters": { "mode": "latency", "latency_ms": 600 }
+        },
+        "query": "Brief 4-second inventory reservation latency spike that self-recovered",
+        "service_hint": "inventory",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": false,
+        "expected_cause_category": "transient_fault",
+        "expected_origin_service": "inventory",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/inventory-runbook.md"
+        ]
+      }
+    },
+    {
       "case_id": "heldout-s10-insufficient-01",
       "scenario_id": "S10",
-      "seed": 2004,
+      "seed": 2101,
       "input": {
         "workload_config": {
           "target_rps": 4,
           "duration_seconds": 20,
           "warmup_seconds": 2,
-          "mix": {
-            "browse": 0.45,
-            "auth": 0.25,
-            "checkout": 0.15,
-            "order_lookup": 0.15
-          }
+          "mix": { "browse": 0.45, "auth": 0.25, "checkout": 0.15, "order_lookup": 0.15 }
         },
         "fault_request": null,
         "query": "External alert fired with missing telemetry window and zero retrieved evidence chunks",
+        "service_hint": null,
+        "evidence_window_empty": true
+      },
+      "ground_truth": {
+        "expected_incident": false,
+        "expected_cause_category": null,
+        "expected_origin_service": null,
+        "expected_abstention": true,
+        "expected_relevant_doc_ids": []
+      }
+    },
+    {
+      "case_id": "heldout-s10-insufficient-02",
+      "scenario_id": "S10",
+      "seed": 2102,
+      "input": {
+        "workload_config": {
+          "target_rps": 5,
+          "duration_seconds": 20,
+          "warmup_seconds": 2,
+          "mix": { "browse": 0.4, "auth": 0.2, "checkout": 0.2, "order_lookup": 0.2 }
+        },
+        "fault_request": null,
+        "query": "Alert triggered with no supporting logs, spans, or metric anomalies in storage",
         "service_hint": null,
         "evidence_window_empty": true
       },
