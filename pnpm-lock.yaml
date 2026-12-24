@@ -175,6 +175,25 @@ importers:
         specifier: 5.7.2
         version: 5.7.2
 
+  simulation/controller:
+    dependencies:
+      '@incidentiq/sim-shared':
+        specifier: workspace:*
+        version: link:../shared
+      pg:
+        specifier: 8.13.1
+        version: 8.13.1
+    devDependencies:
+      '@types/node':
+        specifier: 22.10.2
+        version: 22.10.2
+      '@types/pg':
+        specifier: 8.11.10
+        version: 8.11.10
+      typescript:
+        specifier: 5.7.2
+        version: 5.7.2
+
   simulation/gateway:
     dependencies:
       '@incidentiq/sim-shared':
@@ -272,6 +291,8 @@ importers:
       typescript:
         specifier: 5.7.2
         version: 5.7.2
+
+  simulation/traffic: {}
 
 packages:
 
