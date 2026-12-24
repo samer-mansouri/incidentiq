@@ -9,11 +9,15 @@ from app.retrieval import (
     DEFAULT_EMBEDDING_DIM,
     DEFAULT_RRF_K,
     HybridRetriever,
+    OpenAIEmbeddingProvider,
+    PlatformApiLexicalSearcher,
     compute_fixture_embedding,
     cosine_similarity,
     reciprocal_rank_fusion,
+    resolve_collection_name,
     to_evidence_entries,
 )
+from app.config import Settings
 
 
 class InMemoryVectorSearcher:
@@ -235,3 +239,86 @@ def test_tenant_and_revision_isolation_in_retrieval_and_rrf() -> None:
     )
     assert [r.chunk_id for r in leaked] == ["chk_a_active"]
     assert retriever.retrieve(project_id="proj_a", query="payment", active_revision_ids=[]) == []
+
+
+def test_collection_namespacing_separates_fixture_and_openai_indexes() -> None:
+    fixture_col = resolve_collection_name(
+        "knowledge_chunks",
+        provider_mode="fixture",
+        embedding_model="fixture-hash",
+        embedding_dim=64,
+    )
+    openai_col = resolve_collection_name(
+        "knowledge_chunks",
+        provider_mode="openai",
+        embedding_model="text-embedding-3-small",
+        embedding_dim=1536,
+    )
+    assert fixture_col != openai_col
+    assert fixture_col == "knowledge_chunks__fixture_fixture_hash_dim64"
+    assert openai_col == "knowledge_chunks__openai_text_embedding_3_small_dim1536"
+
+
+def test_openai_embedding_provider_redacts_before_call() -> None:
+    seen_queries: list[str] = []
+
+    class FakeEmbeddingsClient:
+        def embed_query(self, text: str) -> list[float]:
+            seen_queries.append(text)
+            return [0.25, 0.75]
+
+    settings = Settings.from_env()
+    emb = OpenAIEmbeddingProvider(settings, embeddings_client=FakeEmbeddingsClient(), dimension=2)
+    vec = emb.embed_query("payment 503 with Bearer secret_token_12345678")
+    assert vec == [0.25, 0.75]
+    assert len(seen_queries) == 1
+    assert "secret_token_12345678" not in seen_queries[0]
+
+
+def test_internal_lexical_searcher_uses_internal_endpoint_and_jwt(monkeypatch: Any) -> None:
+    captured: list[tuple[str, str]] = []
+
+    class FakeResp:
+        def __init__(self, body: dict[str, Any]) -> None:
+            self._data = body
+
+        def read(self) -> bytes:
+            import json
+            return json.dumps(self._data).encode("utf-8")
+
+        def __enter__(self) -> "FakeResp":
+            return self
+
+        def __exit__(self, *_args: Any) -> None:
+            return None
+
+    def fake_urlopen(req: Any, timeout: float = 5.0) -> FakeResp:
+        del timeout
+        captured.append((req.full_url, req.headers.get("Authorization", "")))
+        return FakeResp(
+            {
+                "items": [
+                    {
+                        "chunk_id": "chk_int_1",
+                        "project_id": "proj_a",
+                        "source_id": "src_1",
+                        "revision_id": "rev_1",
+                        "path": "runbook.md",
+                        "text": "payment 503",
+                    }
+                ]
+            }
+        )
+
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+    searcher = PlatformApiLexicalSearcher(
+        base_url="http://api.internal:4000",
+        jwt_secret="test-internal-service-jwt-secret-min-32-chars",
+        use_internal_endpoint=True,
+    )
+    items = searcher.search(project_id="proj_a", query="payment 503", active_revision_ids=["rev_1"])
+    assert len(items) == 1
+    assert "/internal/v1/projects/proj_a/chunks/search" in captured[0][0]
+    assert captured[0][1].startswith("Bearer ")

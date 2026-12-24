@@ -219,6 +219,9 @@ export class WorkerRuntimeService implements OnModuleInit, OnModuleDestroy {
           sourceType: payload.source_type ?? payload.type ?? 'runbook',
           revision: payload.revision ?? `rev-${Date.now()}`,
           files,
+          collectionName:
+            process.env.QDRANT_COLLECTION_NAME ??
+            'knowledge_chunks__fixture_fixture_hash_dim64',
         });
       },
       { connection },

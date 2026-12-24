@@ -99,16 +99,22 @@ jobs:
       - name: Run simulator and controller tests
         run: pnpm --filter "./simulation/*" test
 
-      - name: Install Python AI engine dependencies
+      - name: Install Python AI engine & evaluation dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install --no-cache-dir -r services/ai-engine/requirements.txt
+          pip install --no-cache-dir -r services/ai-engine/requirements.txt -r evaluations/requirements.txt
 
       - name: Run Flask, LangGraph, and retrieval pytest tests
         env:
           AI_PROVIDER: fixture
           LANGFUSE_ENABLED: "false"
         run: pytest -v services/ai-engine/tests
+
+      - name: Run evaluation harness pytest tests (fixture mode)
+        env:
+          AI_PROVIDER: fixture
+          LANGFUSE_ENABLED: "false"
+        run: pytest -v evaluations/tests
 
   compose-and-migrations:
     name: Compose Config & PostgreSQL Migrations

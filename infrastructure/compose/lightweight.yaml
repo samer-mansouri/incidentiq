@@ -141,6 +141,7 @@ services:
       JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:-change-me-local-jwt-access-secret-min-32-chars}"
       JWT_ACCESS_TTL_SECONDS: "${JWT_ACCESS_TTL_SECONDS:-900}"
       JWT_REFRESH_TTL_SECONDS: "${JWT_REFRESH_TTL_SECONDS:-604800}"
+      INTERNAL_SERVICE_JWT_SECRET: "${INTERNAL_SERVICE_JWT_SECRET:-change-me-local-internal-jwt-secret-min-32-chars}"
       CORS_ORIGIN: "${CORS_ORIGIN:-http://127.0.0.1:3000}"
     ports:
       - "127.0.0.1:${API_PORT:-4000}:4000"
@@ -198,6 +199,7 @@ services:
       dockerfile: apps/web/Dockerfile
       args:
         NEXT_PUBLIC_API_URL: "http://127.0.0.1:${API_PORT:-4000}/api/v1"
+        NEXT_PUBLIC_SIMULATOR_URL: "http://127.0.0.1:${SIM_CONTROLLER_PORT:-4200}"
     container_name: incidentiq-web
     restart: unless-stopped
     security_opt:
@@ -209,6 +211,7 @@ services:
       PORT: "3000"
       HOSTNAME: "0.0.0.0"
       NEXT_PUBLIC_API_URL: "http://127.0.0.1:${API_PORT:-4000}/api/v1"
+      NEXT_PUBLIC_SIMULATOR_URL: "http://127.0.0.1:${SIM_CONTROLLER_PORT:-4200}"
     ports:
       - "127.0.0.1:${WEB_PORT:-3000}:3000"
     mem_limit: 384m
@@ -241,6 +244,12 @@ services:
       AI_PROVIDER: "${AI_PROVIDER:-fixture}"
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
       OPENAI_MODEL: "${OPENAI_MODEL:-gpt-4o-mini}"
+      OPENAI_EMBEDDING_MODEL: "${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}"
+      AI_EMBEDDING_DIM: "${AI_EMBEDDING_DIM:-64}"
+      PLATFORM_API_URL: "http://api:4000"
+      QDRANT_URL: "http://qdrant:6333"
+      QDRANT_COLLECTION_BASE: "${QDRANT_COLLECTION_BASE:-knowledge_chunks}"
+      LANGFUSE_ENABLED: "${LANGFUSE_ENABLED:-false}"
       INTERNAL_SERVICE_JWT_SECRET: "${INTERNAL_SERVICE_JWT_SECRET:-change-me-local-internal-jwt-secret-min-32-chars}"
       AI_REQUEST_TIMEOUT_SECONDS: "${AI_REQUEST_TIMEOUT_SECONDS:-75}"
       AI_MAX_INPUT_TOKENS: "${AI_MAX_INPUT_TOKENS:-12000}"

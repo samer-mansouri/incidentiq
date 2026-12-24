@@ -12,9 +12,37 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Protocol, Sequence
 
+from langchain_openai import OpenAIEmbeddings
+
+from app.auth import sign_internal_service_jwt
+from app.config import Settings
+from app.security import redact_secrets
+
 DEFAULT_EMBEDDING_DIM = 64
+DEFAULT_OPENAI_EMBEDDING_DIM = 1536
 DEFAULT_RRF_K = 60
 _TOKEN_RE = re.compile(r"[a-z0-9_]+")
+_COLLECTION_SANITIZE_RE = re.compile(r"[^a-z0-9]+")
+
+
+def resolve_collection_name(
+    base_collection: str = "knowledge_chunks",
+    *,
+    provider_mode: str = "fixture",
+    embedding_model: str = "fixture-hash",
+    embedding_dim: int | None = None,
+) -> str:
+    """Namespace Qdrant collections by provider, embedding model, and vector dimension.
+
+    Ensures fixture and OpenAI vector indexes never mix.
+    """
+    mode = _COLLECTION_SANITIZE_RE.sub("_", (provider_mode or "fixture").lower()).strip("_") or "fixture"
+    model = _COLLECTION_SANITIZE_RE.sub("_", (embedding_model or "default").lower()).strip("_") or "default"
+    dim = embedding_dim if embedding_dim is not None else (
+        DEFAULT_OPENAI_EMBEDDING_DIM if mode == "openai" else resolve_embedding_dim()
+    )
+    base = base_collection.strip() or "knowledge_chunks"
+    return f"{base}__{mode}_{model}_dim{dim}"
 
 
 def resolve_embedding_dim(dim: int | None = None) -> int:
@@ -126,6 +154,56 @@ class RetrievedChunk:
         }
 
 
+class EmbeddingProvider(Protocol):
+    model_name: str
+    dimension: int
+
+    def embed_query(self, text: str) -> list[float]:
+        ...
+
+
+class FixtureEmbeddingProvider:
+    """Deterministic zero-cost embedding provider for fixture/test mode."""
+
+    def __init__(self, dim: int | None = None) -> None:
+        self.dimension = resolve_embedding_dim(dim)
+        self.model_name = "fixture-hash"
+
+    def embed_query(self, text: str) -> list[float]:
+        return compute_fixture_embedding(redact_secrets(text), dim=self.dimension)
+
+
+class OpenAIEmbeddingProvider:
+    """Configurable OpenAI embedding provider with pre-call secret/PII redaction."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        embeddings_client: Any | None = None,
+        dimension: int | None = None,
+    ) -> None:
+        self.settings = settings
+        self.model_name = settings.openai_embedding_model
+        self.dimension = dimension or DEFAULT_OPENAI_EMBEDDING_DIM
+        self._client = embeddings_client
+
+    def _get_client(self) -> Any:
+        if self._client is not None:
+            return self._client
+        return OpenAIEmbeddings(
+            model=self.model_name,
+            api_key=self.settings.openai_api_key,
+            timeout=float(self.settings.request_timeout_seconds),
+        )
+
+    def embed_query(self, text: str) -> list[float]:
+        redacted_query = redact_secrets(text)
+        client = self._get_client()
+        vector = client.embed_query(redacted_query)
+        return [float(x) for x in vector]
+
+
 class VectorSearcher(Protocol):
     def search(
         self,
@@ -160,10 +238,12 @@ class QdrantVectorSearcher:
         base_url: str | None = None,
         collection_name: str = "knowledge_chunks",
         timeout_seconds: float = 5.0,
+        api_key: str | None = None,
     ) -> None:
         self.base_url = (base_url or os.environ.get("QDRANT_URL", "http://127.0.0.1:6333")).rstrip("/")
         self.collection_name = collection_name
         self.timeout_seconds = timeout_seconds
+        self.api_key = api_key or os.environ.get("QDRANT_API_KEY", "").strip()
 
     def search(
         self,
@@ -193,10 +273,13 @@ class QdrantVectorSearcher:
             "filter": {"must": must_conditions},
         }
         url = f"{self.base_url}/collections/{urllib.parse.quote(self.collection_name)}/points/search"
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["api-key"] = self.api_key
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers=headers,
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
@@ -212,17 +295,21 @@ class QdrantVectorSearcher:
 
 
 class PlatformApiLexicalSearcher:
-    """Lexical FTS searcher backed by GET /api/v1/projects/:id/knowledge/search."""
+    """Lexical FTS searcher backed by NestJS /internal/v1/projects/:id/chunks/search."""
 
     def __init__(
         self,
         base_url: str | None = None,
         bearer_token: str | None = None,
         timeout_seconds: float = 5.0,
+        jwt_secret: str | None = None,
+        use_internal_endpoint: bool = True,
     ) -> None:
         self.base_url = (base_url or os.environ.get("PLATFORM_API_URL", "http://127.0.0.1:4000")).rstrip("/")
         self.bearer_token = bearer_token
         self.timeout_seconds = timeout_seconds
+        self.jwt_secret = jwt_secret
+        self.use_internal_endpoint = use_internal_endpoint
 
     def search(
         self,
@@ -236,16 +323,25 @@ class PlatformApiLexicalSearcher:
         if not active_revision_ids or not query.strip():
             return []
 
-        params: dict[str, str] = {"q": query, "limit": str(limit)}
+        params: dict[str, str] = {"q": redact_secrets(query), "limit": str(limit)}
         if service_slug:
             params["service_slug"] = service_slug
         if source_type:
             params["source_type"] = source_type
+        if self.use_internal_endpoint:
+            params["revision_ids"] = ",".join(active_revision_ids)
 
         qs = urllib.parse.urlencode(params)
-        url = f"{self.base_url}/api/v1/projects/{urllib.parse.quote(project_id)}/knowledge/search?{qs}"
+        if self.use_internal_endpoint:
+            url = f"{self.base_url}/internal/v1/projects/{urllib.parse.quote(project_id)}/chunks/search?{qs}"
+        else:
+            url = f"{self.base_url}/api/v1/projects/{urllib.parse.quote(project_id)}/knowledge/search?{qs}"
+
         headers = {"Accept": "application/json"}
-        if self.bearer_token:
+        if self.jwt_secret:
+            token = sign_internal_service_jwt(self.jwt_secret, scope="knowledge:search")
+            headers["Authorization"] = f"Bearer {token}"
+        elif self.bearer_token:
             headers["Authorization"] = f"Bearer {self.bearer_token}"
 
         req = urllib.request.Request(url, headers=headers, method="GET")
@@ -357,7 +453,7 @@ def reciprocal_rank_fusion(
 
 
 class HybridRetriever:
-    """Combines Qdrant vector search + Postgres/API lexical search with RRF (k=60)."""
+    """Combines Qdrant vector search + internal lexical FTS search with RRF (k=60)."""
 
     def __init__(
         self,
@@ -366,11 +462,15 @@ class HybridRetriever:
         *,
         rrf_k: int = DEFAULT_RRF_K,
         embedding_dim: int | None = None,
+        embedding_provider: EmbeddingProvider | None = None,
+        collection_name: str | None = None,
     ) -> None:
         self.vector_searcher = vector_searcher
         self.lexical_searcher = lexical_searcher
         self.rrf_k = rrf_k
         self.embedding_dim = embedding_dim
+        self.embedding_provider = embedding_provider or FixtureEmbeddingProvider(dim=embedding_dim)
+        self.collection_name = collection_name or getattr(vector_searcher, "collection_name", "knowledge_chunks")
 
     def retrieve(
         self,
@@ -386,7 +486,8 @@ class HybridRetriever:
         if not query.strip() or not active_revision_ids:
             return []
 
-        query_vector = compute_fixture_embedding(query, dim=self.embedding_dim)
+        redacted_query = redact_secrets(query)
+        query_vector = self.embedding_provider.embed_query(redacted_query)
         vector_hits = self.vector_searcher.search(
             project_id=project_id,
             query_vector=query_vector,
@@ -397,7 +498,7 @@ class HybridRetriever:
         )
         lexical_hits = self.lexical_searcher.search(
             project_id=project_id,
-            query=query,
+            query=redacted_query,
             active_revision_ids=active_revision_ids,
             limit=candidate_limit,
             service_slug=service_slug,
@@ -411,6 +512,47 @@ class HybridRetriever:
             k=self.rrf_k,
             top_k=top_k,
         )
+
+
+def build_hybrid_retriever(
+    settings: Settings,
+    *,
+    provider_mode: str | None = None,
+) -> HybridRetriever:
+    """Construct a HybridRetriever with isolated Qdrant collection per embedding model/dim."""
+    mode = (provider_mode or settings.ai_provider or "fixture").lower()
+    if mode == "openai" and settings.openai_api_key:
+        emb_provider: EmbeddingProvider = OpenAIEmbeddingProvider(settings)
+    else:
+        emb_provider = FixtureEmbeddingProvider(dim=settings.ai_embedding_dim)
+        mode = "fixture"
+
+    collection_name = resolve_collection_name(
+        settings.qdrant_collection_base,
+        provider_mode=mode,
+        embedding_model=emb_provider.model_name,
+        embedding_dim=emb_provider.dimension,
+    )
+    vector_searcher = QdrantVectorSearcher(
+        base_url=settings.qdrant_url,
+        collection_name=collection_name,
+        timeout_seconds=min(5.0, float(settings.request_timeout_seconds)),
+        api_key=settings.qdrant_api_key,
+    )
+    lexical_searcher = PlatformApiLexicalSearcher(
+        base_url=settings.platform_api_url or "http://127.0.0.1:4000",
+        jwt_secret=settings.internal_service_jwt_secret or None,
+        timeout_seconds=min(5.0, float(settings.request_timeout_seconds)),
+        use_internal_endpoint=True,
+    )
+    return HybridRetriever(
+        vector_searcher=vector_searcher,
+        lexical_searcher=lexical_searcher,
+        rrf_k=DEFAULT_RRF_K,
+        embedding_dim=emb_provider.dimension,
+        embedding_provider=emb_provider,
+        collection_name=collection_name,
+    )
 
 
 def to_evidence_entries(

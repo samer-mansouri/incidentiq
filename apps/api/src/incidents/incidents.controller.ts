@@ -101,6 +101,18 @@ export class IncidentsController {
     );
   }
 
+  @Get('incidents/:id/reviews')
+  @ProjectScope('incident')
+  async listReviews(
+    @Param('id') incidentId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.incidentsService.listReviews(
+      incidentId,
+      req.projectContext!.projectId,
+    );
+  }
+
   @Post('incidents/:id/reviews')
   @ProjectScope('incident')
   @Roles('admin', 'incident_lead')
@@ -115,6 +127,22 @@ export class IncidentsController {
       req.projectContext!.workspaceId,
       req.user!.id,
       body,
+    );
+  }
+
+  @Post('incidents/:id/follow-up')
+  @ProjectScope('incident')
+  async askFollowUp(
+    @Param('id') incidentId: string,
+    @Req() req: AuthenticatedRequest,
+    @Body() body: { question?: unknown; investigation_id?: unknown } | undefined,
+  ) {
+    return this.incidentsService.askFollowUp(
+      incidentId,
+      req.projectContext!.projectId,
+      req.projectContext!.workspaceId,
+      req.user!.id,
+      body ?? {},
     );
   }
 }

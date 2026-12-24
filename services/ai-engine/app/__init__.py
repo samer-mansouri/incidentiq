@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Any
 
@@ -11,8 +12,10 @@ from app.auth import AuthError, authenticate_internal_request
 from app.config import Settings
 from app.contracts import ContractValidator
 from app.evidence import EvidenceFetcher
+from app.observability import LangfuseExporter
 from app.providers import AnalysisProvider
-from app.workflow import build_investigation_graph, execute_investigation
+from app.retrieval import HybridRetriever
+from app.workflow import build_investigation_graph, execute_investigation_with_metadata
 
 
 def _api_error(
@@ -46,6 +49,8 @@ def create_app(
     settings: Settings | None = None,
     evidence_fetcher: EvidenceFetcher | None = None,
     provider_override: AnalysisProvider | None = None,
+    hybrid_retriever: HybridRetriever | None = None,
+    langfuse_exporter: LangfuseExporter | None = None,
 ) -> Flask:
     """Create and configure the Flask AI Engine application."""
     cfg = settings or Settings.from_env()
@@ -55,6 +60,8 @@ def create_app(
         validator=validator,
         evidence_fetcher=evidence_fetcher,
         provider_override=provider_override,
+        hybrid_retriever=hybrid_retriever,
+        langfuse_exporter=langfuse_exporter,
     )
 
     app = Flask(__name__)
@@ -106,7 +113,23 @@ def create_app(
                 details={"errors": validation_errors},
             )
 
-        result = execute_investigation(compiled_graph, payload)
-        return jsonify(result), 200
+        result, metadata = execute_investigation_with_metadata(compiled_graph, payload)
+        resp = jsonify(result)
+        token_usage = metadata.get("token_usage") or {}
+        resp.headers["X-AI-Model-Id"] = str(metadata.get("model_id", ""))
+        resp.headers["X-AI-Prompt-Version"] = str(metadata.get("prompt_version", ""))
+        resp.headers["X-AI-Provider-Mode"] = str(metadata.get("provider_mode", ""))
+        resp.headers["X-AI-Input-Tokens"] = str(token_usage.get("input_tokens", 0))
+        resp.headers["X-AI-Output-Tokens"] = str(token_usage.get("output_tokens", 0))
+        resp.headers["X-AI-Total-Tokens"] = str(token_usage.get("total_tokens", 0))
+        resp.headers["X-AI-Token-Usage-Source"] = str(token_usage.get("source", "estimated"))
+        resp.headers["X-AI-Model-Calls"] = str(
+            sum(1 for s in (metadata.get("stages") or []) if s.get("stage") == "generate_analysis" and s.get("status") == "ok")
+        )
+        resp.headers["X-AI-Latency-Ms"] = str(metadata.get("latency_ms", 0))
+        resp.headers["X-AI-Stage-Metadata"] = json.dumps(metadata.get("stages") or [], separators=(",", ":"))
+        if metadata.get("langfuse_trace_id"):
+            resp.headers["X-Langfuse-Trace-Id"] = str(metadata["langfuse_trace_id"])
+        return resp, 200
 
     return app

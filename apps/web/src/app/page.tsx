@@ -5,7 +5,7 @@ import Link from "next/link";
 import { RefreshCw } from "lucide-react";
 import { ApiClientError, apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
-import type { Incident, ProjectService } from "@/types/api";
+import type { Incident, ProjectService, TelemetryEvent } from "@/types/api";
 import { AppShell } from "@/components/AppShell";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
@@ -24,6 +24,8 @@ export default function OverviewPage() {
   const { status: authStatus, selectedProjectId, selectedProject } = useAuth();
   const [services, setServices] = useState<ProjectService[]>([]);
   const [incidents, setIncidents] = useState<Incident[]>([]);
+  const [recentLogs, setRecentLogs] = useState<TelemetryEvent[]>([]);
+  const [logsError, setLogsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<{
     message: string;
@@ -35,19 +37,27 @@ export default function OverviewPage() {
     if (!selectedProjectId) {
       setServices([]);
       setIncidents([]);
+      setRecentLogs([]);
+      setLogsError(null);
       setError(null);
       return;
     }
 
     setLoading(true);
     setError(null);
+    setLogsError(null);
     try {
-      const [servicesData, incidentsPage] = await Promise.all([
+      const [servicesData, incidentsPage, logsResult] = await Promise.all([
         apiClient.listProjectServices(selectedProjectId),
         apiClient.listProjectIncidents(selectedProjectId, { limit: 10 }),
+        apiClient.searchLogs(selectedProjectId, { limit: 100 }).catch((err) => {
+          setLogsError(err instanceof Error ? err.message : "Telemetry query failed.");
+          return { items: [], next_cursor: null, has_more: false };
+        }),
       ]);
       setServices(servicesData);
       setIncidents(incidentsPage.items);
+      setRecentLogs(logsResult.items);
     } catch (err) {
       if (err instanceof ApiClientError) {
         setError({
@@ -79,13 +89,18 @@ export default function OverviewPage() {
     (i) => i.state !== "RESOLVED" && i.state !== "DISMISSED"
   ).length;
 
+  const errorLogCount = recentLogs.filter(
+    (e) => e.severity === "ERROR" || e.severity === "FATAL"
+  ).length;
+  const warnLogCount = recentLogs.filter((e) => e.severity === "WARN").length;
+
   return (
     <AppShell
       title="Operations Overview"
       subtitle={
         selectedProject
           ? `Project: ${selectedProject.name}${selectedProject.environment ? ` (${selectedProject.environment})` : ""}`
-          : "Select a project to inspect service health and recent incidents."
+          : "Select a project to inspect service health, telemetry, and recent incidents."
       }
     >
       {!selectedProjectId ? (
@@ -96,7 +111,7 @@ export default function OverviewPage() {
       ) : loading ? (
         <LoadingState
           label="Loading operations overview"
-          description="Fetching service health and recent incidents from the Platform API."
+          description="Fetching service health, telemetry counts, and recent incidents from the Platform API."
         />
       ) : error ? (
         <ErrorState
@@ -109,8 +124,8 @@ export default function OverviewPage() {
       ) : (
         <div className="space-y-6">
           {/* Toolbar & Real Counts */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="grid w-full grid-cols-1 gap-4 sm:grid-cols-3 lg:w-auto lg:flex-1">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="grid w-full grid-cols-1 gap-4 sm:grid-cols-2 lg:flex-1 lg:grid-cols-4">
               <div className="rounded-lg border border-slate-200 bg-white p-4">
                 <p className="text-xs font-medium uppercase tracking-wide text-slate-600">
                   Registered Services
@@ -141,13 +156,33 @@ export default function OverviewPage() {
 
               <div className="rounded-lg border border-slate-200 bg-white p-4">
                 <p className="text-xs font-medium uppercase tracking-wide text-slate-600">
-                  Telemetry Ingestion
+                  Sampled Events
                 </p>
                 <p className="mt-1 font-mono text-2xl font-semibold text-slate-950">
-                  {services.length > 0 ? "Configured" : "Unconfigured"}
+                  {logsError ? "—" : recentLogs.length}
                 </p>
                 <p className="mt-1 text-xs text-slate-600">
-                  Status derived from registered project services
+                  {logsError
+                    ? logsError
+                    : recentLogs.length > 0
+                      ? "Latest window (up to 100 events)"
+                      : "No telemetry ingested yet"}
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 bg-white p-4">
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-600">
+                  Error / Warn Events
+                </p>
+                <p className="mt-1 font-mono text-2xl font-semibold text-slate-950">
+                  {logsError ? "—" : errorLogCount}
+                </p>
+                <p className="mt-1 text-xs text-slate-600">
+                  {logsError
+                    ? "Unavailable"
+                    : recentLogs.length > 0
+                      ? `${errorLogCount} error/fatal, ${warnLogCount} warn in sample`
+                      : "Awaiting telemetry ingestion"}
                 </p>
               </div>
             </div>
@@ -183,33 +218,39 @@ export default function OverviewPage() {
               />
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {services.map((service) => (
-                  <div
-                    key={service.id}
-                    className="rounded-lg border border-slate-200 bg-white p-4"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <h3 className="truncate text-sm font-semibold text-slate-950">
-                          {service.name}
-                        </h3>
-                        <p className="mt-0.5 font-mono text-xs text-slate-600">
-                          {service.environment ?? "default"}
-                          {service.version ? ` • v${service.version}` : ""}
-                        </p>
+                {services.map((service) => {
+                  const label = service.display_name ?? service.name ?? service.slug ?? service.id;
+                  const slug = service.slug;
+                  const status = service.status ?? "unknown";
+                  return (
+                    <div
+                      key={service.id}
+                      className="rounded-lg border border-slate-200 bg-white p-4"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="truncate text-sm font-semibold text-slate-950">
+                            {label}
+                          </h3>
+                          <p className="mt-0.5 font-mono text-xs text-slate-600">
+                            {slug ? `${slug} • ` : ""}
+                            {service.environment ?? "default"}
+                            {service.version ? ` • v${service.version}` : ""}
+                          </p>
+                        </div>
+                        <StatusBadge status={status} />
                       </div>
-                      <StatusBadge status={service.status} />
+                      <dl className="mt-3 border-t border-slate-100 pt-2.5 text-xs text-slate-600">
+                        <div className="flex justify-between gap-2">
+                          <dt>Last heartbeat</dt>
+                          <dd className="font-mono text-slate-800">
+                            {formatTimestamp(service.last_heartbeat_at ?? service.created_at)}
+                          </dd>
+                        </div>
+                      </dl>
                     </div>
-                    <dl className="mt-3 border-t border-slate-100 pt-2.5 text-xs text-slate-600">
-                      <div className="flex justify-between gap-2">
-                        <dt>Last heartbeat</dt>
-                        <dd className="font-mono text-slate-800">
-                          {formatTimestamp(service.last_heartbeat_at)}
-                        </dd>
-                      </div>
-                    </dl>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
@@ -220,12 +261,20 @@ export default function OverviewPage() {
               <h2 id="recent-incidents-heading" className="text-base font-semibold text-slate-950">
                 Recent Incidents
               </h2>
-              <Link
-                href="/incidents"
-                className="text-xs font-semibold text-slate-700 underline-offset-4 hover:text-slate-950 hover:underline"
-              >
-                View all incidents
-              </Link>
+              <div className="flex items-center gap-4">
+                <Link
+                  href="/evidence"
+                  className="text-xs font-semibold text-slate-700 underline-offset-4 hover:text-slate-950 hover:underline"
+                >
+                  Explore evidence
+                </Link>
+                <Link
+                  href="/incidents"
+                  className="text-xs font-semibold text-slate-700 underline-offset-4 hover:text-slate-950 hover:underline"
+                >
+                  View all incidents
+                </Link>
+              </div>
             </div>
 
             {incidents.length === 0 ? (
@@ -260,7 +309,7 @@ export default function OverviewPage() {
                       <tr key={incident.id} className="hover:bg-slate-50">
                         <td className="px-4 py-3">
                           <Link
-                            href={`/incidents?selected=${encodeURIComponent(incident.id)}`}
+                            href={`/incidents/${encodeURIComponent(incident.id)}`}
                             className="font-medium text-slate-950 hover:underline"
                           >
                             {incident.title}

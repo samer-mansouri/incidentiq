@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from dataclasses import dataclass
 from typing import Any
 
@@ -84,3 +85,28 @@ def authenticate_internal_request(request: Request, secret: str) -> ServiceIdent
         issuer=claims.get("iss"),
         claims=claims,
     )
+
+
+def sign_internal_service_jwt(
+    secret: str,
+    *,
+    subject: str = "ai-engine",
+    issuer: str = "incidentiq-ai-engine",
+    audience: str = "platform-api",
+    scope: str = "investigations:context:read knowledge:search",
+    ttl_seconds: int = 120,
+) -> str:
+    """Create a short-lived HS256 JWT for calling NestJS /internal/v1/* endpoints."""
+    if not secret:
+        raise AuthError(500, "AUTH_MISCONFIGURED", "Internal service JWT secret is not configured.")
+    now = dt.datetime.now(dt.timezone.utc)
+    payload: dict[str, Any] = {
+        "sub": subject,
+        "iss": issuer,
+        "aud": audience,
+        "role": "internal_service",
+        "scope": scope,
+        "iat": now,
+        "exp": now + dt.timedelta(seconds=max(10, ttl_seconds)),
+    }
+    return jwt.encode(payload, secret, algorithm="HS256")

@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { RefreshCw, Search, X } from "lucide-react";
+import Link from "next/link";
+import { Plus, RefreshCw, Search } from "lucide-react";
 import { ApiClientError, apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import type { Incident, IncidentSeverity, IncidentState } from "@/types/api";
@@ -50,9 +51,12 @@ export default function IncidentsPage() {
     correlationId?: string;
   } | null>(null);
 
-  const [selectedIncident, setSelectedIncident] = useState<Incident | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
+  const [showCreate, setShowCreate] = useState(false);
+  const [newTitle, setNewTitle] = useState("");
+  const [newSeverity, setNewSeverity] = useState<IncidentSeverity>("high");
+  const [newServices, setNewServices] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
 
   const loadIncidents = useCallback(
     async (cursor?: string) => {
@@ -107,16 +111,47 @@ export default function IncidentsPage() {
     }
   }, [authStatus, loadIncidents]);
 
-  const handleInspectIncident = async (incidentId: string) => {
-    setDetailLoading(true);
-    setDetailError(null);
+  const handleCreateIncident = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedProjectId) return;
+    if (!newTitle.trim()) {
+      setCreateError("Incident title is required.");
+      return;
+    }
+
+    setCreating(true);
+    setCreateError(null);
     try {
-      const detail = await apiClient.getIncident(incidentId);
-      setSelectedIncident(detail);
+      const affected = newServices
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const idempotencyKey =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `manual-${Date.now()}`;
+      await apiClient.createIncident(
+        selectedProjectId,
+        {
+          title: newTitle.trim(),
+          severity: newSeverity,
+          affected_services: affected,
+          origin: "manual",
+        },
+        idempotencyKey
+      );
+      setNewTitle("");
+      setNewServices("");
+      setShowCreate(false);
+      await loadIncidents();
     } catch (err) {
-      setDetailError(err instanceof Error ? err.message : "Failed to load incident details.");
+      if (err instanceof ApiClientError) {
+        setCreateError(`${err.code}: ${err.message}`);
+      } else {
+        setCreateError(err instanceof Error ? err.message : "Failed to create incident.");
+      }
     } finally {
-      setDetailLoading(false);
+      setCreating(false);
     }
   };
 
@@ -238,6 +273,14 @@ export default function IncidentsPage() {
               <div className="flex items-end gap-2">
                 <button
                   type="button"
+                  onClick={() => setShowCreate((prev) => !prev)}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  {showCreate ? "Cancel" : "Create"}
+                </button>
+                <button
+                  type="button"
                   onClick={() => void loadIncidents()}
                   className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900"
                 >
@@ -256,6 +299,82 @@ export default function IncidentsPage() {
               </div>
             </div>
           </section>
+
+          {/* Create Manual Incident Form */}
+          {showCreate && (
+            <form
+              onSubmit={(e) => void handleCreateIncident(e)}
+              aria-label="Create manual incident"
+              className="rounded-lg border border-slate-300 bg-white p-4 space-y-3"
+            >
+              <h2 className="text-sm font-semibold text-slate-950">Create Manual Incident</h2>
+              {createError && <ErrorState title="Creation failed" message={createError} />}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="new-incident-title"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Title
+                  </label>
+                  <input
+                    id="new-incident-title"
+                    type="text"
+                    required
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                    placeholder="e.g. Payment gateway 503 spike"
+                    className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="new-incident-severity"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Severity
+                  </label>
+                  <select
+                    id="new-incident-severity"
+                    value={newSeverity}
+                    onChange={(e) => setNewSeverity(e.target.value as IncidentSeverity)}
+                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                  >
+                    {INCIDENT_SEVERITIES.map((sev) => (
+                      <option key={sev} value={sev}>
+                        {sev}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-3">
+                  <label
+                    htmlFor="new-incident-services"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Affected Services (comma-separated)
+                  </label>
+                  <input
+                    id="new-incident-services"
+                    type="text"
+                    value={newServices}
+                    onChange={(e) => setNewServices(e.target.value)}
+                    placeholder="payment, order"
+                    className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-1.5 font-mono text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={creating}
+                  className="rounded-md bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {creating ? "Creating..." : "Submit Incident"}
+                </button>
+              </div>
+            </form>
+          )}
 
           {/* Incident List */}
           {loading ? (
@@ -310,13 +429,12 @@ export default function IncidentsPage() {
                     {filteredIncidents.map((incident) => (
                       <tr key={incident.id} className="hover:bg-slate-50">
                         <td className="px-4 py-3">
-                          <button
-                            type="button"
-                            onClick={() => void handleInspectIncident(incident.id)}
-                            className="text-left font-medium text-slate-950 hover:underline focus:outline-none focus:underline"
+                          <Link
+                            href={`/incidents/${encodeURIComponent(incident.id)}`}
+                            className="font-medium text-slate-950 hover:underline focus:outline-none focus:underline"
                           >
                             {incident.title}
-                          </button>
+                          </Link>
                           <p className="mt-0.5 font-mono text-xs text-slate-500">
                             {incident.id} • {incident.affected_services.join(", ") || "no services"}
                           </p>
@@ -357,98 +475,6 @@ export default function IncidentsPage() {
             </div>
           )}
 
-          {/* Selected Incident Detail Panel */}
-          {(detailLoading || detailError || selectedIncident) && (
-            <section
-              aria-label="Incident details"
-              className="rounded-lg border border-slate-300 bg-white p-5 shadow-sm"
-            >
-              <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-3">
-                <div>
-                  <h2 className="text-base font-semibold text-slate-950">
-                    {selectedIncident ? selectedIncident.title : "Incident details"}
-                  </h2>
-                  {selectedIncident && (
-                    <p className="mt-0.5 font-mono text-xs text-slate-500">
-                      {selectedIncident.id}
-                    </p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedIncident(null);
-                    setDetailError(null);
-                  }}
-                  aria-label="Close incident details"
-                  className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-
-              {detailLoading ? (
-                <div className="mt-4">
-                  <LoadingState compact label="Loading incident details" />
-                </div>
-              ) : detailError ? (
-                <div className="mt-4">
-                  <ErrorState message={detailError} />
-                </div>
-              ) : selectedIncident ? (
-                <dl className="mt-4 grid grid-cols-1 gap-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
-                  <div>
-                    <dt className="font-semibold text-slate-600">State</dt>
-                    <dd className="mt-1">
-                      <StatusBadge status={selectedIncident.state} />
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="font-semibold text-slate-600">Severity</dt>
-                    <dd className="mt-1">
-                      <SeverityBadge severity={selectedIncident.severity} />
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="font-semibold text-slate-600">Fingerprint</dt>
-                    <dd className="mt-1 break-all font-mono text-slate-900">
-                      {selectedIncident.fingerprint}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="font-semibold text-slate-600">Affected Services</dt>
-                    <dd className="mt-1 font-mono text-slate-900">
-                      {selectedIncident.affected_services.join(", ") || "—"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="font-semibold text-slate-600">Opened At</dt>
-                    <dd className="mt-1 font-mono text-slate-900">
-                      {formatTimestamp(selectedIncident.opened_at)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="font-semibold text-slate-600">Last Seen</dt>
-                    <dd className="mt-1 font-mono text-slate-900">
-                      {formatTimestamp(selectedIncident.last_seen_at)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="font-semibold text-slate-600">Resolved At</dt>
-                    <dd className="mt-1 font-mono text-slate-900">
-                      {formatTimestamp(selectedIncident.resolved_at)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="font-semibold text-slate-600">Version / Occurrences</dt>
-                    <dd className="mt-1 font-mono text-slate-900">
-                      v{selectedIncident.version} • {selectedIncident.occurrence_count}x
-                    </dd>
-                  </div>
-                </dl>
-              ) : null}
-            </section>
-          )}
         </div>
       )}
     </AppShell>

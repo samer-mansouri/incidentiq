@@ -6,8 +6,12 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
   AlertOctagon,
+  BarChart3,
+  BookOpen,
+  FileSearch,
   LogOut,
   Menu,
+  PlayCircle,
   Settings,
   Terminal,
   X,
@@ -25,8 +29,18 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Overview", icon: Activity },
   { href: "/incidents", label: "Incidents", icon: AlertOctagon },
+  { href: "/evidence", label: "Evidence", icon: FileSearch },
+  { href: "/simulator", label: "Simulator", icon: PlayCircle },
+  { href: "/knowledge", label: "Knowledge", icon: BookOpen },
+  { href: "/evaluations", label: "Evaluations", icon: BarChart3 },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
+
+function isNavActive(pathname: string | null, href: string): boolean {
+  if (!pathname) return false;
+  if (href === "/") return pathname === "/";
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
 
 export interface AppShellProps {
   title: string;
@@ -159,7 +173,7 @@ export function AppShell({ title, subtitle, children }: AppShellProps) {
             <ul className="space-y-1">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
-                const active = pathname === item.href;
+                const active = isNavActive(pathname, item.href);
                 return (
                   <li key={item.href}>
                     <Link
@@ -194,7 +208,7 @@ export function AppShell({ title, subtitle, children }: AppShellProps) {
           <nav aria-label="Primary navigation" className="sticky top-20 space-y-1">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
-              const active = pathname === item.href;
+              const active = isNavActive(pathname, item.href);
               return (
                 <Link
                   key={item.href}

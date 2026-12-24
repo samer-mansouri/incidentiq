@@ -166,11 +166,13 @@ export default function SettingsPage() {
                   {services.map((service) => (
                     <tr key={service.id}>
                       <td className="px-4 py-3">
-                        <p className="font-medium text-slate-950">{service.name}</p>
+                        <p className="font-medium text-slate-950">
+                          {service.display_name ?? service.name ?? service.slug ?? service.id}
+                        </p>
                         <p className="font-mono text-xs text-slate-500">{service.id}</p>
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
-                        <StatusBadge status={service.status} />
+                        <StatusBadge status={service.status ?? "unknown"} />
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-slate-700">
                         {service.environment ?? "—"}
