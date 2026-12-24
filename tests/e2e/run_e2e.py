@@ -314,6 +314,9 @@ def run_suite(demo_only: bool = False) -> int:
         st, _ = http_json("DELETE", f"{controller_url}/demo/runs/{run_id}/faults/{fault_id}", headers=sim_headers)
         assert_true(st == 200, f"Fault clear failed: {st}")
         fault_id = None
+        # Stop background workload before recovery checkouts to avoid CI pool contention
+        http_json("POST", f"{controller_url}/demo/runs/{run_id}/stop", {}, headers=sim_headers)
+        time.sleep(1.0)
         for _ in range(10):
             try:
                 st_probe, _ = checkout_once(gateway_url, f"e2e-rec-probe-{uuid.uuid4().hex[:8]}")
