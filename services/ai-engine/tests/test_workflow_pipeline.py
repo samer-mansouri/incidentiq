@@ -16,6 +16,7 @@ from app.observability import LangfuseExporter
 from app.providers import OpenAIProvider
 from app.retrieval import HybridRetriever
 from app.security import REDACTED, delimit_untrusted_evidence, redact_secrets
+from app.workflow import validate_citations
 from tests.test_retrieval import InMemoryLexicalSearcher, InMemoryVectorSearcher, _make_doc
 
 TEST_JWT_SECRET = "test-internal-service-jwt-secret-min-32-chars"
@@ -346,3 +347,200 @@ def test_pii_redaction_and_extended_prompt_injection_guards() -> None:
     delimited = delimit_untrusted_evidence("E1", "log_event", "evt_pii", text)
     assert "[FILTERED_UNTRUSTED_DIRECTIVE]" in delimited
     assert delimited.count("</untrusted_evidence>") == 1
+
+
+def test_valid_evidence_references_accepted() -> None:
+    registry = [
+        {
+            "local_id": "E1",
+            "kind": "log_event",
+            "source_ref": "evt_1",
+            "source_revision": None,
+            "excerpt": "503 payment_provider_unavailable on POST /payments/authorize",
+            "content_hash": "hash1111",
+        },
+        {
+            "local_id": "E2",
+            "kind": "knowledge_chunk",
+            "source_ref": "simulation/payment/src/app.ts:145-165",
+            "source_revision": "rev_1",
+            "excerpt": "Returns 503 payment_provider_unavailable when upstream circuit is open",
+            "content_hash": "hash2222",
+        },
+    ]
+    response = {
+        "schema_version": 1,
+        "incident_id": "inc_pipe_01",
+        "run_id": "run_pipe_01",
+        "status": "review_required",
+        "observations": [{"statement": "Payment returned 503 in E1", "evidence_ids": ["E1"]}],
+        "hypotheses": [
+            {
+                "rank": 1,
+                "cause_category": "dependency_degradation",
+                "affected_service": "sim-payment",
+                "summary": "Upstream payment provider returned 503 per E1 and E2.",
+                "supporting_evidence": ["E1", "E2"],
+                "contradicting_evidence": [],
+                "confidence": "high",
+                "limitations": "Verify upstream provider status",
+                "verification_steps": ["Inspect payment logs"],
+            }
+        ],
+        "recommended_actions": [{"action": "Review payment service health", "requires_review": True}],
+        "limitations": [],
+        "model": {"id": "fixture-v1", "prompt_version": "v1", "provider_mode": "fixture", "langfuse_trace_id": None},
+        "evidence_registry": registry,
+    }
+    assert ContractValidator(SCHEMAS_DIR).validate_response(response) == []
+    assert validate_citations(response, registry) == []
+
+
+def test_unknown_evidence_references_rejected() -> None:
+    registry = [
+        {
+            "local_id": "E1",
+            "kind": "log_event",
+            "source_ref": "evt_1",
+            "source_revision": None,
+            "excerpt": "503 payment_provider_unavailable",
+            "content_hash": "hash1111",
+        }
+    ]
+    response = {
+        "schema_version": 1,
+        "incident_id": "inc_pipe_01",
+        "run_id": "run_pipe_01",
+        "status": "review_required",
+        "observations": [{"statement": "Observed error in E99", "evidence_ids": ["E99"]}],
+        "hypotheses": [
+            {
+                "rank": 1,
+                "cause_category": "dependency_degradation",
+                "affected_service": "sim-payment",
+                "summary": "Supported by E42",
+                "supporting_evidence": ["E42"],
+                "contradicting_evidence": [],
+                "confidence": "medium",
+                "limitations": "",
+                "verification_steps": ["Check logs"],
+            }
+        ],
+        "recommended_actions": [{"action": "Check logs", "requires_review": True}],
+        "limitations": [],
+        "model": {"id": "fixture-v1", "prompt_version": "v1", "provider_mode": "fixture", "langfuse_trace_id": None},
+        "evidence_registry": registry,
+    }
+    errors = validate_citations(response, registry)
+    assert any("E99" in err for err in errors)
+    assert any("E42" in err for err in errors)
+
+
+def test_sufficient_payment_outage_evidence_supports_grounded_hypothesis() -> None:
+    captured_prompts: list[str] = []
+
+    class FakeMsg:
+        def __init__(self, content: str) -> None:
+            self.content = content
+            self.usage_metadata = {"input_tokens": 250, "output_tokens": 120, "total_tokens": 370}
+
+    class FakeChatModel:
+        def invoke(self, messages: list[Any]) -> FakeMsg:
+            for msg in messages:
+                captured_prompts.append(str(getattr(msg, "content", msg)))
+            return FakeMsg(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "status": "review_required",
+                        "observations": [
+                            {"statement": "POST /payments/authorize returned 503 in E1", "evidence_ids": ["E1"]}
+                        ],
+                        "hypotheses": [
+                            {
+                                "rank": 1,
+                                "cause_category": "dependency_degradation",
+                                "affected_service": "sim-payment",
+                                "summary": "Payment authorization failed with 503 per E1 and E2.",
+                                "supporting_evidence": ["E1", "E2"],
+                                "contradicting_evidence": [],
+                                "confidence": "high",
+                                "limitations": "Single-window observation",
+                                "verification_steps": ["Check payment provider health"],
+                            }
+                        ],
+                        "recommended_actions": [{"action": "Verify payment service health", "requires_review": True}],
+                        "limitations": [],
+                    }
+                )
+            )
+
+    def payment_fetcher(_req: dict[str, Any]) -> list[dict[str, Any]]:
+        return [
+            {
+                "local_id": "E1",
+                "kind": "log_event",
+                "source_ref": "evt_pay_503",
+                "source_revision": None,
+                "excerpt": "WARN sim-payment: Payment authorization failed with 503 payment_provider_unavailable",
+                "content_hash": "hash_pay_1",
+            },
+            {
+                "local_id": "E2",
+                "kind": "knowledge_chunk",
+                "source_ref": "simulation/payment/src/app.ts:145-165",
+                "source_revision": "rev_1",
+                "excerpt": "if (activeFault.mode === 'error_503') return 503 payment_provider_unavailable",
+                "content_hash": "hash_pay_2",
+            },
+        ]
+
+    settings = _make_settings(ai_provider="openai", openai_api_key="sk-test-fake-000000000000")
+    provider = OpenAIProvider(settings=settings, chat_model=FakeChatModel())
+    app = create_app(settings=settings, evidence_fetcher=payment_fetcher, provider_override=provider)
+
+    req = _valid_request()
+    req["config"]["provider_mode"] = "openai"
+    res = app.test_client().post(
+        "/internal/v1/investigations/execute",
+        json=req,
+        headers={"Authorization": f"Bearer {_make_token()}"},
+    )
+    assert res.status_code == 200
+    payload = res.get_json()
+    assert payload["status"] == "review_required"
+    assert len(payload["observations"]) == 1
+    assert len(payload["hypotheses"]) == 1
+    assert payload["hypotheses"][0]["supporting_evidence"] == ["E1", "E2"]
+    assert ContractValidator(SCHEMAS_DIR).validate_response(payload) == []
+    assert validate_citations(payload, payload["evidence_registry"]) == []
+
+    # Verify prompt includes explicit schema keys and valid_evidence_ids
+    full_prompt = "\n".join(captured_prompts)
+    assert '"supporting_evidence"' in full_prompt
+    assert '"evidence_ids"' in full_prompt
+    assert 'valid_evidence_ids=["E1", "E2"]' in full_prompt
+
+
+def test_insufficient_evidence_still_abstains() -> None:
+    app = create_app(settings=_make_settings(), evidence_fetcher=lambda _req: [])
+    res = app.test_client().post(
+        "/internal/v1/investigations/execute",
+        json=_valid_request(),
+        headers={"Authorization": f"Bearer {_make_token()}"},
+    )
+    assert res.status_code == 200
+    payload = res.get_json()
+    assert payload["status"] == "insufficient_evidence"
+    assert payload["observations"] == []
+    assert payload["hypotheses"] == []
+
+
+def test_investigation_cannot_access_benchmark_labels() -> None:
+    from pathlib import Path
+    app_dir = Path(__file__).resolve().parents[1] / "app"
+    for py_file in app_dir.glob("*.py"):
+        content = py_file.read_text(encoding="utf-8")
+        assert "benchmark_labels" not in content
+        assert "DATABASE_URL_BENCHMARK" not in content
+        assert "iq_bench" not in content
