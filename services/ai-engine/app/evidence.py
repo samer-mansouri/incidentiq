@@ -1,13 +1,19 @@
-"""Read-only evidence preparation, redaction, and token budgeting."""
+"""Read-only evidence preparation, internal API telemetry correlation, redaction, and token budgeting."""
 
 from __future__ import annotations
 
 import hashlib
+import json
+import urllib.parse
+import urllib.request
 from typing import Any, Callable
 
+from app.auth import sign_internal_service_jwt
+from app.config import Settings
 from app.security import redact_secrets
 
 EvidenceFetcher = Callable[[dict[str, Any]], list[dict[str, Any]]]
+HttpGetFn = Callable[[str, dict[str, str], float], dict[str, Any]]
 
 _ALLOWED_KINDS = {
     "log_event",
@@ -19,12 +25,223 @@ _ALLOWED_KINDS = {
 }
 
 
+class InternalContextError(RuntimeError):
+    """Raised when fetching authorized incident context from NestJS fails."""
+
+
 def _compute_content_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
+def _default_http_get(url: str, headers: dict[str, str], timeout_seconds: float) -> dict[str, Any]:
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def correlate_telemetry_context(
+    context_payload: dict[str, Any],
+    request_data: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Correlate incident logs, traces, detector windows, error groups, and deployments.
+
+    Produces normalized evidence entries ordered by correlation relevance without
+    ever accessing database connections or benchmark labels.
+    """
+    if isinstance(context_payload.get("evidence"), list) and context_payload["evidence"]:
+        return list(context_payload["evidence"])
+
+    pinned = request_data.get("pinned_revisions") or []
+    default_revision = str(pinned[0]) if pinned else None
+    entries: list[dict[str, Any]] = []
+
+    traces_by_id: dict[str, dict[str, Any]] = {}
+    for trace in context_payload.get("traces") or []:
+        if isinstance(trace, dict):
+            tid = str(trace.get("trace_id") or trace.get("id") or "").strip()
+            if tid:
+                traces_by_id[tid] = trace
+
+    # Correlate logs with matching trace_ids first
+    seen_trace_ids: set[str] = set()
+    for idx, log in enumerate(context_payload.get("logs") or [], start=1):
+        if not isinstance(log, dict):
+            continue
+        trace_id = str(log.get("trace_id") or "").strip()
+        service = str(log.get("service") or log.get("service_slug") or "unknown")
+        severity = str(log.get("severity") or log.get("level") or "INFO").upper()
+        ts = str(log.get("timestamp") or log.get("observed_at") or "")
+        msg = str(log.get("message") or log.get("body") or log.get("excerpt") or "")
+        source_ref = str(log.get("id") or log.get("event_id") or log.get("source_ref") or f"log_{idx}")
+
+        corr_suffix = ""
+        if trace_id and trace_id in traces_by_id:
+            tr = traces_by_id[trace_id]
+            span_services = tr.get("services") or []
+            corr_suffix = f" [trace_id={trace_id} services={','.join(str(s) for s in span_services)}]"
+            seen_trace_ids.add(trace_id)
+        elif trace_id:
+            corr_suffix = f" [trace_id={trace_id}]"
+
+        excerpt = f"[{ts}] {severity} {service}: {msg}{corr_suffix}".strip()
+        entries.append(
+            {
+                "local_id": f"E{len(entries) + 1}",
+                "kind": "log_event",
+                "source_ref": source_ref,
+                "source_revision": log.get("source_revision") or default_revision,
+                "excerpt": excerpt,
+                "content_hash": str(log.get("content_hash") or _compute_content_hash(f"{source_ref}:{excerpt}")),
+            }
+        )
+
+    # Add trace summaries (prioritizing traces correlated with logs, then remaining traces)
+    ordered_traces = [
+        tr for tid, tr in traces_by_id.items() if tid in seen_trace_ids
+    ] + [
+        tr for tid, tr in traces_by_id.items() if tid not in seen_trace_ids
+    ]
+    for idx, tr in enumerate(ordered_traces, start=1):
+        tid = str(tr.get("trace_id") or tr.get("id") or f"trace_{idx}")
+        services = ",".join(str(s) for s in (tr.get("services") or [])) or "unknown"
+        status = str(tr.get("status") or tr.get("status_code") or "error")
+        duration_ms = tr.get("duration_ms")
+        dur_part = f" duration_ms={duration_ms}" if duration_ms is not None else ""
+        span_count = tr.get("span_count")
+        span_part = f" spans={span_count}" if span_count is not None else ""
+        summary = str(tr.get("summary") or f"Trace {tid} across [{services}] status={status}{dur_part}{span_part}")
+        entries.append(
+            {
+                "local_id": f"E{len(entries) + 1}",
+                "kind": "trace",
+                "source_ref": f"trace:{tid}",
+                "source_revision": tr.get("source_revision") or default_revision,
+                "excerpt": summary,
+                "content_hash": str(tr.get("content_hash") or _compute_content_hash(f"{tid}:{summary}")),
+            }
+        )
+
+    for idx, win in enumerate(context_payload.get("detector_windows") or [], start=1):
+        if not isinstance(win, dict):
+            continue
+        source_ref = str(win.get("id") or win.get("source_ref") or f"det_{idx}")
+        service = str(win.get("service") or win.get("service_slug") or "service")
+        summary = str(
+            win.get("summary")
+            or win.get("excerpt")
+            or f"Detector window on {service}: error_rate={win.get('error_rate')} count={win.get('error_count')}"
+        )
+        entries.append(
+            {
+                "local_id": f"E{len(entries) + 1}",
+                "kind": "detector_window",
+                "source_ref": source_ref,
+                "source_revision": win.get("source_revision") or default_revision,
+                "excerpt": summary,
+                "content_hash": str(win.get("content_hash") or _compute_content_hash(f"{source_ref}:{summary}")),
+            }
+        )
+
+    for idx, grp in enumerate(context_payload.get("error_groups") or [], start=1):
+        if not isinstance(grp, dict):
+            continue
+        source_ref = str(grp.get("id") or grp.get("fingerprint") or f"errgrp_{idx}")
+        summary = str(grp.get("summary") or grp.get("message") or f"Error group {source_ref}")
+        entries.append(
+            {
+                "local_id": f"E{len(entries) + 1}",
+                "kind": "error_group",
+                "source_ref": source_ref,
+                "source_revision": grp.get("source_revision") or default_revision,
+                "excerpt": summary,
+                "content_hash": str(grp.get("content_hash") or _compute_content_hash(f"{source_ref}:{summary}")),
+            }
+        )
+
+    for idx, dep in enumerate(context_payload.get("deployments") or [], start=1):
+        if not isinstance(dep, dict):
+            continue
+        source_ref = str(dep.get("id") or dep.get("revision") or f"dep_{idx}")
+        summary = str(dep.get("summary") or f"Deployment {source_ref} on {dep.get('service', 'unknown')}")
+        entries.append(
+            {
+                "local_id": f"E{len(entries) + 1}",
+                "kind": "deployment",
+                "source_ref": source_ref,
+                "source_revision": dep.get("revision") or default_revision,
+                "excerpt": summary,
+                "content_hash": str(dep.get("content_hash") or _compute_content_hash(f"{source_ref}:{summary}")),
+            }
+        )
+
+    return entries
+
+
+class InternalApiEvidenceFetcher:
+    """Fetches authorized incident telemetry & correlated logs/traces via NestJS /internal/v1/*."""
+
+    def __init__(
+        self,
+        base_url: str,
+        jwt_secret: str,
+        *,
+        timeout_seconds: float = 5.0,
+        http_get: HttpGetFn | None = None,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.jwt_secret = jwt_secret
+        self.timeout_seconds = timeout_seconds
+        self._http_get = http_get or _default_http_get
+
+    def __call__(self, request_data: dict[str, Any]) -> list[dict[str, Any]]:
+        run_id = str(request_data["run_id"])
+        incident_id = str(request_data["incident_id"])
+        project_id = str(request_data["project_id"])
+        correlation_id = str(request_data.get("correlation_id") or "")
+        window = request_data.get("input_window") or {}
+
+        params: dict[str, str] = {
+            "project_id": project_id,
+            "incident_id": incident_id,
+        }
+        if window.get("start"):
+            params["start"] = str(window["start"])
+        if window.get("end"):
+            params["end"] = str(window["end"])
+
+        qs = urllib.parse.urlencode(params)
+        url = f"{self.base_url}/internal/v1/investigations/{urllib.parse.quote(run_id)}/context?{qs}"
+
+        token = sign_internal_service_jwt(
+            self.jwt_secret,
+            scope="investigations:context:read",
+        )
+        headers = {
+            "Accept": "application/json",
+            "Authorization": f"Bearer {token}",
+        }
+        if correlation_id:
+            headers["X-Correlation-Id"] = correlation_id
+
+        try:
+            payload = self._http_get(url, headers, self.timeout_seconds)
+        except Exception as exc:
+            raise InternalContextError(
+                f"Failed to fetch internal investigation context: {type(exc).__name__}"
+            ) from exc
+
+        if not isinstance(payload, dict):
+            raise InternalContextError("Internal investigation context response must be a JSON object")
+
+        resp_project = payload.get("project_id")
+        if resp_project is not None and str(resp_project) != project_id:
+            raise InternalContextError("Tenant mismatch in internal investigation context response")
+
+        return correlate_telemetry_context(payload, request_data)
+
+
 def default_evidence_fetcher(request_data: dict[str, Any]) -> list[dict[str, Any]]:
-    """Deterministic fixture evidence fetcher (never touches PostgreSQL or benchmark labels)."""
+    """Deterministic fixture evidence fetcher (never touches database or benchmark labels)."""
     incident_id = str(request_data.get("incident_id", ""))
     project_id = str(request_data.get("project_id", ""))
     if incident_id.startswith("inc_empty") or project_id == "proj_empty":
@@ -53,6 +270,17 @@ def default_evidence_fetcher(request_data: dict[str, Any]) -> list[dict[str, Any
             "content_hash": _compute_content_hash(f"{incident_id}:E2:{start}"),
         },
     ]
+
+
+def create_evidence_fetcher(settings: Settings) -> EvidenceFetcher:
+    """Select internal NestJS API context fetcher when PLATFORM_API_URL is configured."""
+    if settings.platform_api_url:
+        return InternalApiEvidenceFetcher(
+            base_url=settings.platform_api_url,
+            jwt_secret=settings.internal_service_jwt_secret,
+            timeout_seconds=min(10.0, float(settings.request_timeout_seconds)),
+        )
+    return default_evidence_fetcher
 
 
 def normalize_and_budget_evidence(
