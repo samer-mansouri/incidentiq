@@ -138,4 +138,65 @@ describe('sim-order HTTP integration', () => {
 
     await httpJson(`${payUrl}/internal/fault`, { method: 'DELETE' });
   });
+
+  it('supports S03 db_error and S04 bounded pool_contention via /internal/fault', async () => {
+    const product = DEMO_PRODUCTS[0]!;
+
+    // S03: db_error on sim-order
+    const dbFault = await httpJson<{ active: boolean; mode: string }>(`${orderUrl}/internal/fault`, {
+      method: 'POST',
+      body: { mode: 'db_error', status_code: 503, duration_seconds: 30 }
+    });
+    assert.equal(dbFault.status, 200);
+    assert.equal(dbFault.data.mode, 'db_error');
+
+    const failedCheckout = await httpJson<{ error: string }>(`${orderUrl}/orders/checkout`, {
+      method: 'POST',
+      body: {
+        demo_user_id: DEMO_USERS[0]!.id,
+        items: [{ product_id: product.id, quantity: 1 }]
+      }
+    });
+    assert.equal(failedCheckout.status, 503);
+    assert.equal(failedCheckout.data.error, 'db_connection_unavailable');
+
+    await httpJson(`${orderUrl}/internal/fault`, { method: 'DELETE' });
+
+    // Create a valid order for pool_contention lookup test
+    const okCheckout = await httpJson<{ order_ref: string }>(`${orderUrl}/orders/checkout`, {
+      method: 'POST',
+      body: {
+        demo_user_id: DEMO_USERS[0]!.id,
+        items: [{ product_id: product.id, quantity: 1 }]
+      }
+    });
+    assert.equal(okCheckout.status, 201);
+
+    // S04: bounded pool_contention on sim-order
+    await httpJson(`${orderUrl}/internal/fault`, {
+      method: 'POST',
+      body: {
+        mode: 'pool_contention',
+        max_concurrent: 1,
+        acquire_timeout_ms: 40,
+        hold_ms: 120,
+        duration_seconds: 30
+      }
+    });
+
+    const [r1, r2] = await Promise.all([
+      httpJson<{ order?: unknown; error?: string }>(
+        `${orderUrl}/orders/${okCheckout.data.order_ref}`
+      ),
+      httpJson<{ order?: unknown; error?: string }>(
+        `${orderUrl}/orders/${okCheckout.data.order_ref}`
+      )
+    ]);
+    const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+    assert.deepEqual(statuses, [200, 503]);
+    const failedResp = r1.status === 503 ? r1 : r2;
+    assert.equal(failedResp.data.error, 'pool_acquire_timeout');
+
+    await httpJson(`${orderUrl}/internal/fault`, { method: 'DELETE' });
+  });
 });

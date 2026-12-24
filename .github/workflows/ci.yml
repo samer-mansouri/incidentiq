@@ -82,7 +82,9 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build dependent workspace packages
-        run: pnpm --filter "./simulation/*" build
+        run: |
+          pnpm --filter "./simulation/*" build
+          pnpm --filter @incidentiq/worker build
 
       - name: Run NestJS API tests
         run: pnpm --filter @incidentiq/api test
@@ -116,6 +118,14 @@ jobs:
           LANGFUSE_ENABLED: "false"
         run: pytest -v evaluations/tests
 
+      - name: Run integration security tests (fixture mode)
+        env:
+          AI_PROVIDER: fixture
+          LANGFUSE_ENABLED: "false"
+        run: |
+          AI_PROVIDER=fixture node --test tests/integration/security-hardening.test.mjs
+          python3 -m unittest -v tests/integration/test_ai_engine_security.py
+
   compose-and-migrations:
     name: Compose Config & PostgreSQL Migrations
     runs-on: ubuntu-latest
@@ -134,3 +144,41 @@ jobs:
           docker compose -p incidentiq -f compose.yaml up -d --wait postgres redis qdrant
           bash infrastructure/migrations/verify_migrations.sh
           docker compose -p incidentiq -f compose.yaml down -v
+
+  e2e-fixture:
+    name: E2E Fixture Suite
+    runs-on: ubuntu-latest
+    needs: guard-and-contracts
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Start Compose stack in fixture mode
+        run: |
+          cp .env.example .env
+          docker compose -p incidentiq -f compose.yaml up -d --wait postgres redis qdrant
+          bash infrastructure/migrations/verify_migrations.sh
+          docker compose -p incidentiq -f compose.yaml up -d --build --wait
+
+      - name: Seed and run fixture-mode E2E suite
+        env:
+          AI_PROVIDER: fixture
+          LANGFUSE_ENABLED: "false"
+        run: |
+          python3 tests/e2e/seed.py
+          python3 tests/e2e/run_e2e.py
+
+      - name: Dump simulator logs on E2E failure
+        if: failure()
+        run: |
+          docker compose -p incidentiq -f compose.yaml ps
+          docker compose -p incidentiq -f compose.yaml logs --tail 30 sim-inventory sim-order sim-controller
+
+      - name: Tear down Compose stack
+        if: always()
+        run: docker compose -p incidentiq -f compose.yaml down -v

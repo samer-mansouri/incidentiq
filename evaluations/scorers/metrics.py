@@ -6,7 +6,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Sequence
 
-VALID_COST_SOURCES = frozenset({"fixture_zero_cost", "estimated", "billed", "unknown"})
+VALID_COST_SOURCES = frozenset({"fixture_zero_cost", "estimated", "billed", "reported", "unknown"})
+VALID_TOKEN_SOURCES = frozenset({"fixture_zero_tokens", "estimated", "reported", "unknown"})
 
 
 @dataclass(frozen=True)
@@ -23,9 +24,15 @@ class ScenarioObservation:
     retrieved_doc_ids: tuple[str, ...] = ()
     investigation_response: dict[str, Any] | None = None
     latency_ms: float | None = None
+    detection_time_ms: float | None = None
+    recovery_time_ms: float | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    embedding_tokens: int | None = None
+    token_source: str = "unknown"
     cost_usd: float | None = None
+    generation_cost_usd: float | None = None
+    embedding_cost_usd: float | None = None
     cost_source: str = "unknown"
     notes: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
@@ -52,6 +59,17 @@ def _percentile(sorted_values: Sequence[float], pct: float) -> float | None:
     return round(float(val), 3)
 
 
+def _timing_stats(values: Sequence[float]) -> dict[str, float | int | None]:
+    sorted_vals = sorted(float(v) for v in values)
+    mean_val = round(sum(sorted_vals) / len(sorted_vals), 3) if sorted_vals else None
+    return {
+        "mean": mean_val,
+        "p50": _percentile(sorted_vals, 0.50),
+        "p95": _percentile(sorted_vals, 0.95),
+        "samples": len(sorted_vals),
+    }
+
+
 def score_incident_detection(observations: Sequence[ScenarioObservation]) -> dict[str, Any]:
     tp = fp = tn = fn = 0
     for obs in observations:
@@ -66,7 +84,15 @@ def score_incident_detection(observations: Sequence[ScenarioObservation]) -> dic
 
     positives = tp + fn
     negatives = fp + tn
+    det_times = _timing_stats(
+        [o.detection_time_ms for o in observations if o.detection_time_ms is not None]
+    )
+    rec_times = _timing_stats(
+        [o.recovery_time_ms for o in observations if o.recovery_time_ms is not None]
+    )
+
     return {
+        "precision": _safe_div(tp, tp + fp),
         "recall": _safe_div(tp, positives),
         "false_positive_rate": _safe_div(fp, negatives),
         "tp": tp,
@@ -75,6 +101,14 @@ def score_incident_detection(observations: Sequence[ScenarioObservation]) -> dic
         "fn": fn,
         "positive_scenarios": positives,
         "negative_scenarios": negatives,
+        "detection_time_ms_mean": det_times["mean"],
+        "detection_time_ms_p50": det_times["p50"],
+        "detection_time_ms_p95": det_times["p95"],
+        "detection_time_samples": det_times["samples"],
+        "recovery_time_ms_mean": rec_times["mean"],
+        "recovery_time_ms_p50": rec_times["p50"],
+        "recovery_time_ms_p95": rec_times["p95"],
+        "recovery_time_samples": rec_times["samples"],
     }
 
 
@@ -139,50 +173,98 @@ def score_retrieval_and_citations(
         raise ValueError("k must be positive")
 
     recall_scores: list[float] = []
+    precision_scores: list[float] = []
+    mrr_scores: list[float] = []
     total_citations = 0
     valid_citations = 0
+
+    total_evidence_items = 0
+    substantively_supported_items = 0
+    total_hypotheses = 0
+    unsupported_hypotheses = 0
 
     for obs in observations:
         expected_docs = set(obs.expected_relevant_doc_ids)
         if expected_docs:
-            top_k_docs = set(obs.retrieved_doc_ids[:k])
-            recall_scores.append(len(expected_docs.intersection(top_k_docs)) / len(expected_docs))
+            top_k = list(obs.retrieved_doc_ids[:k])
+            top_k_docs = set(top_k)
+            hits = len(expected_docs.intersection(top_k_docs))
+            recall_scores.append(hits / len(expected_docs))
+            precision_scores.append(hits / len(top_k) if top_k else 0.0)
+            rr = 0.0
+            for idx, doc_id in enumerate(top_k, start=1):
+                if doc_id in expected_docs:
+                    rr = 1.0 / idx
+                    break
+            mrr_scores.append(rr)
 
         resp = obs.investigation_response or {}
         registry = resp.get("evidence_registry") or []
-        valid_ids = {
-            str(entry["local_id"])
-            for entry in registry
-            if isinstance(entry, dict) and entry.get("local_id")
-        }
+        valid_ids: set[str] = set()
+        substantive_ids: set[str] = set()
+        for entry in registry:
+            if not isinstance(entry, dict) or not entry.get("local_id"):
+                continue
+            eid = str(entry["local_id"])
+            valid_ids.add(eid)
+            if "excerpt" not in entry or bool(str(entry.get("excerpt") or "").strip()):
+                substantive_ids.add(eid)
 
         for observation in resp.get("observations") or []:
             if not isinstance(observation, dict):
                 continue
-            for eid in observation.get("evidence_ids") or []:
+            total_evidence_items += 1
+            eids = [str(eid) for eid in (observation.get("evidence_ids") or [])]
+            for eid in eids:
                 total_citations += 1
-                if str(eid) in valid_ids:
+                if eid in valid_ids:
                     valid_citations += 1
+            if eids and all(eid in substantive_ids for eid in eids):
+                substantively_supported_items += 1
 
         for hyp in resp.get("hypotheses") or []:
             if not isinstance(hyp, dict):
                 continue
-            for field_name in ("supporting_evidence", "contradicting_evidence"):
-                for eid in hyp.get(field_name) or []:
-                    total_citations += 1
-                    if str(eid) in valid_ids:
-                        valid_citations += 1
+            total_evidence_items += 1
+            total_hypotheses += 1
+            supporting = [str(eid) for eid in (hyp.get("supporting_evidence") or [])]
+            contradicting = [str(eid) for eid in (hyp.get("contradicting_evidence") or [])]
+            for eid in supporting + contradicting:
+                total_citations += 1
+                if eid in valid_ids:
+                    valid_citations += 1
+
+            has_invalid = any(eid not in valid_ids for eid in supporting + contradicting)
+            if not supporting or has_invalid:
+                unsupported_hypotheses += 1
+            elif all(eid in substantive_ids for eid in supporting):
+                substantively_supported_items += 1
 
     retrieval_recall_at_k = (
         round(sum(recall_scores) / len(recall_scores), 6) if recall_scores else None
     )
+    retrieval_precision_at_k = (
+        round(sum(precision_scores) / len(precision_scores), 6) if precision_scores else None
+    )
+    retrieval_mrr = round(sum(mrr_scores) / len(mrr_scores), 6) if mrr_scores else None
+
     return {
         "retrieval_recall_at_k": retrieval_recall_at_k,
+        "retrieval_precision_at_k": retrieval_precision_at_k,
+        "retrieval_mrr": retrieval_mrr,
         "k": k,
         "retrieval_evaluated_count": len(recall_scores),
         "citation_validity_rate": _safe_div(valid_citations, total_citations),
         "valid_citations": valid_citations,
         "total_citations": total_citations,
+        "substantive_evidence_support_rate": _safe_div(
+            substantively_supported_items, total_evidence_items
+        ),
+        "substantively_supported_items": substantively_supported_items,
+        "total_evidence_items": total_evidence_items,
+        "unsupported_hypothesis_count": unsupported_hypotheses,
+        "total_hypotheses": total_hypotheses,
+        "unsupported_hypothesis_rate": _safe_div(unsupported_hypotheses, total_hypotheses),
     }
 
 
@@ -212,20 +294,29 @@ def score_abstention(observations: Sequence[ScenarioObservation]) -> dict[str, A
     }
 
 
+def _resolve_cost_for_observation(obs: ScenarioObservation) -> tuple[float | None, float | None, float | None]:
+    gen = float(obs.generation_cost_usd) if obs.generation_cost_usd is not None else None
+    emb = float(obs.embedding_cost_usd) if obs.embedding_cost_usd is not None else None
+    if obs.cost_usd is not None:
+        total = float(obs.cost_usd)
+    elif gen is not None or emb is not None:
+        total = (gen or 0.0) + (emb or 0.0)
+    else:
+        total = None
+    return total, gen, emb
+
+
 def score_latency_and_cost(
     observations: Sequence[ScenarioObservation],
     *,
     provider_mode: str = "fixture",
 ) -> dict[str, Any]:
-    latencies = sorted(float(o.latency_ms) for o in observations if o.latency_ms is not None)
-    latency_mean = round(sum(latencies) / len(latencies), 3) if latencies else None
-    latency_p50 = _percentile(latencies, 0.50)
-    latency_p95 = _percentile(latencies, 0.95)
+    lat_stats = _timing_stats([o.latency_ms for o in observations if o.latency_ms is not None])
 
-    known_input_tokens = [o.input_tokens for o in observations if o.input_tokens is not None]
-    known_output_tokens = [o.output_tokens for o in observations if o.output_tokens is not None]
-    input_tokens_total = sum(known_input_tokens) if known_input_tokens else None
-    output_tokens_total = sum(known_output_tokens) if known_output_tokens else None
+    token_sources = {o.token_source for o in observations}
+    invalid_token_sources = token_sources - VALID_TOKEN_SOURCES
+    if invalid_token_sources:
+        raise ValueError(f"Invalid token_source values: {sorted(invalid_token_sources)}")
 
     sources = {o.cost_source for o in observations}
     invalid_sources = sources - VALID_COST_SOURCES
@@ -233,30 +324,73 @@ def score_latency_and_cost(
         raise ValueError(f"Invalid cost_source values: {sorted(invalid_sources)}")
 
     if provider_mode == "fixture":
+        input_tokens_total: int | None = sum(o.input_tokens or 0 for o in observations)
+        output_tokens_total: int | None = sum(o.output_tokens or 0 for o in observations)
+        embedding_tokens_total: int | None = sum(o.embedding_tokens or 0 for o in observations)
+        total_tokens: int | None = (
+            (input_tokens_total or 0) + (output_tokens_total or 0) + (embedding_tokens_total or 0)
+        )
+        token_usage_status = "fixture_zero_tokens"
         cost_status = "fixture_zero_cost"
         cost_usd_total: float | None = 0.0
+        generation_cost_usd_total: float | None = 0.0
+        embedding_cost_usd_total: float | None = 0.0
     else:
-        known_costs = [float(o.cost_usd) for o in observations if o.cost_usd is not None]
-        if not known_costs or "unknown" in sources:
+        known_in = [o.input_tokens for o in observations if o.input_tokens is not None]
+        known_out = [o.output_tokens for o in observations if o.output_tokens is not None]
+        known_emb = [o.embedding_tokens for o in observations if o.embedding_tokens is not None]
+
+        input_tokens_total = sum(known_in) if known_in else None
+        output_tokens_total = sum(known_out) if known_out else None
+        embedding_tokens_total = sum(known_emb) if known_emb else None
+        if input_tokens_total is not None or output_tokens_total is not None or embedding_tokens_total is not None:
+            total_tokens = (input_tokens_total or 0) + (output_tokens_total or 0) + (embedding_tokens_total or 0)
+        else:
+            total_tokens = None
+
+        if not observations or (not known_in and not known_out and not known_emb):
+            token_usage_status = "unknown"
+        elif "unknown" in token_sources:
+            token_usage_status = "unknown"
+        elif "estimated" in token_sources:
+            token_usage_status = "estimated"
+        else:
+            token_usage_status = "reported"
+
+        resolved_costs = [_resolve_cost_for_observation(o) for o in observations]
+        known_totals = [c[0] for c in resolved_costs if c[0] is not None]
+        known_gens = [c[1] for c in resolved_costs if c[1] is not None]
+        known_embs = [c[2] for c in resolved_costs if c[2] is not None]
+
+        cost_usd_total = round(sum(known_totals), 6) if known_totals else None
+        generation_cost_usd_total = round(sum(known_gens), 6) if known_gens else None
+        embedding_cost_usd_total = round(sum(known_embs), 6) if known_embs else None
+
+        if not known_totals or "unknown" in sources or len(known_totals) < len(observations):
             cost_status = "unknown"
-            cost_usd_total = round(sum(known_costs), 6) if known_costs else None
         elif "estimated" in sources:
             cost_status = "estimated"
-            cost_usd_total = round(sum(known_costs), 6)
+        elif "reported" in sources:
+            cost_status = "reported"
         else:
             cost_status = "billed"
-            cost_usd_total = round(sum(known_costs), 6)
 
     return {
-        "latency_ms_mean": latency_mean,
-        "latency_ms_p50": latency_p50,
-        "latency_ms_p95": latency_p95,
-        "latency_samples": len(latencies),
+        "latency_ms_mean": lat_stats["mean"],
+        "latency_ms_p50": lat_stats["p50"],
+        "latency_ms_p95": lat_stats["p95"],
+        "latency_samples": lat_stats["samples"],
         "input_tokens_total": input_tokens_total,
         "output_tokens_total": output_tokens_total,
+        "embedding_tokens_total": embedding_tokens_total,
+        "total_tokens": total_tokens,
+        "token_usage_status": token_usage_status,
         "cost_usd_total": cost_usd_total,
+        "generation_cost_usd_total": generation_cost_usd_total,
+        "embedding_cost_usd_total": embedding_cost_usd_total,
         "cost_status": cost_status,
-        "cost_is_billed": 1 if cost_status == "billed" else 0,
+        "cost_is_billed": 1 if cost_status in {"billed", "reported"} else 0,
+        "cost_is_reported": 1 if cost_status in {"billed", "reported"} else 0,
         "cost_is_estimated": 1 if cost_status == "estimated" else 0,
         "cost_is_unknown": 1 if cost_status == "unknown" else 0,
     }
@@ -275,12 +409,23 @@ def compute_all_metrics(
     perf = score_latency_and_cost(observations, provider_mode=provider_mode)
 
     metrics: dict[str, float | int | None] = {
+        "incident_detection_precision": detection["precision"],
         "incident_detection_recall": detection["recall"],
         "incident_detection_fpr": detection["false_positive_rate"],
+        "detection_time_ms_mean": detection["detection_time_ms_mean"],
+        "detection_time_ms_p50": detection["detection_time_ms_p50"],
+        "detection_time_ms_p95": detection["detection_time_ms_p95"],
+        "recovery_time_ms_mean": detection["recovery_time_ms_mean"],
+        "recovery_time_ms_p50": detection["recovery_time_ms_p50"],
+        "recovery_time_ms_p95": detection["recovery_time_ms_p95"],
         "root_cause_top1_accuracy": root_cause["top1_accuracy"],
         "root_cause_recall_at_3": root_cause["recall_at_3"],
         f"retrieval_recall_at_{retrieval_k}": retrieval["retrieval_recall_at_k"],
+        f"retrieval_precision_at_{retrieval_k}": retrieval["retrieval_precision_at_k"],
+        "retrieval_mrr": retrieval["retrieval_mrr"],
         "citation_validity_rate": retrieval["citation_validity_rate"],
+        "substantive_evidence_support_rate": retrieval["substantive_evidence_support_rate"],
+        "unsupported_hypothesis_rate": retrieval["unsupported_hypothesis_rate"],
         "abstention_rate": abstention["abstention_rate"],
         "expected_abstention_accuracy": abstention["expected_abstention_accuracy"],
         "latency_ms_mean": perf["latency_ms_mean"],
@@ -288,8 +433,13 @@ def compute_all_metrics(
         "latency_ms_p95": perf["latency_ms_p95"],
         "input_tokens_total": perf["input_tokens_total"],
         "output_tokens_total": perf["output_tokens_total"],
+        "embedding_tokens_total": perf["embedding_tokens_total"],
+        "total_tokens": perf["total_tokens"],
         "cost_usd_total": perf["cost_usd_total"],
+        "generation_cost_usd_total": perf["generation_cost_usd_total"],
+        "embedding_cost_usd_total": perf["embedding_cost_usd_total"],
         "cost_is_billed": perf["cost_is_billed"],
+        "cost_is_reported": perf["cost_is_reported"],
         "cost_is_estimated": perf["cost_is_estimated"],
         "cost_is_unknown": perf["cost_is_unknown"],
     }
@@ -298,9 +448,14 @@ def compute_all_metrics(
         "total_scenarios": len(observations),
         "positive_scenarios": detection["positive_scenarios"],
         "negative_scenarios": detection["negative_scenarios"],
+        "detection_time_samples": detection["detection_time_samples"],
+        "recovery_time_samples": detection["recovery_time_samples"],
         "root_cause_evaluated": root_cause["evaluated_count"],
         "retrieval_evaluated": retrieval["retrieval_evaluated_count"],
         "total_citations": retrieval["total_citations"],
+        "total_evidence_items": retrieval["total_evidence_items"],
+        "total_hypotheses": retrieval["total_hypotheses"],
+        "unsupported_hypothesis_count": retrieval["unsupported_hypothesis_count"],
         "expected_abstention_scenarios": abstention["expected_abstention_count"],
         "latency_samples": perf["latency_samples"],
     }
@@ -311,8 +466,13 @@ def compute_all_metrics(
         "cost_report": {
             "provider_mode": provider_mode,
             "cost_status": perf["cost_status"],
+            "token_usage_status": perf["token_usage_status"],
             "cost_usd_total": perf["cost_usd_total"],
+            "generation_cost_usd_total": perf["generation_cost_usd_total"],
+            "embedding_cost_usd_total": perf["embedding_cost_usd_total"],
             "input_tokens_total": perf["input_tokens_total"],
             "output_tokens_total": perf["output_tokens_total"],
+            "embedding_tokens_total": perf["embedding_tokens_total"],
+            "total_tokens": perf["total_tokens"],
         },
     }
