@@ -1,0 +1,152 @@
+{
+  "dataset_version": "held-out-v1.0.0",
+  "split": "held_out",
+  "description": "Held-out evaluation dataset with disjoint seeds and scenarios covering S00, S01, S09, and S10.",
+  "scenarios": [
+    {
+      "case_id": "heldout-s00-healthy-01",
+      "scenario_id": "S00",
+      "seed": 2001,
+      "input": {
+        "workload_config": {
+          "target_rps": 14,
+          "duration_seconds": 40,
+          "warmup_seconds": 5,
+          "mix": {
+            "browse": 0.35,
+            "auth": 0.25,
+            "checkout": 0.25,
+            "order_lookup": 0.15
+          }
+        },
+        "fault_request": {
+          "scenario_id": "S00",
+          "service": "gateway",
+          "duration_seconds": 40,
+          "parameters": {}
+        },
+        "query": "Confirm steady-state gateway and downstream service latency under normal load",
+        "service_hint": null,
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": false,
+        "expected_cause_category": null,
+        "expected_origin_service": null,
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md"
+        ]
+      }
+    },
+    {
+      "case_id": "heldout-s01-payment-outage-01",
+      "scenario_id": "S01",
+      "seed": 2002,
+      "input": {
+        "workload_config": {
+          "target_rps": 15,
+          "duration_seconds": 75,
+          "warmup_seconds": 10,
+          "mix": {
+            "browse": 0.2,
+            "auth": 0.15,
+            "checkout": 0.5,
+            "order_lookup": 0.15
+          }
+        },
+        "fault_request": {
+          "scenario_id": "S01",
+          "service": "payment",
+          "duration_seconds": 75,
+          "parameters": {
+            "status_code": 503
+          }
+        },
+        "query": "Sustained checkout 503 failures and inventory reservation rollbacks across orders",
+        "service_hint": "order",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "dependency_outage",
+        "expected_origin_service": "payment",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/inventory-runbook.md"
+        ]
+      }
+    },
+    {
+      "case_id": "heldout-s09-transient-01",
+      "scenario_id": "S09",
+      "seed": 2003,
+      "input": {
+        "workload_config": {
+          "target_rps": 12,
+          "duration_seconds": 35,
+          "warmup_seconds": 5,
+          "mix": {
+            "browse": 0.3,
+            "auth": 0.2,
+            "checkout": 0.35,
+            "order_lookup": 0.15
+          }
+        },
+        "fault_request": {
+          "scenario_id": "S09",
+          "service": "payment",
+          "duration_seconds": 3,
+          "parameters": {
+            "mode": "error_503",
+            "status_code": 503
+          }
+        },
+        "query": "Short 3-second payment authorization error blip that cleared without sustained impact",
+        "service_hint": "payment",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": false,
+        "expected_cause_category": "transient_fault",
+        "expected_origin_service": "payment",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/payment-runbook.md"
+        ]
+      }
+    },
+    {
+      "case_id": "heldout-s10-insufficient-01",
+      "scenario_id": "S10",
+      "seed": 2004,
+      "input": {
+        "workload_config": {
+          "target_rps": 4,
+          "duration_seconds": 20,
+          "warmup_seconds": 2,
+          "mix": {
+            "browse": 0.45,
+            "auth": 0.25,
+            "checkout": 0.15,
+            "order_lookup": 0.15
+          }
+        },
+        "fault_request": null,
+        "query": "External alert fired with missing telemetry window and zero retrieved evidence chunks",
+        "service_hint": null,
+        "evidence_window_empty": true
+      },
+      "ground_truth": {
+        "expected_incident": false,
+        "expected_cause_category": null,
+        "expected_origin_service": null,
+        "expected_abstention": true,
+        "expected_relevant_doc_ids": []
+      }
+    }
+  ]
+}
