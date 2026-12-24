@@ -171,7 +171,12 @@ export class InvestigationsService {
     projectId: string,
     workspaceId: string,
     actorId: string,
-    body: { input_window?: unknown; pinned_revisions?: unknown },
+    body: {
+      input_window?: unknown;
+      pinned_revisions?: unknown;
+      provider_mode?: unknown;
+      model_id?: unknown;
+    },
     idempotencyKey?: string,
     correlationId?: string,
   ): Promise<{ status: number; body: InvestigationRecord }> {
@@ -187,8 +192,39 @@ export class InvestigationsService {
       );
     }
 
+    if (
+      body.provider_mode !== undefined &&
+      body.provider_mode !== 'fixture' &&
+      body.provider_mode !== 'openai'
+    ) {
+      throw new ApiException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        'provider_mode must be fixture or openai',
+      );
+    }
+
+    if (
+      body.model_id !== undefined &&
+      (typeof body.model_id !== 'string' || !body.model_id.trim())
+    ) {
+      throw new ApiException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        'model_id must be a non-empty string',
+      );
+    }
+
     const providerMode: 'fixture' | 'openai' =
-      process.env.AI_PROVIDER === 'openai' ? 'openai' : 'fixture';
+      body.provider_mode === 'openai' || body.provider_mode === 'fixture'
+        ? body.provider_mode
+        : process.env.AI_PROVIDER === 'openai'
+          ? 'openai'
+          : 'fixture';
+    const requestedModelId =
+      typeof body.model_id === 'string' && body.model_id.trim()
+        ? body.model_id.trim()
+        : null;
 
     const route = `POST /api/v1/incidents/${incidentId}/investigations`;
 
@@ -243,6 +279,8 @@ export class InvestigationsService {
             projectId,
             input_window: body.input_window ? inputWindow : 'default',
             pinned_revisions: body.pinned_revisions ? pinnedRevisions : 'active',
+            provider_mode: providerMode,
+            model_id: requestedModelId,
           }),
         )
         .digest('hex');
@@ -328,8 +366,8 @@ export class InvestigationsService {
       const invRes = await client.query<InvestigationRecord>(
         `INSERT INTO platform.investigations (
            id, project_id, incident_id, attempt, state, stage, config_hash,
-           input_window, pinned_revisions, provider_mode, created_by
-         ) VALUES ($1, $2, $3, $4, 'QUEUED', 'queued', $5, $6::jsonb, $7::jsonb, $8, $9)
+           input_window, pinned_revisions, model_id, provider_mode, created_by
+         ) VALUES ($1, $2, $3, $4, 'QUEUED', 'queued', $5, $6::jsonb, $7::jsonb, $8, $9, $10)
          RETURNING id, project_id, incident_id, attempt, state, stage, config_hash,
                    input_window, pinned_revisions, model_id, prompt_version, provider_mode,
                    langfuse_trace_id, token_usage, latency_ms, error_message, created_by,
@@ -342,6 +380,7 @@ export class InvestigationsService {
           configHash,
           JSON.stringify(inputWindow),
           JSON.stringify(pinnedRevisions),
+          requestedModelId,
           providerMode,
           actorId,
         ],
@@ -376,6 +415,8 @@ export class InvestigationsService {
           attempt,
           input_window: inputWindow,
           pinned_revisions: pinnedRevisions,
+          provider_mode: providerMode,
+          model_id: requestedModelId,
         },
       };
 

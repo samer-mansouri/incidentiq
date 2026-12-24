@@ -7,6 +7,8 @@ import { InvestigationHandler } from '../src/detection/investigation.handler';
 class MockWorkerDb implements DetectionDb {
   investigationState = 'QUEUED';
   incidentState = 'INVESTIGATING';
+  pinnedProviderMode: 'fixture' | 'openai' | null = null;
+  pinnedModelId: string | null = null;
   tokenUsage: Record<string, unknown> | null = null;
   errorMessage: string | null = null;
   auditActions: string[] = [];
@@ -16,8 +18,17 @@ class MockWorkerDb implements DetectionDb {
     params: unknown[] = [],
   ): Promise<QueryResultLike<T>> {
     const sql = text.replace(/\s+/g, ' ').trim();
-    if (sql.startsWith('SELECT state FROM platform.investigations')) {
-      return { rows: [{ state: this.investigationState } as unknown as T], rowCount: 1 };
+    if (sql.startsWith('SELECT state')) {
+      return {
+        rows: [
+          {
+            state: this.investigationState,
+            provider_mode: this.pinnedProviderMode ?? undefined,
+            model_id: this.pinnedModelId,
+          } as unknown as T,
+        ],
+        rowCount: 1,
+      };
     }
     if (sql.startsWith("UPDATE platform.investigations SET state = 'RUNNING'")) {
       this.investigationState = 'RUNNING';
@@ -66,11 +77,13 @@ describe('InvestigationHandler retry, timeout, cancellation, and token metadata'
   const originalUrl = process.env.AI_ENGINE_URL;
   const originalSecret = process.env.INTERNAL_SERVICE_JWT_SECRET;
   const originalDeadline = process.env.INVESTIGATION_DEADLINE_MS;
+  const originalProvider = process.env.AI_PROVIDER;
 
   afterEach(() => {
     process.env.AI_ENGINE_URL = originalUrl;
     process.env.INTERNAL_SERVICE_JWT_SECRET = originalSecret;
     process.env.INVESTIGATION_DEADLINE_MS = originalDeadline;
+    process.env.AI_PROVIDER = originalProvider;
   });
 
   function makeJob() {
@@ -279,6 +292,7 @@ describe('InvestigationHandler retry, timeout, cancellation, and token metadata'
     try {
       process.env.AI_ENGINE_URL = `http://127.0.0.1:${port}`;
       process.env.INTERNAL_SERVICE_JWT_SECRET = 'test-internal-jwt-secret-32-chars-min';
+      process.env.AI_PROVIDER = 'openai';
       const db = new MockWorkerDb();
       const handler = new InvestigationHandler(new DetectionRepository(db));
       const result = await handler.execute(makeJob());
@@ -295,6 +309,104 @@ describe('InvestigationHandler retry, timeout, cancellation, and token metadata'
         estimated_cost_usd: 0.00027,
       });
       expect(typeof db.tokenUsage?.latency_ms).toBe('number');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('fails explicitly when worker restarts with a different AI_PROVIDER than pinned investigation', async () => {
+    let called = false;
+    const server = http.createServer((_req, res) => {
+      called = true;
+      res.writeHead(200);
+      res.end('{}');
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+
+    try {
+      process.env.AI_ENGINE_URL = `http://127.0.0.1:${port}`;
+      process.env.INTERNAL_SERVICE_JWT_SECRET = 'test-internal-jwt-secret-32-chars-min';
+      process.env.AI_PROVIDER = 'fixture';
+
+      const db = new MockWorkerDb();
+      db.pinnedProviderMode = 'openai';
+      db.pinnedModelId = 'gpt-4o-mini';
+
+      const handler = new InvestigationHandler(new DetectionRepository(db));
+      const result = await handler.execute({
+        ...makeJob(),
+        provider_mode: 'openai',
+        model_id: 'gpt-4o-mini',
+      });
+
+      expect(called).toBe(false);
+      expect(result.investigationState).toBe('FAILED');
+      expect(result.incidentState).toBe('INVESTIGATION_FAILED');
+      expect(db.errorMessage).toContain('Provider configuration mismatch');
+      expect(db.auditActions).toContain('investigation.failed');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('fails explicitly when AI Engine returns a different provider_mode than pinned', async () => {
+    const server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => {
+        body += c;
+      });
+      req.on('end', () => {
+        const parsed = JSON.parse(body) as { incident_id: string; run_id: string };
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'x-ai-provider-mode': 'fixture',
+          'x-ai-model-id': 'fixture-v1',
+        });
+        res.end(
+          JSON.stringify({
+            schema_version: 1,
+            incident_id: parsed.incident_id,
+            run_id: parsed.run_id,
+            status: 'review_required',
+            observations: [{ statement: 'Observed [E1]', evidence_ids: ['E1'] }],
+            hypotheses: [],
+            recommended_actions: [{ action: 'Review', requires_review: true }],
+            limitations: [],
+            model: { id: 'fixture-v1', prompt_version: 'v1', provider_mode: 'fixture', langfuse_trace_id: null },
+            evidence_registry: [
+              {
+                local_id: 'E1',
+                kind: 'log_event',
+                source_ref: 'evt_1',
+                source_revision: null,
+                excerpt: '503',
+                content_hash: 'sha256:1234567890',
+              },
+            ],
+          }),
+        );
+      });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+
+    try {
+      process.env.AI_ENGINE_URL = `http://127.0.0.1:${port}`;
+      process.env.INTERNAL_SERVICE_JWT_SECRET = 'test-internal-jwt-secret-32-chars-min';
+      process.env.AI_PROVIDER = 'openai';
+
+      const db = new MockWorkerDb();
+      db.pinnedProviderMode = 'openai';
+
+      const handler = new InvestigationHandler(new DetectionRepository(db));
+      const result = await handler.execute({ ...makeJob(), provider_mode: 'openai' });
+
+      expect(result.investigationState).toBe('FAILED');
+      expect(result.incidentState).toBe('INVESTIGATION_FAILED');
+      expect(db.errorMessage).toContain('Provider execution mismatch');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

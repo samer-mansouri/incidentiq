@@ -102,6 +102,8 @@ export interface InvestigationExecuteJobPayload {
   attempt: number;
   input_window: { start: string; end: string };
   pinned_revisions: string[];
+  provider_mode?: 'fixture' | 'openai';
+  model_id?: string | null;
 }
 
 export interface EvidenceRegistryEntry {

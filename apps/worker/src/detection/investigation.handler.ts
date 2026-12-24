@@ -51,18 +51,40 @@ export class InvestigationHandler {
     return candidate && typeof candidate.query === 'function' ? candidate : null;
   }
 
-  private async isInvestigationCancelled(investigationId: string): Promise<boolean> {
+  private async getInvestigationExecutionState(investigationId: string): Promise<{
+    state: string;
+    providerMode: 'fixture' | 'openai' | null;
+    modelId: string | null;
+  } | null> {
     const db = this.getDb();
-    if (!db) return false;
+    if (!db) return null;
     try {
-      const res = await db.query<{ state: string }>(
-        `SELECT state FROM platform.investigations WHERE id = $1 LIMIT 1`,
+      const res = await db.query<{
+        state: string;
+        provider_mode?: 'fixture' | 'openai';
+        model_id?: string | null;
+      }>(
+        `SELECT state, provider_mode, model_id FROM platform.investigations WHERE id = $1 LIMIT 1`,
         [investigationId],
       );
-      return res.rows[0]?.state === 'CANCELLED';
+      const row = res.rows[0];
+      if (!row) return null;
+      return {
+        state: row.state,
+        providerMode:
+          row.provider_mode === 'openai' || row.provider_mode === 'fixture'
+            ? row.provider_mode
+            : null,
+        modelId: row.model_id ?? null,
+      };
     } catch {
-      return false;
+      return null;
     }
+  }
+
+  private async isInvestigationCancelled(investigationId: string): Promise<boolean> {
+    const execState = await this.getInvestigationExecutionState(investigationId);
+    return execState?.state === 'CANCELLED';
   }
 
   private async persistCancellation(params: {
@@ -166,7 +188,8 @@ export class InvestigationHandler {
   async execute(job: InvestigationExecuteJobPayload): Promise<InvestigationExecutionResult> {
     const startedAt = Date.now();
 
-    if (await this.isInvestigationCancelled(job.investigation_id)) {
+    const execState = await this.getInvestigationExecutionState(job.investigation_id);
+    if (execState?.state === 'CANCELLED') {
       return {
         investigationId: job.investigation_id,
         incidentId: job.incident_id,
@@ -175,9 +198,45 @@ export class InvestigationHandler {
       };
     }
 
+    const workerProviderMode: 'fixture' | 'openai' =
+      process.env.AI_PROVIDER === 'openai' ? 'openai' : 'fixture';
+    const pinnedProviderMode: 'fixture' | 'openai' =
+      execState?.providerMode ?? job.provider_mode ?? workerProviderMode;
+    const pinnedModelId = execState?.modelId ?? job.model_id ?? undefined;
+
+    if (
+      (execState?.providerMode || job.provider_mode) &&
+      pinnedProviderMode !== workerProviderMode
+    ) {
+      const latencyMs = Date.now() - startedAt;
+      const mismatchMsg = `Provider configuration mismatch: investigation pinned to ${pinnedProviderMode} but worker configured for ${workerProviderMode}`;
+      await this.repo.completeInvestigationFailure({
+        investigationId: job.investigation_id,
+        incidentId: job.incident_id,
+        errorMessage: mismatchMsg,
+        latencyMs,
+      });
+      await this.recordTokenUsageAndAudit({
+        projectId: job.project_id,
+        investigationId: job.investigation_id,
+        incidentId: job.incident_id,
+        investigationState: 'FAILED',
+        incidentState: 'INVESTIGATION_FAILED',
+        tokenUsage: null,
+        providerMode: pinnedProviderMode,
+        latencyMs,
+      });
+      return {
+        investigationId: job.investigation_id,
+        incidentId: job.incident_id,
+        investigationState: 'FAILED',
+        incidentState: 'INVESTIGATION_FAILED',
+      };
+    }
+
     await this.repo.markInvestigationRunning(job.investigation_id, job.incident_id);
 
-    const providerMode = process.env.AI_PROVIDER === 'openai' ? 'openai' : 'fixture';
+    const providerMode = pinnedProviderMode;
     const aiEngineUrl = (process.env.AI_ENGINE_URL ?? 'http://127.0.0.1:5000').replace(/\/+$/, '');
     const jwtSecret = process.env.INTERNAL_SERVICE_JWT_SECRET ?? '';
     const deadlineMs = Number(process.env.INVESTIGATION_DEADLINE_MS ?? 30_000);
@@ -192,6 +251,7 @@ export class InvestigationHandler {
       pinned_revisions: job.pinned_revisions,
       config: {
         provider_mode: providerMode,
+        ...(pinnedModelId ? { model_id: pinnedModelId } : {}),
         max_query_rewrites: 1,
         max_input_tokens: 4096,
         max_output_tokens: 1024,
@@ -241,6 +301,12 @@ export class InvestigationHandler {
       const headerModelId = response.headers.get('x-ai-model-id') || data.model?.id || null;
       const headerPromptVersion = response.headers.get('x-ai-prompt-version') || data.model?.prompt_version || null;
       const headerProviderMode = response.headers.get('x-ai-provider-mode') || data.model?.provider_mode || providerMode;
+
+      if (headerProviderMode !== providerMode) {
+        throw new Error(
+          `Provider execution mismatch: expected ${providerMode} but AI Engine executed with ${headerProviderMode}`,
+        );
+      }
       const headerUsageSource = response.headers.get('x-ai-token-usage-source');
       const headerModelCalls = parseOptionalInt(response.headers.get('x-ai-model-calls'));
       const headerLangfuseTraceId = response.headers.get('x-langfuse-trace-id') || data.model?.langfuse_trace_id || null;
