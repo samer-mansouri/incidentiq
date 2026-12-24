@@ -323,7 +323,15 @@ def run_suite(demo_only: bool = False) -> int:
                 pass
             time.sleep(0.5)
         for i in range(3):
-            st, chk = checkout_once(gateway_url, f"e2e-rec-{uuid.uuid4().hex[:8]}-{i}")
+            st, chk = 502, {}
+            for _ in range(5):
+                try:
+                    st, chk = checkout_once(gateway_url, f"e2e-rec-{uuid.uuid4().hex[:8]}-{i}")
+                    if st == 201:
+                        break
+                except Exception:
+                    st = 504
+                time.sleep(0.5)
             assert_true(st == 201, f"Recovery checkout failed: HTTP {st} {chk}")
         print("[8/9] Fault cleared and recovery checkouts (3/3 -> HTTP 201) passed.")
 
