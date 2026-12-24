@@ -5,7 +5,9 @@ import { CorrelationMiddleware } from './common/correlation.middleware';
 import { DatabaseModule } from './database/database.module';
 import { HealthController } from './health/health.controller';
 import { IncidentsModule } from './incidents/incidents.module';
+import { KnowledgeModule } from './knowledge/knowledge.module';
 import { ProjectsModule } from './projects/projects.module';
+import { TelemetryModule } from './telemetry/telemetry.module';
 
 @Module({
   imports: [
@@ -14,6 +16,8 @@ import { ProjectsModule } from './projects/projects.module';
     AuthModule,
     ProjectsModule,
     IncidentsModule,
+    TelemetryModule,
+    KnowledgeModule,
   ],
   controllers: [HealthController],
 })

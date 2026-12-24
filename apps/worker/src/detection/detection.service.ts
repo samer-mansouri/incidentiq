@@ -5,7 +5,6 @@ import { DetectionRepository } from './detection.repository';
 import {
   computeIncidentFingerprint,
   DEPENDENCY_RULE_ID,
-  DEPENDENCY_RULE_VERSION,
   deriveAlertSeverity,
   ERROR_RATE_RULE_ID,
   ERROR_RATE_RULE_VERSION,

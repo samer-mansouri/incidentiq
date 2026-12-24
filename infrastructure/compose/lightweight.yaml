@@ -94,6 +94,34 @@ services:
     networks:
       - incidentiq_net
 
+  telemetry-adapter:
+    build:
+      context: ../..
+      dockerfile: services/telemetry-adapter/Dockerfile
+    container_name: incidentiq-telemetry-adapter
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      TELEMETRY_ADAPTER_PORT: "4319"
+      PLATFORM_API_URL: "http://api:4000"
+      INGESTION_KEY: "${INGESTION_KEY:-}"
+    ports:
+      - "127.0.0.1:${TELEMETRY_ADAPTER_PORT:-4319}:4319"
+    mem_limit: 192m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4319/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    networks:
+      - incidentiq_net
+
   api:
     build:
       context: ../..
@@ -127,10 +155,47 @@ services:
     networks:
       - incidentiq_net
 
+  worker:
+    build:
+      context: ../..
+      dockerfile: apps/worker/Dockerfile
+    container_name: incidentiq-worker
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    environment:
+      WORKER_PORT: "4050"
+      DATABASE_URL_PLATFORM: "postgresql://${IQ_PLATFORM_DB_USER:-iq_platform}:${IQ_PLATFORM_DB_PASSWORD:-change-me-local-platform-only}@postgres:5432/${POSTGRES_DB:-incidentiq}?options=-csearch_path%3Dplatform"
+      REDIS_URL: "redis://redis:6379"
+      QDRANT_URL: "http://qdrant:6333"
+      AI_ENGINE_URL: "http://ai-engine:5000"
+      AI_PROVIDER: "${AI_PROVIDER:-fixture}"
+      AI_EMBEDDING_DIM: "${AI_EMBEDDING_DIM:-64}"
+      INTERNAL_SERVICE_JWT_SECRET: "${INTERNAL_SERVICE_JWT_SECRET:-change-me-local-internal-jwt-secret-min-32-chars}"
+    ports:
+      - "127.0.0.1:${WORKER_PORT:-4050}:4050"
+    mem_limit: 384m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4050/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    networks:
+      - incidentiq_net
+
   web:
     build:
-      context: ../../apps/web
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: apps/web/Dockerfile
       args:
         NEXT_PUBLIC_API_URL: "http://127.0.0.1:${API_PORT:-4000}/api/v1"
     container_name: incidentiq-web
@@ -330,6 +395,38 @@ services:
     cpus: 0.5
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4100/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    networks:
+      - incidentiq_net
+
+  sim-controller:
+    build:
+      context: ../..
+      dockerfile: simulation/controller/Dockerfile
+    container_name: incidentiq-sim-controller
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      sim-payment:
+        condition: service_healthy
+    environment:
+      PORT: "4200"
+      APP_ENV: "simulation"
+      SIM_PAYMENT_URL: "http://sim-payment:4103"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:-change-me-local-jwt-access-secret-min-32-chars}"
+      DATABASE_URL_BENCHMARK: "postgresql://${IQ_BENCH_DB_USER:-iq_bench}:${IQ_BENCH_DB_PASSWORD:-change-me-local-bench-only}@postgres:5432/${POSTGRES_DB:-incidentiq}?options=-csearch_path%3Dbenchmark"
+    ports:
+      - "127.0.0.1:${SIM_CONTROLLER_PORT:-4200}:4200"
+    mem_limit: 192m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4200/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
       timeout: 3s
       retries: 10
