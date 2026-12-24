@@ -314,6 +314,11 @@ def run_suite(demo_only: bool = False) -> int:
         st, _ = http_json("DELETE", f"{controller_url}/demo/runs/{run_id}/faults/{fault_id}", headers=sim_headers)
         assert_true(st == 200, f"Fault clear failed: {st}")
         fault_id = None
+        for _ in range(10):
+            st_probe, _ = checkout_once(gateway_url, f"e2e-rec-probe-{uuid.uuid4().hex[:8]}")
+            if st_probe == 201:
+                break
+            time.sleep(0.5)
         for i in range(3):
             st, chk = checkout_once(gateway_url, f"e2e-rec-{uuid.uuid4().hex[:8]}-{i}")
             assert_true(st == 201, f"Recovery checkout failed: HTTP {st} {chk}")
