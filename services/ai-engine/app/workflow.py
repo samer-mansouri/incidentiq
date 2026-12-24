@@ -434,7 +434,8 @@ def build_investigation_graph(
                 request_data=req,
                 evidence_registry=evidence_registry,
                 limitations=[
-                    "All candidate observations/hypotheses relied on ungrounded citations; abstained safely."
+                    "Candidate output could not be grounded against evidence_registry after validation; abstaining safely.",
+                    *(state.get("validation_errors") or [])[:3],
                 ],
                 provider_mode=mode,
             )
