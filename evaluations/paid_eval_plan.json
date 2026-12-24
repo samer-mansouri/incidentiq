@@ -1,0 +1,74 @@
+{
+  "plan_version": "1.0.0",
+  "purpose": "Budgeted paid OpenAI evaluation run coordinated centrally within USD 5.00 cap.",
+  "budget_cap_usd": 5.0,
+  "soft_alert_usd": 3.5,
+  "models": {
+    "generation_model_id": "gpt-4o-mini",
+    "embedding_model_id": "text-embedding-3-small",
+    "embedding_dimensions": 1536
+  },
+  "pricing_usd_per_1m_tokens": {
+    "gpt-4o-mini": {
+      "input": 0.15,
+      "output": 0.6
+    },
+    "text-embedding-3-small": {
+      "input": 0.02
+    }
+  },
+  "dataset_coverage": {
+    "scenario_ids": ["S00", "S01", "S02", "S03", "S04", "S05", "S09", "S10"],
+    "scenario_type_count": 8,
+    "dev": {
+      "case_count": 16,
+      "seeds": [1001, 1002, 1011, 1012, 1021, 1022, 1031, 1032, 1041, 1042, 1051, 1052, 1091, 1092, 1101, 1102]
+    },
+    "held_out": {
+      "case_count": 16,
+      "seeds": [2001, 2002, 2011, 2012, 2021, 2022, 2031, 2032, 2041, 2042, 2051, 2052, 2091, 2092, 2101, 2102]
+    },
+    "total_scenarios": 32
+  },
+  "request_and_token_budget": {
+    "generation_requests": {
+      "primary": 32,
+      "retry_reserve": 8,
+      "max_total": 40
+    },
+    "embedding_requests": {
+      "corpus_index_batches": 1,
+      "query_embeddings": 32,
+      "max_total": 33
+    },
+    "expected_tokens": {
+      "generation_input_tokens_per_case": 4500,
+      "generation_output_tokens_per_case": 900,
+      "generation_input_tokens_total": 180000,
+      "generation_output_tokens_total": 36000,
+      "embedding_tokens_total": 25000
+    },
+    "estimated_cost_usd": {
+      "generation_input_usd": 0.027,
+      "generation_output_usd": 0.0216,
+      "embedding_usd": 0.0005,
+      "total_estimated_usd": 0.0491,
+      "worst_case_at_max_limits_usd": 0.1445,
+      "remaining_headroom_usd": 4.8555
+    }
+  },
+  "per_investigation_limits": {
+    "max_input_tokens": 12000,
+    "max_output_tokens": 2000,
+    "max_retries": 2,
+    "timeout_seconds": 30,
+    "max_cost_per_investigation_usd": 0.05
+  },
+  "stopping_conditions": [
+    "Hard stop immediately if cumulative billed or estimated spend reaches USD 5.00.",
+    "Emit soft warning and pause for operator confirmation if cumulative spend reaches USD 3.50.",
+    "Abort run if 3 consecutive OpenAI API, schema validation, or timeout errors occur.",
+    "Abort run if AI_PROVIDER is not pinned to 'openai' for paid execution.",
+    "Never tune prompts, thresholds, or retrieval parameters against held_out.json."
+  ]
+}

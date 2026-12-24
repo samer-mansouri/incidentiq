@@ -200,3 +200,111 @@ def test_compute_all_metrics_schema_types() -> None:
         assert val is None or isinstance(val, (int, float))
     for val in summary["denominators"].values():
         assert isinstance(val, int) and val >= 0
+
+
+def test_detection_precision_and_timing_metrics() -> None:
+    obs = [
+        ScenarioObservation(
+            case_id="t1",
+            scenario_id="S01",
+            seed=1,
+            expected_incident=True,
+            detected_incident=True,
+            detection_time_ms=1000.0,
+            recovery_time_ms=60000.0,
+        ),
+        ScenarioObservation(
+            case_id="t2",
+            scenario_id="S02",
+            seed=2,
+            expected_incident=True,
+            detected_incident=True,
+            detection_time_ms=2000.0,
+            recovery_time_ms=40000.0,
+        ),
+        ScenarioObservation(
+            case_id="t3",
+            scenario_id="S09",
+            seed=3,
+            expected_incident=False,
+            detected_incident=True,
+        ),
+    ]
+    det = score_incident_detection(obs)
+    assert det["precision"] == pytest.approx(2 / 3, rel=1e-5)
+    assert det["recall"] == 1.0
+    assert det["detection_time_ms_mean"] == 1500.0
+    assert det["detection_time_ms_p50"] == 1500.0
+    assert det["recovery_time_ms_mean"] == 50000.0
+    assert det["detection_time_samples"] == 2
+    assert det["recovery_time_samples"] == 2
+
+
+def test_substantive_evidence_and_unsupported_hypothesis_detection() -> None:
+    obs = [
+        ScenarioObservation(
+            case_id="e1",
+            scenario_id="S01",
+            seed=1,
+            expected_incident=True,
+            detected_incident=True,
+            investigation_response={
+                "status": "review_required",
+                "observations": [
+                    {"statement": "Supported obs", "evidence_ids": ["E1"]},
+                    {"statement": "Empty obs", "evidence_ids": []},
+                ],
+                "hypotheses": [
+                    {
+                        "rank": 1,
+                        "cause_category": "dependency_outage",
+                        "affected_service": "payment",
+                        "supporting_evidence": ["E1"],
+                        "contradicting_evidence": [],
+                    },
+                    {
+                        "rank": 2,
+                        "cause_category": "unknown",
+                        "affected_service": "order",
+                        "supporting_evidence": [],
+                        "contradicting_evidence": [],
+                    },
+                ],
+                "evidence_registry": [{"local_id": "E1", "excerpt": "503 on /payments/authorize"}],
+            },
+        )
+    ]
+    ret = score_retrieval_and_citations(obs, k=5)
+    assert ret["total_hypotheses"] == 2
+    assert ret["unsupported_hypothesis_count"] == 1
+    assert ret["unsupported_hypothesis_rate"] == 0.5
+    assert ret["total_evidence_items"] == 4
+    assert ret["substantively_supported_items"] == 2
+    assert ret["substantive_evidence_support_rate"] == 0.5
+
+
+def test_embedding_tokens_and_reported_vs_unknown_cost() -> None:
+    reported_obs = [
+        ScenarioObservation(
+            case_id="r1",
+            scenario_id="S01",
+            seed=1,
+            expected_incident=True,
+            detected_incident=True,
+            input_tokens=1000,
+            output_tokens=300,
+            embedding_tokens=200,
+            token_source="reported",
+            generation_cost_usd=0.00033,
+            embedding_cost_usd=0.000004,
+            cost_source="reported",
+        )
+    ]
+    rep = score_latency_and_cost(reported_obs, provider_mode="openai")
+    assert rep["token_usage_status"] == "reported"
+    assert rep["total_tokens"] == 1500
+    assert rep["embedding_tokens_total"] == 200
+    assert rep["cost_status"] == "reported"
+    assert rep["cost_is_reported"] == 1
+    assert rep["cost_usd_total"] == pytest.approx(0.000334, rel=1e-6)
+

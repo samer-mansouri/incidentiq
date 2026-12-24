@@ -3,39 +3,47 @@
 from __future__ import annotations
 
 import copy
+from collections import Counter
 import pytest
 
 from evaluations.datasets import (
     REQUIRED_SCENARIO_IDS,
     load_dataset,
     validate_dataset_payload,
+    validate_disjoint_splits,
 )
 
 
-def test_dev_and_held_out_datasets_cover_required_scenarios() -> None:
+def test_dev_and_held_out_datasets_cover_all_mvp_scenarios_with_multiple_seeds() -> None:
     dev = load_dataset("dev")
     held_out = load_dataset("held_out")
 
     assert dev.split == "dev"
     assert held_out.split == "held_out"
 
-    dev_types = {s.scenario_id for s in dev.scenarios}
-    held_out_types = {s.scenario_id for s in held_out.scenarios}
-    assert REQUIRED_SCENARIO_IDS.issubset(dev_types)
-    assert REQUIRED_SCENARIO_IDS.issubset(held_out_types)
+    expected_mvp = {"S00", "S01", "S02", "S03", "S04", "S05", "S09", "S10"}
+    assert REQUIRED_SCENARIO_IDS == expected_mvp
+
+    dev_counts = Counter(s.scenario_id for s in dev.scenarios)
+    held_counts = Counter(s.scenario_id for s in held_out.scenarios)
+
+    assert expected_mvp.issubset(dev_counts.keys())
+    assert expected_mvp.issubset(held_counts.keys())
+
+    for sid in expected_mvp:
+        assert dev_counts[sid] >= 2, f"dev missing multiple seeds for {sid}"
+        assert held_counts[sid] >= 2, f"held_out missing multiple seeds for {sid}"
 
 
 def test_dev_and_held_out_splits_are_disjoint() -> None:
     dev = load_dataset("dev")
     held_out = load_dataset("held_out")
 
-    dev_ids = {s.case_id for s in dev.scenarios}
-    held_out_ids = {s.case_id for s in held_out.scenarios}
-    assert dev_ids.isdisjoint(held_out_ids)
+    validate_disjoint_splits(dev, held_out)
 
-    dev_seeds = {s.seed for s in dev.scenarios}
-    held_out_seeds = {s.seed for s in held_out.scenarios}
-    assert dev_seeds.isdisjoint(held_out_seeds)
+    dev_queries = {s.input_data.get("query") for s in dev.scenarios}
+    held_queries = {s.input_data.get("query") for s in held_out.scenarios}
+    assert dev_queries.isdisjoint(held_queries)
 
 
 def test_dataset_validator_rejects_ground_truth_in_input() -> None:
@@ -44,33 +52,13 @@ def test_dataset_validator_rejects_ground_truth_in_input() -> None:
         "split": "dev",
         "scenarios": [
             {
-                "case_id": "bad-1",
-                "scenario_id": "S00",
-                "seed": 1,
-                "input": {"expected_incident": False},
-                "ground_truth": {"expected_incident": False},
-            },
-            {
-                "case_id": "bad-2",
-                "scenario_id": "S01",
-                "seed": 2,
-                "input": {},
-                "ground_truth": {"expected_incident": True},
-            },
-            {
-                "case_id": "bad-3",
-                "scenario_id": "S09",
-                "seed": 3,
-                "input": {},
-                "ground_truth": {"expected_incident": False},
-            },
-            {
-                "case_id": "bad-4",
-                "scenario_id": "S10",
-                "seed": 4,
-                "input": {},
-                "ground_truth": {"expected_incident": False},
-            },
+                "case_id": f"bad-{sid}",
+                "scenario_id": sid,
+                "seed": idx,
+                "input": {"expected_incident": False} if sid == "S00" else {},
+                "ground_truth": {"expected_incident": sid in {"S01", "S02", "S03", "S04", "S05"}},
+            }
+            for idx, sid in enumerate(sorted(REQUIRED_SCENARIO_IDS), start=1)
         ],
     }
     with pytest.raises(ValueError, match="forbidden ground-truth keys"):
