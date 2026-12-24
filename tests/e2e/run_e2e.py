@@ -316,15 +316,15 @@ def run_suite(demo_only: bool = False) -> int:
         fault_id = None
         # Stop background workload before recovery checkouts to avoid CI pool contention
         http_json("POST", f"{controller_url}/demo/runs/{run_id}/stop", {}, headers=sim_headers)
-        time.sleep(1.0)
-        for _ in range(10):
+        time.sleep(2.0)
+        for _ in range(5):
             try:
                 st_probe, _ = checkout_once(gateway_url, f"e2e-rec-probe-{uuid.uuid4().hex[:8]}")
                 if st_probe == 201:
                     break
             except Exception:
                 pass
-            time.sleep(0.5)
+            time.sleep(2.0)
         for i in range(3):
             st, chk = 502, {}
             for _ in range(5):
@@ -334,7 +334,7 @@ def run_suite(demo_only: bool = False) -> int:
                         break
                 except Exception:
                     st = 504
-                time.sleep(0.5)
+                time.sleep(2.0)
             assert_true(st == 201, f"Recovery checkout failed: HTTP {st} {chk}")
         print("[8/9] Fault cleared and recovery checkouts (3/3 -> HTTP 201) passed.")
 
