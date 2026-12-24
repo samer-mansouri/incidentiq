@@ -94,6 +94,249 @@ services:
     networks:
       - incidentiq_net
 
+  api:
+    build:
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+    container_name: incidentiq-api
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      PORT: "4000"
+      DATABASE_URL_PLATFORM: "postgresql://${IQ_PLATFORM_DB_USER:-iq_platform}:${IQ_PLATFORM_DB_PASSWORD:-change-me-local-platform-only}@postgres:5432/${POSTGRES_DB:-incidentiq}?options=-csearch_path%3Dplatform"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:-change-me-local-jwt-access-secret-min-32-chars}"
+      JWT_ACCESS_TTL_SECONDS: "${JWT_ACCESS_TTL_SECONDS:-900}"
+      JWT_REFRESH_TTL_SECONDS: "${JWT_REFRESH_TTL_SECONDS:-604800}"
+      CORS_ORIGIN: "${CORS_ORIGIN:-http://127.0.0.1:3000}"
+    ports:
+      - "127.0.0.1:${API_PORT:-4000}:4000"
+    mem_limit: 384m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4000/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    networks:
+      - incidentiq_net
+
+  web:
+    build:
+      context: ../../apps/web
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: "http://127.0.0.1:${API_PORT:-4000}/api/v1"
+    container_name: incidentiq-web
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+      NEXT_PUBLIC_API_URL: "http://127.0.0.1:${API_PORT:-4000}/api/v1"
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    mem_limit: 384m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    networks:
+      - incidentiq_net
+
+  ai-engine:
+    build:
+      context: ../..
+      dockerfile: services/ai-engine/Dockerfile
+    container_name: incidentiq-ai-engine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    environment:
+      AI_ENGINE_PORT: "5000"
+      AI_ENGINE_SCHEMAS_DIR: "/app/contracts/schemas"
+      AI_PROVIDER: "${AI_PROVIDER:-fixture}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      OPENAI_MODEL: "${OPENAI_MODEL:-gpt-4o-mini}"
+      INTERNAL_SERVICE_JWT_SECRET: "${INTERNAL_SERVICE_JWT_SECRET:-change-me-local-internal-jwt-secret-min-32-chars}"
+      AI_REQUEST_TIMEOUT_SECONDS: "${AI_REQUEST_TIMEOUT_SECONDS:-75}"
+      AI_MAX_INPUT_TOKENS: "${AI_MAX_INPUT_TOKENS:-12000}"
+      AI_MAX_OUTPUT_TOKENS: "${AI_MAX_OUTPUT_TOKENS:-2000}"
+      AI_MAX_RUN_BUDGET_USD: "${AI_MAX_RUN_BUDGET_USD:-0.05}"
+    ports:
+      - "127.0.0.1:${AI_ENGINE_PORT:-5000}:5000"
+    mem_limit: 512m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    networks:
+      - incidentiq_net
+
+  sim-auth:
+    build:
+      context: ../..
+      dockerfile: simulation/auth/Dockerfile
+    container_name: incidentiq-sim-auth
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: "4101"
+      DATABASE_URL_SIMULATION: "postgresql://${IQ_SIM_DB_USER:-iq_sim}:${IQ_SIM_DB_PASSWORD:-change-me-local-sim-only}@postgres:5432/${POSTGRES_DB:-incidentiq}?options=-csearch_path%3Dsimulation"
+    ports:
+      - "127.0.0.1:${SIM_AUTH_PORT:-4101}:4101"
+    mem_limit: 192m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4101/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    networks:
+      - incidentiq_net
+
+  sim-inventory:
+    build:
+      context: ../..
+      dockerfile: simulation/inventory/Dockerfile
+    container_name: incidentiq-sim-inventory
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: "4102"
+      DATABASE_URL_SIMULATION: "postgresql://${IQ_SIM_DB_USER:-iq_sim}:${IQ_SIM_DB_PASSWORD:-change-me-local-sim-only}@postgres:5432/${POSTGRES_DB:-incidentiq}?options=-csearch_path%3Dsimulation"
+    ports:
+      - "127.0.0.1:${SIM_INVENTORY_PORT:-4102}:4102"
+    mem_limit: 192m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4102/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    networks:
+      - incidentiq_net
+
+  sim-payment:
+    build:
+      context: ../..
+      dockerfile: simulation/payment/Dockerfile
+    container_name: incidentiq-sim-payment
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PORT: "4103"
+    ports:
+      - "127.0.0.1:${SIM_PAYMENT_PORT:-4103}:4103"
+    mem_limit: 192m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4103/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    networks:
+      - incidentiq_net
+
+  sim-order:
+    build:
+      context: ../..
+      dockerfile: simulation/order/Dockerfile
+    container_name: incidentiq-sim-order
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      sim-inventory:
+        condition: service_healthy
+      sim-payment:
+        condition: service_healthy
+    environment:
+      PORT: "4104"
+      DATABASE_URL_SIMULATION: "postgresql://${IQ_SIM_DB_USER:-iq_sim}:${IQ_SIM_DB_PASSWORD:-change-me-local-sim-only}@postgres:5432/${POSTGRES_DB:-incidentiq}?options=-csearch_path%3Dsimulation"
+      INVENTORY_SERVICE_URL: "http://sim-inventory:4102"
+      PAYMENT_SERVICE_URL: "http://sim-payment:4103"
+    ports:
+      - "127.0.0.1:${SIM_ORDER_PORT:-4104}:4104"
+    mem_limit: 192m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4104/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    networks:
+      - incidentiq_net
+
+  sim-gateway:
+    build:
+      context: ../..
+      dockerfile: simulation/gateway/Dockerfile
+    container_name: incidentiq-sim-gateway
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      sim-auth:
+        condition: service_healthy
+      sim-inventory:
+        condition: service_healthy
+      sim-order:
+        condition: service_healthy
+    environment:
+      PORT: "4100"
+      AUTH_SERVICE_URL: "http://sim-auth:4101"
+      INVENTORY_SERVICE_URL: "http://sim-inventory:4102"
+      ORDER_SERVICE_URL: "http://sim-order:4104"
+    ports:
+      - "127.0.0.1:${SIM_GATEWAY_PORT:-4100}:4100"
+    mem_limit: 192m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4100/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    networks:
+      - incidentiq_net
+
 volumes:
   incidentiq_pgdata:
     name: incidentiq_pgdata
