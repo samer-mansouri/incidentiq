@@ -90,7 +90,13 @@ jobs:
       - name: Run Next.js frontend tests
         run: pnpm --filter @incidentiq/web test
 
-      - name: Run simulator microservice tests
+      - name: Run worker and detector tests
+        run: pnpm --filter @incidentiq/worker test
+
+      - name: Run telemetry adapter tests
+        run: pnpm --filter @incidentiq/telemetry-adapter test
+
+      - name: Run simulator and controller tests
         run: pnpm --filter "./simulation/*" test
 
       - name: Install Python AI engine dependencies
@@ -98,11 +104,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install --no-cache-dir -r services/ai-engine/requirements.txt
 
-      - name: Run Flask and LangGraph pytest tests
+      - name: Run Flask, LangGraph, and retrieval pytest tests
         env:
           AI_PROVIDER: fixture
           LANGFUSE_ENABLED: "false"
-        run: pytest -v services/ai-engine/tests/test_ai_engine.py
+        run: pytest -v services/ai-engine/tests
 
   compose-and-migrations:
     name: Compose Config & PostgreSQL Migrations
