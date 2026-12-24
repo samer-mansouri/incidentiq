@@ -22,6 +22,17 @@ def _default_schemas_dir() -> Path:
     return Path(__file__).resolve().parents[1] / "contracts" / "schemas"
 
 
+def _parse_bool(value: str | None, default: bool = False) -> bool:
+    if value is None:
+        return default
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off", ""}:
+        return False
+    return default
+
+
 @dataclass(frozen=True)
 class Settings:
     ai_provider: str
@@ -34,6 +45,16 @@ class Settings:
     max_run_budget_usd: float
     schemas_dir: Path
     port: int
+    openai_embedding_model: str = "text-embedding-3-small"
+    ai_embedding_dim: int = 64
+    platform_api_url: str = ""
+    qdrant_url: str = "http://127.0.0.1:6333"
+    qdrant_api_key: str = ""
+    qdrant_collection_base: str = "knowledge_chunks"
+    langfuse_enabled: bool = False
+    langfuse_host: str = ""
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -48,4 +69,17 @@ class Settings:
             max_run_budget_usd=float(os.environ.get("AI_MAX_RUN_BUDGET_USD", "0.05")),
             schemas_dir=_default_schemas_dir(),
             port=int(os.environ.get("AI_ENGINE_PORT", os.environ.get("PORT", "5000"))),
+            openai_embedding_model=(
+                os.environ.get("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small").strip()
+                or "text-embedding-3-small"
+            ),
+            ai_embedding_dim=int(os.environ.get("AI_EMBEDDING_DIM", "64")),
+            platform_api_url=os.environ.get("PLATFORM_API_URL", "").strip().rstrip("/"),
+            qdrant_url=(os.environ.get("QDRANT_URL", "http://127.0.0.1:6333").strip() or "http://127.0.0.1:6333").rstrip("/"),
+            qdrant_api_key=os.environ.get("QDRANT_API_KEY", "").strip(),
+            qdrant_collection_base=os.environ.get("QDRANT_COLLECTION_BASE", "knowledge_chunks").strip() or "knowledge_chunks",
+            langfuse_enabled=_parse_bool(os.environ.get("LANGFUSE_ENABLED"), default=False),
+            langfuse_host=os.environ.get("LANGFUSE_HOST", "").strip().rstrip("/"),
+            langfuse_public_key=os.environ.get("LANGFUSE_PUBLIC_KEY", "").strip(),
+            langfuse_secret_key=os.environ.get("LANGFUSE_SECRET_KEY", "").strip(),
         )
