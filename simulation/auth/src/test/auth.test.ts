@@ -73,4 +73,53 @@ describe('sim-auth HTTP service', () => {
     });
     assert.equal(badVerify.status, 401);
   });
+
+  it('supports S05 cache_unavailable fault with fallback latency, optional failure, and reset', async () => {
+    const login = await httpJson<{ token: string }>(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      body: { email: DEMO_USERS[0]!.email }
+    });
+    assert.equal(login.status, 200);
+
+    // Enable S05 cache_unavailable with fallback latency
+    const faultOn = await httpJson<{ active: boolean; mode: string }>(`${baseUrl}/internal/fault`, {
+      method: 'POST',
+      body: { mode: 'cache_unavailable', fallback_latency_ms: 80, duration_seconds: 30 }
+    });
+    assert.equal(faultOn.status, 200);
+    assert.equal(faultOn.data.active, true);
+    assert.equal(faultOn.data.mode, 'cache_unavailable');
+
+    const t0 = Date.now();
+    const fallbackVerify = await httpJson<{ valid: boolean }>(`${baseUrl}/auth/verify`, {
+      headers: { authorization: `Bearer ${login.data.token}` }
+    });
+    assert.equal(fallbackVerify.status, 200);
+    assert.equal(fallbackVerify.data.valid, true);
+    assert.ok(Date.now() - t0 >= 70);
+
+    // Enable fail_requests=true
+    await httpJson(`${baseUrl}/internal/fault`, {
+      method: 'POST',
+      body: {
+        mode: 'cache_unavailable',
+        fallback_latency_ms: 10,
+        fail_requests: true,
+        duration_seconds: 30
+      }
+    });
+    const failedVerify = await httpJson<{ error: string }>(`${baseUrl}/auth/verify`, {
+      headers: { authorization: `Bearer ${login.data.token}` }
+    });
+    assert.equal(failedVerify.status, 503);
+    assert.equal(failedVerify.data.error, 'cache_unavailable');
+
+    // Clear fault and verify recovery
+    await httpJson(`${baseUrl}/internal/fault`, { method: 'DELETE' });
+    const recoveredVerify = await httpJson<{ valid: boolean }>(`${baseUrl}/auth/verify`, {
+      headers: { authorization: `Bearer ${login.data.token}` }
+    });
+    assert.equal(recoveredVerify.status, 200);
+    assert.equal(recoveredVerify.data.valid, true);
+  });
 });
