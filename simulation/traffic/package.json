@@ -1,0 +1,11 @@
+{
+  "name": "@incidentiq/sim-traffic",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "echo 'sim-traffic is pure ESM'",
+    "typecheck": "echo 'sim-traffic has no TypeScript sources'",
+    "test": "node --test test/*.test.mjs"
+  }
+}
