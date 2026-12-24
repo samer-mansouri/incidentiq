@@ -1,0 +1,49 @@
+{
+  "users": [
+    {
+      "id": "11111111-1111-4111-8111-111111111101",
+      "email": "alex.demo@example.invalid",
+      "display_name": "Alex Demo"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111102",
+      "email": "sam.demo@example.invalid",
+      "display_name": "Sam Demo"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111103",
+      "email": "jordan.demo@example.invalid",
+      "display_name": "Jordan Demo"
+    }
+  ],
+  "products": [
+    {
+      "id": "22222222-2222-4222-8222-222222222201",
+      "sku": "SKU-OBS-001",
+      "name": "Observability Hoodie",
+      "price_cents": 4500,
+      "stock_qty": 50
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222202",
+      "sku": "SKU-INC-002",
+      "name": "Incident Response Mug",
+      "price_cents": 1800,
+      "stock_qty": 100
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222203",
+      "sku": "SKU-TRC-003",
+      "name": "Distributed Trace Notebook",
+      "price_cents": 2400,
+      "stock_qty": 75
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222204",
+      "sku": "SKU-STK-004",
+      "name": "Telemetry Sticker Pack",
+      "price_cents": 800,
+      "stock_qty": 200
+    }
+  ]
+}

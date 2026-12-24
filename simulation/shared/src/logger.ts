@@ -89,6 +89,17 @@ export function createLogger(
 ): Logger {
   const environment = options?.environment ?? 'simulation';
   const stream = options?.stream ?? process.stdout;
+  const otlpRaw =
+    !options?.stream
+      ? (process.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT ??
+        process.env.OTEL_EXPORTER_OTLP_ENDPOINT ??
+        '')
+      : '';
+  const otlpUrl = otlpRaw
+    ? otlpRaw.endsWith('/v1/logs')
+      ? otlpRaw
+      : `${otlpRaw.replace(/\/+$/, '')}/v1/logs`
+    : '';
 
   const log: Logger['log'] = (severity, message, ctx, attributes) => {
     const entry: StructuredLogEntry = {
@@ -104,6 +115,54 @@ export function createLogger(
       attributes: sanitizeAttributes(attributes)
     };
     stream.write(`${JSON.stringify(entry)}\n`);
+
+    if (otlpUrl) {
+      const timeUnixNano = `${BigInt(Date.now()) * 1_000_000n}`;
+      const attrList = Object.entries(entry.attributes).map(([key, val]) => {
+        if (typeof val === 'number') {
+          return Number.isInteger(val)
+            ? { key, value: { intValue: String(val) } }
+            : { key, value: { doubleValue: val } };
+        }
+        if (typeof val === 'boolean') {
+          return { key, value: { boolValue: val } };
+        }
+        return { key, value: { stringValue: val === null ? 'null' : String(val) } };
+      });
+      const otlpPayload = {
+        resourceLogs: [
+          {
+            resource: {
+              attributes: [
+                { key: 'service.name', value: { stringValue: entry.service } },
+                { key: 'deployment.environment', value: { stringValue: entry.environment } }
+              ]
+            },
+            scopeLogs: [
+              {
+                scope: { name: 'incidentiq-sim-logger', version: '1.0.0' },
+                logRecords: [
+                  {
+                    timeUnixNano,
+                    severityText: entry.severity,
+                    body: { stringValue: entry.message },
+                    attributes: attrList,
+                    traceId: entry.trace_id,
+                    spanId: entry.span_id
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      };
+      void fetch(otlpUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(otlpPayload),
+        signal: AbortSignal.timeout(2000)
+      }).catch(() => {});
+    }
   };
 
   return {
