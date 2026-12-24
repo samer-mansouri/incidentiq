@@ -1,0 +1,112 @@
+"""Flask application factory for the IncidentIQ AI Engine."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from flask import Flask, Response, jsonify, request
+
+from app.auth import AuthError, authenticate_internal_request
+from app.config import Settings
+from app.contracts import ContractValidator
+from app.evidence import EvidenceFetcher
+from app.providers import AnalysisProvider
+from app.workflow import build_investigation_graph, execute_investigation
+
+
+def _api_error(
+    status_code: int,
+    code: str,
+    message: str,
+    correlation_id: str,
+    details: dict[str, Any] | None = None,
+) -> tuple[Response, int]:
+    body: dict[str, Any] = {
+        "code": code,
+        "message": message,
+        "correlation_id": correlation_id,
+    }
+    if details is not None:
+        body["details"] = details
+    return jsonify(body), status_code
+
+
+def _extract_correlation_id() -> str:
+    header_cid = request.headers.get("X-Correlation-Id", "").strip()
+    if header_cid:
+        return header_cid
+    payload = request.get_json(silent=True)
+    if isinstance(payload, dict) and isinstance(payload.get("correlation_id"), str) and payload["correlation_id"].strip():
+        return payload["correlation_id"].strip()
+    return f"corr_{uuid.uuid4().hex[:12]}"
+
+
+def create_app(
+    settings: Settings | None = None,
+    evidence_fetcher: EvidenceFetcher | None = None,
+    provider_override: AnalysisProvider | None = None,
+) -> Flask:
+    """Create and configure the Flask AI Engine application."""
+    cfg = settings or Settings.from_env()
+    validator = ContractValidator(cfg.schemas_dir)
+    compiled_graph = build_investigation_graph(
+        settings=cfg,
+        validator=validator,
+        evidence_fetcher=evidence_fetcher,
+        provider_override=provider_override,
+    )
+
+    app = Flask(__name__)
+    app.config["SETTINGS"] = cfg
+
+    @app.get("/health")
+    def health() -> tuple[Response, int]:
+        return jsonify({"status": "ok", "service": "ai-engine", "provider": cfg.ai_provider}), 200
+
+    @app.get("/ready")
+    def ready() -> tuple[Response, int]:
+        issues: list[str] = []
+        if not cfg.internal_service_jwt_secret:
+            issues.append("INTERNAL_SERVICE_JWT_SECRET is not set")
+        if cfg.ai_provider == "openai" and not cfg.openai_api_key:
+            issues.append("OPENAI_API_KEY is required when AI_PROVIDER=openai")
+        if not cfg.schemas_dir.is_dir():
+            issues.append("Contract schemas directory not found")
+
+        if issues:
+            return jsonify({"status": "not_ready", "service": "ai-engine", "issues": issues}), 503
+        return jsonify({"status": "ready", "service": "ai-engine", "provider": cfg.ai_provider}), 200
+
+    @app.post("/internal/v1/investigations/execute")
+    def execute_investigation_endpoint() -> tuple[Response, int]:
+        correlation_id = _extract_correlation_id()
+
+        try:
+            authenticate_internal_request(request, cfg.internal_service_jwt_secret)
+        except AuthError as exc:
+            return _api_error(exc.status_code, exc.code, exc.message, correlation_id)
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return _api_error(
+                400,
+                "INVALID_REQUEST",
+                "Request body must be a JSON object.",
+                correlation_id,
+            )
+
+        validation_errors = validator.validate_request(payload)
+        if validation_errors:
+            return _api_error(
+                400,
+                "INVALID_REQUEST",
+                "Request failed InvestigationExecuteRequest schema validation.",
+                correlation_id,
+                details={"errors": validation_errors},
+            )
+
+        result = execute_investigation(compiled_graph, payload)
+        return jsonify(result), 200
+
+    return app
