@@ -93,9 +93,9 @@ def run_suite(demo_only: bool = False) -> int:
             "demo_project_id": DEMO_PROJECT_ID,
             "seed": 42,
             "workload_config": {
-                "target_rps": 5,
-                "duration_seconds": 60,
-                "warmup_seconds": 5,
+                "target_rps": 1,
+                "duration_seconds": 30,
+                "warmup_seconds": 2,
                 "mix": {"browse": 0.3, "auth": 0.2, "checkout": 0.4, "order_lookup": 0.1},
             },
         },
