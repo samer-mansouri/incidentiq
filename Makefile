@@ -2,27 +2,40 @@ COMPOSE_PROJECT_NAME ?= incidentiq
 COMPOSE := docker compose -p $(COMPOSE_PROJECT_NAME) -f compose.yaml
 PYTHON := $(shell if [ -x .venv/bin/python ]; then echo .venv/bin/python; else echo python3; fi)
 
-.PHONY: help bootstrap up up-full down ps logs seed test test-contracts test-migrations check-hygiene demo eval
+.PHONY: help bootstrap up up-full down ps logs seed demo eval test-e2e test-perf test-contracts test-migrations check-hygiene verify-setup test
 
 help:
 	@echo "IncidentIQ commands:"
 	@echo "  make bootstrap        - Install workspace dependencies (Node via pnpm)"
+	@echo "  make verify-setup     - Verify clean-clone prerequisites, env template, and compose config"
 	@echo "  make up               - Start lightweight local infrastructure (project: $(COMPOSE_PROJECT_NAME))"
 	@echo "  make up-full          - Start with optional full observability profile"
 	@echo "  make down             - Stop containers (preserves persistent volumes)"
 	@echo "  make ps               - Show container status and health"
 	@echo "  make logs             - Tail container logs"
+	@echo "  make seed             - Idempotently seed simulation and platform demo fixtures"
+	@echo "  make demo             - Run seeded traffic and S01 fault/recovery demo"
+	@echo "  make eval             - Run fixture-mode evaluation harness (dev dataset)"
+	@echo "  make test-e2e         - Run automated fixture-mode end-to-end suite"
+	@echo "  make test-perf        - Run bounded performance and resource benchmark"
 	@echo "  make check-hygiene    - Verify no local environment files or keys are staged"
 	@echo "  make test-contracts   - Validate JSON Schemas & fixtures across TS and Python"
 	@echo "  make test-migrations  - Run SQL migrations and role-isolation verification against Postgres"
 	@echo "  make test             - Run available verification checks"
-	@echo "  make seed             - Seed demo workspace and simulation fixtures"
-	@echo "  make demo             - Run seeded traffic and fault demo"
-	@echo "  make eval             - Run evaluation harness"
 
 bootstrap:
 	corepack enable >/dev/null 2>&1 || true
 	pnpm install --frozen-lockfile=false
+
+verify-setup:
+	@command -v node >/dev/null 2>&1 || (echo "ERROR: node is required" && exit 1)
+	@command -v pnpm >/dev/null 2>&1 || (echo "ERROR: pnpm is required" && exit 1)
+	@command -v $(PYTHON) >/dev/null 2>&1 || (echo "ERROR: python3 is required" && exit 1)
+	@command -v docker >/dev/null 2>&1 || (echo "ERROR: docker is required" && exit 1)
+	@test -f .env.example || (echo "ERROR: .env.example missing" && exit 1)
+	@$(COMPOSE) config --quiet
+	@$(MAKE) check-hygiene
+	@echo "OK: Clean-clone setup verification passed."
 
 up:
 	$(COMPOSE) up -d --wait
@@ -49,13 +62,22 @@ test-contracts:
 test-migrations:
 	bash infrastructure/migrations/verify_migrations.sh
 
-test: check-hygiene test-contracts test-migrations
-
 seed:
-	@echo "Seed script not implemented yet."
+	$(PYTHON) tests/e2e/seed.py
 
-demo:
-	@echo "Demo command not implemented yet."
+demo: seed
+	$(PYTHON) tests/e2e/run_e2e.py --demo-only
 
 eval:
-	@echo "Evaluation harness not implemented yet."
+	AI_PROVIDER=fixture $(PYTHON) -m evaluations.runner \
+		--dataset dev \
+		--provider-mode fixture \
+		--output evaluations/results/fixture-plumbing-dev.json
+
+test-e2e: seed
+	AI_PROVIDER=fixture $(PYTHON) tests/e2e/run_e2e.py
+
+test-perf: seed
+	AI_PROVIDER=fixture $(PYTHON) tests/performance/benchmark.py
+
+test: check-hygiene test-contracts test-migrations
