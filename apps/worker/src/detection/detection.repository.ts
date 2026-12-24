@@ -407,7 +407,7 @@ export class DetectionRepository implements OnModuleDestroy {
       await client.query(
         `UPDATE platform.investigations
          SET state = 'RUNNING', started_at = COALESCE(started_at, now())
-         WHERE id = $1`,
+         WHERE id = $1 AND state = 'QUEUED'`,
         [investigationId],
       );
       await client.query(
@@ -446,6 +446,30 @@ export class DetectionRepository implements OnModuleDestroy {
       investigationState === 'FAILED' ? 'INVESTIGATION_FAILED' : 'REVIEW_REQUIRED';
 
     await this.db.withTransaction(async (client) => {
+      const updateRes = await client.query(
+        `UPDATE platform.investigations
+         SET state = $2,
+             model_id = $3,
+             prompt_version = $4,
+             provider_mode = $5,
+             langfuse_trace_id = $6,
+             latency_ms = $7,
+             finished_at = now()
+         WHERE id = $1 AND state IN ('QUEUED', 'RUNNING')`,
+        [
+          params.investigationId,
+          investigationState,
+          params.response.model.id,
+          params.response.model.prompt_version,
+          params.response.model.provider_mode ?? 'fixture',
+          params.response.model.langfuse_trace_id ?? null,
+          params.latencyMs,
+        ],
+      );
+      if (updateRes.rowCount === 0) {
+        return;
+      }
+
       const entries: EvidenceRegistryEntry[] = params.response.evidence_registry ?? [];
       for (const entry of entries) {
         await client.query(
@@ -471,35 +495,12 @@ export class DetectionRepository implements OnModuleDestroy {
         `INSERT INTO platform.findings (
            project_id, investigation_id, structured_output, validation_status, validation_issues
          ) VALUES ($1, $2, $3::jsonb, $4, '[]'::jsonb)
-         ON CONFLICT (investigation_id) DO UPDATE SET
-           structured_output = EXCLUDED.structured_output,
-           validation_status = EXCLUDED.validation_status`,
+         ON CONFLICT (investigation_id) DO NOTHING`,
         [
           params.projectId,
           params.investigationId,
           JSON.stringify(params.response),
           validationStatus,
-        ],
-      );
-
-      await client.query(
-        `UPDATE platform.investigations
-         SET state = $2,
-             model_id = $3,
-             prompt_version = $4,
-             provider_mode = $5,
-             langfuse_trace_id = $6,
-             latency_ms = $7,
-             finished_at = now()
-         WHERE id = $1`,
-        [
-          params.investigationId,
-          investigationState,
-          params.response.model.id,
-          params.response.model.prompt_version,
-          params.response.model.provider_mode ?? 'fixture',
-          params.response.model.langfuse_trace_id ?? null,
-          params.latencyMs,
         ],
       );
 
@@ -521,15 +522,18 @@ export class DetectionRepository implements OnModuleDestroy {
     latencyMs: number;
   }): Promise<void> {
     await this.db.withTransaction(async (client) => {
-      await client.query(
+      const failRes = await client.query(
         `UPDATE platform.investigations
          SET state = 'FAILED',
              error_message = $2,
              latency_ms = $3,
              finished_at = now()
-         WHERE id = $1`,
+         WHERE id = $1 AND state IN ('QUEUED', 'RUNNING')`,
         [params.investigationId, params.errorMessage.slice(0, 1000), params.latencyMs],
       );
+      if (failRes.rowCount === 0) {
+        return;
+      }
 
       await client.query(
         `UPDATE platform.incidents

@@ -145,6 +145,18 @@ export class KnowledgeService {
       );
     }
 
+    if (
+      candidate.uri.includes('\0') ||
+      /(?:^|[\\/])\.\.(?:$|[\\/])/.test(candidate.uri) ||
+      /^file:/i.test(candidate.uri)
+    ) {
+      throw new ApiException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        'Knowledge source URI must not contain path traversal segments or local file schemes',
+      );
+    }
+
     const effectiveCorrelationId = correlationId?.trim() || randomUUID();
 
     return this.db.withTransaction(async (client) => {

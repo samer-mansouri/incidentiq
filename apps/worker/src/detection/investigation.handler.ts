@@ -189,12 +189,20 @@ export class InvestigationHandler {
     const startedAt = Date.now();
 
     const execState = await this.getInvestigationExecutionState(job.investigation_id);
-    if (execState?.state === 'CANCELLED') {
+    if (
+      execState?.state === 'CANCELLED' ||
+      execState?.state === 'SUCCEEDED' ||
+      execState?.state === 'PARTIAL' ||
+      execState?.state === 'FAILED'
+    ) {
       return {
         investigationId: job.investigation_id,
         incidentId: job.incident_id,
-        investigationState: 'CANCELLED',
-        incidentState: 'INVESTIGATION_FAILED',
+        investigationState: execState.state,
+        incidentState:
+          execState.state === 'SUCCEEDED' || execState.state === 'PARTIAL'
+            ? 'REVIEW_REQUIRED'
+            : 'INVESTIGATION_FAILED',
       };
     }
 
