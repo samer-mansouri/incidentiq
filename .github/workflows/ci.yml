@@ -161,7 +161,7 @@ jobs:
       - name: Start Compose stack in fixture mode
         run: |
           cp .env.example .env
-          docker compose -p incidentiq -f compose.yaml -f infrastructure/compose/ci.yaml up -d --build --wait
+          docker compose -p incidentiq -f compose.yaml up -d --build --wait
 
       - name: Seed and run fixture-mode E2E suite
         env:
