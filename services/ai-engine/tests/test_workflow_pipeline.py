@@ -544,3 +544,90 @@ def test_investigation_cannot_access_benchmark_labels() -> None:
         assert "benchmark_labels" not in content
         assert "DATABASE_URL_BENCHMARK" not in content
         assert "iq_bench" not in content
+
+
+def test_correlate_telemetry_context_reads_nested_metrics_and_prioritizes_errors() -> None:
+    many_windows = [
+        {
+            "id": f"win_healthy_{i}",
+            "rule_id": "error_rate",
+            "rule_version": "v1",
+            "scope_key": "sim-gateway",
+            "result": "healthy",
+            "metrics": {"request_count": 30, "error_count": 0, "error_ratio": 0.0},
+        }
+        for i in range(25)
+    ]
+    many_windows.append(
+        {
+            "id": "win_breached_pay",
+            "rule_id": "error_rate",
+            "rule_version": "v1",
+            "scope_key": "sim-payment",
+            "result": "breached",
+            "metrics": {
+                "request_count": 25,
+                "error_count": 25,
+                "error_ratio": 1.0,
+                "dependency_failures": 25,
+            },
+        }
+    )
+    many_windows.append(
+        {
+            "id": "win_missing_metrics",
+            "rule_id": "error_rate",
+            "rule_version": "v1",
+            "scope_key": "sim-order",
+            "result": "insufficient_sample",
+            "metrics": {},
+        }
+    )
+
+    payload = {
+        "telemetry_events": [
+            {
+                "event_id": "evt_info_1",
+                "service_slug": "sim-gateway",
+                "severity": "INFO",
+                "event_time": "2026-12-24T14:30:00Z",
+                "message": "GET /products 200",
+                "trace_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            },
+            {
+                "event_id": "evt_err_pay",
+                "service_slug": "sim-payment",
+                "severity": "ERROR",
+                "event_time": "2026-12-24T14:30:10Z",
+                "message": "503 payment_provider_unavailable",
+                "trace_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            },
+        ],
+        "traces": [
+            {
+                "trace_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "services": ["sim-gateway", "sim-order", "sim-payment"],
+                "status": "error",
+                "span_count": 3,
+            }
+        ],
+        "detector_windows": many_windows,
+    }
+
+    entries = correlate_telemetry_context(payload, _valid_request())
+    assert entries[0]["kind"] == "log_event"
+    assert entries[0]["source_ref"] == "evt_err_pay"
+    assert "503 payment_provider_unavailable" in entries[0]["excerpt"]
+
+    win_entries = [e for e in entries if e["kind"] == "detector_window"]
+    # Capped at 15 so excessive healthy windows cannot consume the entire budget
+    assert len(win_entries) == 15
+    assert win_entries[0]["source_ref"] == "win_breached_pay"
+    assert "error_ratio=1.0" in win_entries[0]["excerpt"]
+    assert "error_count=25" in win_entries[0]["excerpt"]
+    assert "request_count=25" in win_entries[0]["excerpt"]
+
+    missing_entry = next(e for e in win_entries if e["source_ref"] == "win_missing_metrics")
+    assert "measurements=missing" in missing_entry["excerpt"]
+    assert "error_ratio=0" not in missing_entry["excerpt"]
+    assert "healthy" not in missing_entry["excerpt"]

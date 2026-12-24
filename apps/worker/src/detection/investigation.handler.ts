@@ -111,17 +111,32 @@ export class InvestigationHandler {
     investigationState: string;
     incidentState: IncidentState;
     tokenUsage: Record<string, unknown> | null;
+    modelId?: string | null;
+    promptVersion?: string | null;
+    providerMode?: string | null;
+    langfuseTraceId?: string | null;
     latencyMs: number;
   }): Promise<void> {
     const db = this.getDb();
     if (!db) return;
     try {
-      if (params.tokenUsage) {
+      if (params.tokenUsage || params.modelId || params.providerMode) {
         await db.query(
           `UPDATE platform.investigations
-           SET token_usage = $2::jsonb
+           SET token_usage = COALESCE($2::jsonb, token_usage),
+               model_id = COALESCE($3, model_id),
+               prompt_version = COALESCE($4, prompt_version),
+               provider_mode = COALESCE($5, provider_mode),
+               langfuse_trace_id = COALESCE($6, langfuse_trace_id)
            WHERE id = $1`,
-          [params.investigationId, JSON.stringify(params.tokenUsage)],
+          [
+            params.investigationId,
+            params.tokenUsage ? JSON.stringify(params.tokenUsage) : null,
+            params.modelId ?? null,
+            params.promptVersion ?? null,
+            params.providerMode ?? null,
+            params.langfuseTraceId ?? null,
+          ],
         );
       }
       await db.query(
@@ -205,15 +220,11 @@ export class InvestigationHandler {
         isCancelled: () => this.isInvestigationCancelled(job.investigation_id),
       });
 
-      const tokenUsageHeader = response.headers.get('x-token-usage');
-      let tokenUsage: Record<string, unknown> | null = null;
-      if (tokenUsageHeader) {
-        try {
-          tokenUsage = JSON.parse(tokenUsageHeader) as Record<string, unknown>;
-        } catch {
-          tokenUsage = null;
-        }
-      }
+      const parseOptionalInt = (val: string | null): number | null => {
+        if (val === null || val === '') return null;
+        const n = Number(val);
+        return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : null;
+      };
 
       const data = (await response.json()) as InvestigationResponse;
       this.validators.assertValid(
@@ -223,6 +234,47 @@ export class InvestigationHandler {
       );
 
       const latencyMs = Date.now() - startedAt;
+
+      const headerInputTokens = parseOptionalInt(response.headers.get('x-ai-input-tokens'));
+      const headerOutputTokens = parseOptionalInt(response.headers.get('x-ai-output-tokens'));
+      const headerTotalTokens = parseOptionalInt(response.headers.get('x-ai-total-tokens'));
+      const headerModelId = response.headers.get('x-ai-model-id') || data.model?.id || null;
+      const headerPromptVersion = response.headers.get('x-ai-prompt-version') || data.model?.prompt_version || null;
+      const headerProviderMode = response.headers.get('x-ai-provider-mode') || data.model?.provider_mode || providerMode;
+      const headerUsageSource = response.headers.get('x-ai-token-usage-source');
+      const headerModelCalls = parseOptionalInt(response.headers.get('x-ai-model-calls'));
+      const headerLangfuseTraceId = response.headers.get('x-langfuse-trace-id') || data.model?.langfuse_trace_id || null;
+
+      let tokenUsage: Record<string, unknown> | null = null;
+      const tokenUsageHeader = response.headers.get('x-token-usage');
+      if (tokenUsageHeader) {
+        try {
+          tokenUsage = JSON.parse(tokenUsageHeader) as Record<string, unknown>;
+        } catch {
+          tokenUsage = null;
+        }
+      } else if (headerInputTokens !== null || headerOutputTokens !== null || headerTotalTokens !== null) {
+        const inTok = headerInputTokens ?? 0;
+        const outTok = headerOutputTokens ?? 0;
+        const totalTok = headerTotalTokens ?? inTok + outTok;
+        let estimatedCostUsd: number | null = null;
+        if (headerProviderMode === 'fixture') {
+          estimatedCostUsd = 0;
+        } else if (headerProviderMode === 'openai' && headerModelId?.includes('gpt-4o-mini')) {
+          estimatedCostUsd = Number(((inTok * 0.15 + outTok * 0.6) / 1_000_000).toFixed(8));
+        }
+        tokenUsage = {
+          input_tokens: headerInputTokens,
+          output_tokens: headerOutputTokens,
+          total_tokens: totalTok,
+          source: headerUsageSource ?? (headerProviderMode === 'fixture' ? 'estimated' : 'unknown'),
+          model_id: headerModelId,
+          model_calls: headerModelCalls,
+          embedding_usage: null,
+          latency_ms: latencyMs,
+          estimated_cost_usd: estimatedCostUsd,
+        };
+      }
 
       if (
         data.status === 'cancelled' ||
@@ -258,6 +310,10 @@ export class InvestigationHandler {
         investigationState: persisted.investigationState,
         incidentState: persisted.incidentState,
         tokenUsage,
+        modelId: headerModelId,
+        promptVersion: headerPromptVersion,
+        providerMode: headerProviderMode,
+        langfuseTraceId: headerLangfuseTraceId,
         latencyMs,
       });
 

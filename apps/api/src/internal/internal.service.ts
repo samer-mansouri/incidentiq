@@ -152,6 +152,10 @@ export class InternalService {
       [inv.incident_id, projectId],
     );
 
+    const affectedServices = Array.isArray(incident?.affected_services)
+      ? incident.affected_services
+      : [];
+
     const telemetryRes = await this.db.query<TelemetryContextRow>(
       `SELECT id, event_id, service_slug, environment, event_time, severity, message,
               trace_id, span_id, request_id, attributes
@@ -159,9 +163,17 @@ export class InternalService {
        WHERE project_id = $1
          AND event_time >= $2::timestamptz
          AND event_time <= $3::timestamptz
-       ORDER BY event_time DESC
-       LIMIT 100`,
-      [projectId, windowStart, windowEnd],
+       ORDER BY
+         CASE severity
+           WHEN 'FATAL' THEN 0
+           WHEN 'ERROR' THEN 1
+           WHEN 'WARN' THEN 2
+           ELSE 3
+         END ASC,
+         CASE WHEN array_length($4::text[], 1) IS NOT NULL AND service_slug = ANY($4::text[]) THEN 0 ELSE 1 END ASC,
+         event_time DESC
+       LIMIT 25`,
+      [projectId, windowStart, windowEnd, affectedServices],
     );
 
     const windowsRes = await this.db.query<DetectorWindowContextRow>(
@@ -170,10 +182,50 @@ export class InternalService {
        WHERE project_id = $1
          AND window_end >= $2::timestamptz
          AND window_start <= $3::timestamptz
-       ORDER BY window_start DESC
-       LIMIT 50`,
+       ORDER BY
+         CASE result
+           WHEN 'breached' THEN 0
+           WHEN 'silence' THEN 1
+           WHEN 'insufficient_sample' THEN 2
+           ELSE 3
+         END ASC,
+         window_start DESC
+       LIMIT 15`,
       [projectId, windowStart, windowEnd],
     );
+
+    // Build correlated trace summaries from telemetry_events with trace_id
+    const traceMap = new Map<
+      string,
+      { trace_id: string; services: Set<string>; statuses: number[]; severities: string[]; count: number }
+    >();
+    for (const evt of telemetryRes.rows) {
+      if (!evt.trace_id) continue;
+      let entry = traceMap.get(evt.trace_id);
+      if (!entry) {
+        entry = { trace_id: evt.trace_id, services: new Set(), statuses: [], severities: [], count: 0 };
+        traceMap.set(evt.trace_id, entry);
+      }
+      entry.services.add(evt.service_slug);
+      entry.severities.push(evt.severity);
+      entry.count += 1;
+      const sc = evt.attributes?.['http.status_code'];
+      if (typeof sc === 'number') {
+        entry.statuses.push(sc);
+      }
+    }
+    const traces = Array.from(traceMap.values())
+      .slice(0, 15)
+      .map((t) => {
+        const hasError = t.severities.some((s) => s === 'FATAL' || s === 'ERROR' || s === 'WARN') || t.statuses.some((s) => s >= 500);
+        return {
+          trace_id: t.trace_id,
+          services: Array.from(t.services),
+          status: hasError ? 'error' : 'ok',
+          span_count: t.count,
+          summary: `Trace ${t.trace_id} across [${Array.from(t.services).join(', ')}] events=${t.count} status=${hasError ? 'error' : 'ok'}${t.statuses.length ? ` http_statuses=${t.statuses.join(',')}` : ''}`,
+        };
+      });
 
     const chunksRes =
       pinnedRevisions.length > 0
@@ -278,6 +330,7 @@ export class InternalService {
         ...t,
         event_time: new Date(t.event_time).toISOString(),
       })),
+      traces,
       detector_windows: windowsRes.rows.map((w) => ({
         ...w,
         window_start: new Date(w.window_start).toISOString(),

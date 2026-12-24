@@ -122,6 +122,10 @@ def create_app(
         resp.headers["X-AI-Input-Tokens"] = str(token_usage.get("input_tokens", 0))
         resp.headers["X-AI-Output-Tokens"] = str(token_usage.get("output_tokens", 0))
         resp.headers["X-AI-Total-Tokens"] = str(token_usage.get("total_tokens", 0))
+        resp.headers["X-AI-Token-Usage-Source"] = str(token_usage.get("source", "estimated"))
+        resp.headers["X-AI-Model-Calls"] = str(
+            sum(1 for s in (metadata.get("stages") or []) if s.get("stage") == "generate_analysis" and s.get("status") == "ok")
+        )
         resp.headers["X-AI-Latency-Ms"] = str(metadata.get("latency_ms", 0))
         resp.headers["X-AI-Stage-Metadata"] = json.dumps(metadata.get("stages") or [], separators=(",", ":"))
         if metadata.get("langfuse_trace_id"):

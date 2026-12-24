@@ -62,17 +62,27 @@ def correlate_telemetry_context(
             if tid:
                 traces_by_id[tid] = trace
 
+    # Support both `logs` and `telemetry_events` from NestJS internal context
+    raw_logs = list(context_payload.get("logs") or context_payload.get("telemetry_events") or [])
+    severity_rank = {"FATAL": 0, "ERROR": 1, "WARN": 2, "INFO": 3, "DEBUG": 4, "TRACE": 5}
+    raw_logs.sort(
+        key=lambda item: severity_rank.get(
+            str((item or {}).get("severity") or (item or {}).get("level") or "INFO").upper(),
+            6,
+        )
+    )
+
     # Correlate logs with matching trace_ids first
     seen_trace_ids: set[str] = set()
-    for idx, log in enumerate(context_payload.get("logs") or [], start=1):
+    for idx, log in enumerate(raw_logs[:25], start=1):
         if not isinstance(log, dict):
             continue
         trace_id = str(log.get("trace_id") or "").strip()
         service = str(log.get("service") or log.get("service_slug") or "unknown")
         severity = str(log.get("severity") or log.get("level") or "INFO").upper()
-        ts = str(log.get("timestamp") or log.get("observed_at") or "")
+        ts = str(log.get("timestamp") or log.get("event_time") or log.get("observed_at") or "")
         msg = str(log.get("message") or log.get("body") or log.get("excerpt") or "")
-        source_ref = str(log.get("id") or log.get("event_id") or log.get("source_ref") or f"log_{idx}")
+        source_ref = str(log.get("event_id") or log.get("id") or log.get("source_ref") or f"log_{idx}")
 
         corr_suffix = ""
         if trace_id and trace_id in traces_by_id:
@@ -121,16 +131,40 @@ def correlate_telemetry_context(
             }
         )
 
-    for idx, win in enumerate(context_payload.get("detector_windows") or [], start=1):
-        if not isinstance(win, dict):
-            continue
+    raw_windows = [w for w in (context_payload.get("detector_windows") or []) if isinstance(w, dict)]
+    result_rank = {"breached": 0, "silence": 1, "insufficient_sample": 2, "healthy": 3}
+    raw_windows.sort(key=lambda w: result_rank.get(str(w.get("result") or "").lower(), 4))
+
+    for idx, win in enumerate(raw_windows[:15], start=1):
         source_ref = str(win.get("id") or win.get("source_ref") or f"det_{idx}")
-        service = str(win.get("service") or win.get("service_slug") or "service")
-        summary = str(
-            win.get("summary")
-            or win.get("excerpt")
-            or f"Detector window on {service}: error_rate={win.get('error_rate')} count={win.get('error_count')}"
-        )
+        scope_key = str(win.get("scope_key") or win.get("service") or win.get("service_slug") or "unknown_scope")
+        rule_id = str(win.get("rule_id") or "detector")
+        rule_version = str(win.get("rule_version") or "v1")
+        result_label = str(win.get("result") or "unknown")
+        metrics = win.get("metrics") if isinstance(win.get("metrics"), dict) else {}
+
+        # Read from nested metrics JSONB (detector-window.schema.json); never treat missing as 0 or healthy
+        req_count = metrics.get("request_count")
+        err_count = metrics.get("error_count", win.get("error_count"))
+        err_ratio = metrics.get("error_ratio", win.get("error_rate"))
+        p95_ms = metrics.get("p95_latency_ms")
+        dep_failures = metrics.get("dependency_failures")
+
+        parts = [f"Detector {rule_id}@{rule_version} scope={scope_key} result={result_label}"]
+        if req_count is not None:
+            parts.append(f"request_count={req_count}")
+        if err_count is not None:
+            parts.append(f"error_count={err_count}")
+        if err_ratio is not None:
+            parts.append(f"error_ratio={err_ratio}")
+        if p95_ms is not None:
+            parts.append(f"p95_latency_ms={p95_ms}")
+        if dep_failures is not None:
+            parts.append(f"dependency_failures={dep_failures}")
+        if req_count is None and err_count is None and err_ratio is None:
+            parts.append("measurements=missing")
+
+        summary = str(win.get("summary") or win.get("excerpt") or " ".join(parts))
         entries.append(
             {
                 "local_id": f"E{len(entries) + 1}",

@@ -36,8 +36,10 @@ class MockWorkerDb implements DetectionDb {
       this.investigationState = String(params[1]);
       return { rows: [], rowCount: 1 };
     }
-    if (sql.startsWith('UPDATE platform.investigations SET token_usage = $2')) {
-      this.tokenUsage = JSON.parse(String(params[1])) as Record<string, unknown>;
+    if (sql.startsWith('UPDATE platform.investigations SET token_usage = ')) {
+      if (params[1] !== null && params[1] !== undefined) {
+        this.tokenUsage = JSON.parse(String(params[1])) as Record<string, unknown>;
+      }
       return { rows: [], rowCount: 1 };
     }
     if (sql.startsWith('UPDATE platform.incidents SET state = $2')) {
@@ -205,6 +207,95 @@ describe('InvestigationHandler retry, timeout, cancellation, and token metadata'
       expect(db.auditActions).toContain('investigation.failed');
     } finally {
       server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('persists X-AI-* token usage, model_id, model_calls, latency, and estimated_cost_usd', async () => {
+    const server = http.createServer((req, res) => {
+      if (req.method === 'POST' && req.url === '/internal/v1/investigations/execute') {
+        let body = '';
+        req.on('data', (c) => {
+          body += c;
+        });
+        req.on('end', () => {
+          const parsed = JSON.parse(body) as { incident_id: string; run_id: string };
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'x-ai-model-id': 'gpt-4o-mini',
+            'x-ai-prompt-version': 'v1',
+            'x-ai-provider-mode': 'openai',
+            'x-ai-input-tokens': '1000',
+            'x-ai-output-tokens': '200',
+            'x-ai-total-tokens': '1200',
+            'x-ai-token-usage-source': 'reported',
+            'x-ai-model-calls': '1',
+          });
+          res.end(
+            JSON.stringify({
+              schema_version: 1,
+              incident_id: parsed.incident_id,
+              run_id: parsed.run_id,
+              status: 'review_required',
+              observations: [{ statement: 'Observed 503 [E1]', evidence_ids: ['E1'] }],
+              hypotheses: [
+                {
+                  rank: 1,
+                  cause_category: 'dependency_degradation',
+                  affected_service: 'sim-payment',
+                  summary: 'Payment 503 [E1]',
+                  supporting_evidence: ['E1'],
+                  contradicting_evidence: [],
+                  confidence: 'high',
+                  limitations: 'Test',
+                  verification_steps: ['Check logs'],
+                },
+              ],
+              recommended_actions: [{ action: 'Inspect payment', requires_review: true }],
+              limitations: [],
+              model: { id: 'gpt-4o-mini', prompt_version: 'v1', provider_mode: 'openai', langfuse_trace_id: null },
+              evidence_registry: [
+                {
+                  local_id: 'E1',
+                  kind: 'log_event',
+                  source_ref: 'evt_1',
+                  source_revision: null,
+                  excerpt: '503 error',
+                  content_hash: 'sha256:1234567890',
+                },
+              ],
+            }),
+          );
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+
+    try {
+      process.env.AI_ENGINE_URL = `http://127.0.0.1:${port}`;
+      process.env.INTERNAL_SERVICE_JWT_SECRET = 'test-internal-jwt-secret-32-chars-min';
+      const db = new MockWorkerDb();
+      const handler = new InvestigationHandler(new DetectionRepository(db));
+      const result = await handler.execute(makeJob());
+
+      expect(result.investigationState).toBe('SUCCEEDED');
+      expect(db.tokenUsage).toMatchObject({
+        input_tokens: 1000,
+        output_tokens: 200,
+        total_tokens: 1200,
+        source: 'reported',
+        model_id: 'gpt-4o-mini',
+        model_calls: 1,
+        embedding_usage: null,
+        estimated_cost_usd: 0.00027,
+      });
+      expect(typeof db.tokenUsage?.latency_ms).toBe('number');
+    } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
