@@ -15,7 +15,7 @@ env:
 
 jobs:
   guard-and-contracts:
-    name: Anti-Leak Guard & Cross-Language Contracts
+    name: Hygiene & Cross-Language Contracts
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -33,10 +33,10 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
 
-      - name: Setup Python 3.11.9
+      - name: Setup Python 3.11
         uses: actions/setup-python@v5
         with:
-          python-version-file: .python-version
+          python-version: "3.11"
 
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
