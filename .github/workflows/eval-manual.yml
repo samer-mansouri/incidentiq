@@ -1,0 +1,30 @@
+name: Manual Evaluation (Opt-In Provider)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ai_provider:
+        description: "Provider mode (fixture | openai)"
+        required: true
+        default: fixture
+        type: choice
+        options:
+          - fixture
+          - openai
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    name: Run Evaluation Harness
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run evaluation harness
+        run: |
+          echo "Evaluation harness is not yet wired."
+          echo "Selected provider: ${{ inputs.ai_provider }}"
+          echo "No paid API calls executed."

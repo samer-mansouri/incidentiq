@@ -1,0 +1,14 @@
+{
+  "name": "investigation",
+  "version": 1,
+  "initial": "QUEUED",
+  "terminal": ["SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED"],
+  "transitions": {
+    "QUEUED": ["RUNNING", "CANCELLED"],
+    "RUNNING": ["SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED"],
+    "SUCCEEDED": [],
+    "PARTIAL": [],
+    "FAILED": [],
+    "CANCELLED": []
+  }
+}

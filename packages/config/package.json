@@ -1,0 +1,9 @@
+{
+  "name": "@incidentiq/config",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Shared TypeScript, lint, and runtime configuration presets for IncidentIQ",
+  "files": [
+    "tsconfig"
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://incidentiq.local/schemas/queue-event-envelope.schema.json",
+  "title": "QueueEventEnvelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event_id",
+    "event_type",
+    "schema_version",
+    "occurred_at",
+    "project_id",
+    "correlation_id",
+    "producer",
+    "payload"
+  ],
+  "properties": {
+    "event_id": { "type": "string", "minLength": 1 },
+    "event_type": {
+      "type": "string",
+      "enum": [
+        "telemetry.normalize",
+        "telemetry.index",
+        "detector.evaluate",
+        "incident.opened",
+        "investigation.execute",
+        "investigation.progress",
+        "investigation.completed",
+        "knowledge.index",
+        "retention.cleanup",
+        "deadletter.recorded"
+      ]
+    },
+    "schema_version": { "const": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "project_id": { "type": "string", "minLength": 1 },
+    "correlation_id": { "type": "string", "minLength": 1 },
+    "causation_id": { "type": ["string", "null"] },
+    "producer": { "type": "string", "minLength": 1 },
+    "payload_ref": { "type": ["string", "null"] },
+    "payload": { "type": "object" }
+  }
+}

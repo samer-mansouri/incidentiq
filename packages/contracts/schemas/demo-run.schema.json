@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://incidentiq.local/schemas/demo-run.schema.json",
+  "title": "DemoRun",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "demo_project_id", "seed", "workload_config", "state"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "demo_project_id": { "type": "string", "minLength": 1 },
+    "seed": { "type": "integer" },
+    "workload_config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target_rps", "duration_seconds", "warmup_seconds", "mix"],
+      "properties": {
+        "target_rps": { "type": "number", "minimum": 1, "maximum": 30 },
+        "duration_seconds": { "type": "integer", "minimum": 10, "maximum": 1800 },
+        "warmup_seconds": { "type": "integer", "minimum": 0, "maximum": 300 },
+        "mix": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["browse", "auth", "checkout", "order_lookup"],
+          "properties": {
+            "browse": { "type": "number", "minimum": 0, "maximum": 1 },
+            "auth": { "type": "number", "minimum": 0, "maximum": 1 },
+            "checkout": { "type": "number", "minimum": 0, "maximum": 1 },
+            "order_lookup": { "type": "number", "minimum": 0, "maximum": 1 }
+          }
+        }
+      }
+    },
+    "state": {
+      "type": "string",
+      "enum": ["CREATED", "RUNNING", "FAULT_ACTIVE", "RECOVERING", "FINISHED", "FAILED"]
+    },
+    "started_at": { "type": ["string", "null"], "format": "date-time" },
+    "finished_at": { "type": ["string", "null"], "format": "date-time" }
+  }
+}

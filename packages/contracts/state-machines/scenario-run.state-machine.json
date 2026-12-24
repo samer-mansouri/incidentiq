@@ -1,0 +1,14 @@
+{
+  "name": "scenario_run",
+  "version": 1,
+  "initial": "CREATED",
+  "terminal": ["FINISHED", "FAILED"],
+  "transitions": {
+    "CREATED": ["RUNNING", "FAILED"],
+    "RUNNING": ["FAULT_ACTIVE", "FINISHED", "FAILED"],
+    "FAULT_ACTIVE": ["RECOVERING", "FAILED"],
+    "RECOVERING": ["FINISHED", "FAULT_ACTIVE", "FAILED"],
+    "FINISHED": [],
+    "FAILED": []
+  }
+}

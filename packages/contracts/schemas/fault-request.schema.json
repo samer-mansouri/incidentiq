@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://incidentiq.local/schemas/fault-request.schema.json",
+  "title": "FaultRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["scenario_id", "service", "duration_seconds"],
+  "properties": {
+    "scenario_id": {
+      "type": "string",
+      "enum": ["S01", "S02", "S03", "S04", "S05", "S06", "S07", "S08", "S09", "S10", "S11"]
+    },
+    "service": {
+      "type": "string",
+      "enum": ["gateway", "auth", "order", "inventory", "payment", "collector"]
+    },
+    "duration_seconds": { "type": "integer", "minimum": 5, "maximum": 300 },
+    "parameters": {
+      "type": "object",
+      "maxProperties": 16,
+      "additionalProperties": { "type": ["string", "number", "boolean"] }
+    }
+  }
+}

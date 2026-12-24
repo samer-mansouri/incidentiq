@@ -1,0 +1,108 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: incidentiq-postgres
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-incidentiq}
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-change-me-local-admin-only}
+      IQ_PLATFORM_DB_USER: ${IQ_PLATFORM_DB_USER:-iq_platform}
+      IQ_PLATFORM_DB_PASSWORD: ${IQ_PLATFORM_DB_PASSWORD:-change-me-local-platform-only}
+      IQ_SIM_DB_USER: ${IQ_SIM_DB_USER:-iq_sim}
+      IQ_SIM_DB_PASSWORD: ${IQ_SIM_DB_PASSWORD:-change-me-local-sim-only}
+      IQ_BENCH_DB_USER: ${IQ_BENCH_DB_USER:-iq_bench}
+      IQ_BENCH_DB_PASSWORD: ${IQ_BENCH_DB_PASSWORD:-change-me-local-bench-only}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - incidentiq_pgdata:/var/lib/postgresql/data
+    mem_limit: 512m
+    cpus: 1.5
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_ADMIN_USER:-postgres} -d ${POSTGRES_DB:-incidentiq}"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 10s
+    networks:
+      - incidentiq_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: incidentiq-redis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "96mb", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - incidentiq_redisdata:/data
+    mem_limit: 128m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+    networks:
+      - incidentiq_net
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.6
+    container_name: incidentiq-qdrant
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      QDRANT__SERVICE__GRPC_PORT: "6334"
+    ports:
+      - "127.0.0.1:${QDRANT_HTTP_PORT:-6333}:6333"
+      - "127.0.0.1:${QDRANT_GRPC_PORT:-6334}:6334"
+    volumes:
+      - incidentiq_qdrantdata:/qdrant/storage
+    mem_limit: 512m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333 && printf \"GET /readyz HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n\" >&3 && grep -q \"200 OK\" <&3'"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    networks:
+      - incidentiq_net
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.118.0
+    container_name: incidentiq-otel-collector
+    profiles: ["telemetry"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ../otel/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "127.0.0.1:${OTEL_HTTP_PORT:-4318}:4318"
+      - "127.0.0.1:${OTEL_GRPC_PORT:-4317}:4317"
+    mem_limit: 256m
+    cpus: 0.5
+    networks:
+      - incidentiq_net
+
+volumes:
+  incidentiq_pgdata:
+    name: incidentiq_pgdata
+  incidentiq_redisdata:
+    name: incidentiq_redisdata
+  incidentiq_qdrantdata:
+    name: incidentiq_qdrantdata
+
+networks:
+  incidentiq_net:
+    name: incidentiq_net
+    driver: bridge

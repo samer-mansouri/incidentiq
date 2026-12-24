@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://incidentiq.local/schemas/cursor-page.schema.json",
+  "title": "CursorPage",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["items", "next_cursor", "has_more"],
+  "properties": {
+    "items": { "type": "array" },
+    "next_cursor": { "type": ["string", "null"] },
+    "has_more": { "type": "boolean" }
+  }
+}

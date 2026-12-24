@@ -1,0 +1,15 @@
+{
+  "name": "incident",
+  "version": 1,
+  "initial": "OPEN",
+  "terminal": ["RESOLVED", "DISMISSED"],
+  "transitions": {
+    "OPEN": ["INVESTIGATING", "DISMISSED"],
+    "INVESTIGATING": ["REVIEW_REQUIRED", "INVESTIGATION_FAILED", "DISMISSED"],
+    "INVESTIGATION_FAILED": ["INVESTIGATING", "DISMISSED"],
+    "REVIEW_REQUIRED": ["MITIGATING", "OPEN", "INVESTIGATING", "DISMISSED"],
+    "MITIGATING": ["RESOLVED", "INVESTIGATING"],
+    "RESOLVED": ["OPEN"],
+    "DISMISSED": ["OPEN"]
+  }
+}

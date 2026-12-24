@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://incidentiq.local/schemas/evaluation-run.schema.json",
+  "title": "EvaluationRun",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "dataset_version", "config_hash", "provider_mode", "config", "started_at"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "dataset_version": { "type": "string", "minLength": 1 },
+    "config_hash": { "type": "string", "minLength": 8 },
+    "provider_mode": { "type": "string", "enum": ["fixture", "openai"] },
+    "config": { "type": "object" },
+    "started_at": { "type": "string", "format": "date-time" },
+    "finished_at": { "type": ["string", "null"], "format": "date-time" }
+  }
+}

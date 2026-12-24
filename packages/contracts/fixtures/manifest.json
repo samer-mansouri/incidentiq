@@ -1,0 +1,273 @@
+{
+  "cases": [
+    {
+      "name": "valid_telemetry_event",
+      "schema_id": "https://incidentiq.local/schemas/telemetry-event.schema.json",
+      "expect_valid": true,
+      "payload": {
+        "schema_version": 1,
+        "event_id": "evt_demo_0219",
+        "event_time": "2026-12-18T14:32:08.157Z",
+        "observed_time": "2026-12-18T14:32:08.210Z",
+        "service": "payment",
+        "environment": "simulation",
+        "service_version": "1.0.0-demo",
+        "severity": "ERROR",
+        "message": "Mock provider returned unavailable response",
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "span_id": "00f067aa0ba902b7",
+        "request_id": "req_0219",
+        "attributes": {
+          "http.method": "POST",
+          "http.route": "/payments",
+          "http.status_code": 503,
+          "duration_ms": 213,
+          "dependency.name": "mock-payment-provider"
+        }
+      }
+    },
+    {
+      "name": "invalid_telemetry_event_bad_trace_id",
+      "schema_id": "https://incidentiq.local/schemas/telemetry-event.schema.json",
+      "expect_valid": false,
+      "payload": {
+        "schema_version": 1,
+        "event_id": "evt_bad_1",
+        "event_time": "2026-12-18T14:32:08.157Z",
+        "observed_time": "2026-12-18T14:32:08.210Z",
+        "service": "payment",
+        "environment": "simulation",
+        "severity": "ERROR",
+        "message": "Bad trace",
+        "trace_id": "NOT_HEX_32"
+      }
+    },
+    {
+      "name": "valid_telemetry_batch",
+      "schema_id": "https://incidentiq.local/schemas/telemetry-batch.schema.json",
+      "expect_valid": true,
+      "payload": {
+        "schema_version": 1,
+        "events": [
+          {
+            "schema_version": 1,
+            "event_id": "evt_batch_1",
+            "event_time": "2026-12-18T14:32:08.157Z",
+            "observed_time": "2026-12-18T14:32:08.210Z",
+            "service": "order",
+            "environment": "simulation",
+            "severity": "INFO",
+            "message": "Order created"
+          }
+        ]
+      }
+    },
+    {
+      "name": "valid_incident",
+      "schema_id": "https://incidentiq.local/schemas/incident.schema.json",
+      "expect_valid": true,
+      "payload": {
+        "id": "inc_01",
+        "project_id": "proj_demo",
+        "fingerprint": "simulation:payment:dep_unavailable",
+        "title": "Elevated checkout 503 errors",
+        "state": "OPEN",
+        "severity": "high",
+        "origin": "detector",
+        "affected_services": ["order", "payment"],
+        "occurrence_count": 3,
+        "version": 1,
+        "opened_at": "2026-12-18T14:33:00Z",
+        "last_seen_at": "2026-12-18T14:34:00Z",
+        "resolved_at": null
+      }
+    },
+    {
+      "name": "invalid_incident_unknown_state",
+      "schema_id": "https://incidentiq.local/schemas/incident.schema.json",
+      "expect_valid": false,
+      "payload": {
+        "id": "inc_bad",
+        "project_id": "proj_demo",
+        "fingerprint": "fp",
+        "title": "Bad",
+        "state": "AUTO_FIXED",
+        "severity": "high",
+        "origin": "detector",
+        "affected_services": ["payment"],
+        "occurrence_count": 1,
+        "version": 1,
+        "opened_at": "2026-12-18T14:33:00Z",
+        "last_seen_at": "2026-12-18T14:34:00Z"
+      }
+    },
+    {
+      "name": "valid_investigation_execute_request",
+      "schema_id": "https://incidentiq.local/schemas/investigation-execute-request.schema.json",
+      "expect_valid": true,
+      "payload": {
+        "schema_version": 1,
+        "run_id": "run_01",
+        "incident_id": "inc_01",
+        "project_id": "proj_demo",
+        "correlation_id": "corr_01",
+        "input_window": {
+          "start": "2026-12-18T14:30:00Z",
+          "end": "2026-12-18T14:35:00Z"
+        },
+        "pinned_revisions": ["rev_01"],
+        "config": {
+          "provider_mode": "fixture",
+          "model_id": "fixture-v1",
+          "prompt_version": "v1",
+          "rerank_enabled": false,
+          "max_query_rewrites": 2,
+          "max_input_tokens": 8000,
+          "max_output_tokens": 1500
+        },
+        "deadline_ms": 60000
+      }
+    },
+    {
+      "name": "valid_investigation_response",
+      "schema_id": "https://incidentiq.local/schemas/investigation-response.schema.json",
+      "expect_valid": true,
+      "payload": {
+        "schema_version": 1,
+        "incident_id": "inc_01",
+        "run_id": "run_01",
+        "status": "review_required",
+        "observations": [
+          { "statement": "Checkout requests returned 503", "evidence_ids": ["E1"] }
+        ],
+        "hypotheses": [
+          {
+            "rank": 1,
+            "cause_category": "dependency_unavailable",
+            "affected_service": "payment",
+            "summary": "The payment dependency appears unavailable",
+            "supporting_evidence": ["E1", "E2"],
+            "contradicting_evidence": [],
+            "confidence": "medium",
+            "limitations": "No external provider telemetry available",
+            "verification_steps": ["Verify payment service health in demo environment"]
+          }
+        ],
+        "recommended_actions": [
+          { "action": "Inspect payment dependency status", "requires_review": true }
+        ],
+        "limitations": [],
+        "model": {
+          "id": "fixture-v1",
+          "prompt_version": "v1",
+          "provider_mode": "fixture",
+          "langfuse_trace_id": null
+        },
+        "evidence_registry": [
+          {
+            "local_id": "E1",
+            "kind": "log_event",
+            "source_ref": "evt_demo_0219",
+            "source_revision": null,
+            "excerpt": "Mock provider returned unavailable response",
+            "content_hash": "abcd1234ef"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid_investigation_action_without_review",
+      "schema_id": "https://incidentiq.local/schemas/investigation-response.schema.json",
+      "expect_valid": false,
+      "payload": {
+        "schema_version": 1,
+        "incident_id": "inc_01",
+        "run_id": "run_01",
+        "status": "review_required",
+        "observations": [],
+        "hypotheses": [],
+        "recommended_actions": [
+          { "action": "Auto restart production service", "requires_review": false }
+        ],
+        "limitations": [],
+        "model": { "id": "fixture-v1", "prompt_version": "v1" }
+      }
+    },
+    {
+      "name": "valid_insufficient_evidence_response",
+      "schema_id": "https://incidentiq.local/schemas/investigation-response.schema.json",
+      "expect_valid": true,
+      "payload": {
+        "schema_version": 1,
+        "incident_id": "inc_02",
+        "run_id": "run_02",
+        "status": "insufficient_evidence",
+        "observations": [],
+        "hypotheses": [],
+        "recommended_actions": [
+          { "action": "Verify telemetry collector health and gather missing logs", "requires_review": true }
+        ],
+        "limitations": ["No telemetry events were returned for the selected window."],
+        "model": { "id": "fixture-v1", "prompt_version": "v1", "provider_mode": "fixture" }
+      }
+    },
+    {
+      "name": "valid_queue_event_envelope",
+      "schema_id": "https://incidentiq.local/schemas/queue-event-envelope.schema.json",
+      "expect_valid": true,
+      "payload": {
+        "event_id": "ev_01",
+        "event_type": "investigation.execute",
+        "schema_version": 1,
+        "occurred_at": "2026-12-18T14:33:05Z",
+        "project_id": "proj_demo",
+        "correlation_id": "corr_01",
+        "causation_id": "inc_01",
+        "producer": "apps/api",
+        "payload_ref": null,
+        "payload": { "investigation_id": "run_01", "incident_id": "inc_01" }
+      }
+    },
+    {
+      "name": "valid_review_decision",
+      "schema_id": "https://incidentiq.local/schemas/review-decision.schema.json",
+      "expect_valid": true,
+      "payload": {
+        "decision": "accept",
+        "reason": "Corroborated by payment 503 trace spans.",
+        "expected_version": 2
+      }
+    },
+    {
+      "name": "valid_fault_request",
+      "schema_id": "https://incidentiq.local/schemas/fault-request.schema.json",
+      "expect_valid": true,
+      "payload": {
+        "scenario_id": "S01",
+        "service": "payment",
+        "duration_seconds": 60,
+        "parameters": { "error_rate": 1.0 }
+      }
+    },
+    {
+      "name": "invalid_fault_request_unknown_service",
+      "schema_id": "https://incidentiq.local/schemas/fault-request.schema.json",
+      "expect_valid": false,
+      "payload": {
+        "scenario_id": "S01",
+        "service": "production-db",
+        "duration_seconds": 60
+      }
+    },
+    {
+      "name": "valid_api_error",
+      "schema_id": "https://incidentiq.local/schemas/api-error.schema.json",
+      "expect_valid": true,
+      "payload": {
+        "code": "CONFLICT_STALE_VERSION",
+        "message": "Incident version mismatch; reload and retry.",
+        "correlation_id": "corr_01"
+      }
+    }
+  ]
+}

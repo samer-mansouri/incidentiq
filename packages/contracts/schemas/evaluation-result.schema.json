@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://incidentiq.local/schemas/evaluation-result.schema.json",
+  "title": "EvaluationResult",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "dataset_version", "provider_mode", "is_fixture_plumbing_only", "metrics", "scenario_outcomes"],
+  "properties": {
+    "run_id": { "type": "string", "minLength": 1 },
+    "dataset_version": { "type": "string", "minLength": 1 },
+    "provider_mode": { "type": "string", "enum": ["fixture", "openai"] },
+    "is_fixture_plumbing_only": { "type": "boolean" },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": { "type": ["number", "null"] }
+    },
+    "denominators": {
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 0 }
+    },
+    "scenario_outcomes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scenario_id", "seed", "expected_incident", "detected_incident", "outcome"],
+        "properties": {
+          "scenario_id": { "type": "string" },
+          "seed": { "type": "integer" },
+          "expected_incident": { "type": "boolean" },
+          "detected_incident": { "type": "boolean" },
+          "outcome": { "type": "string" },
+          "notes": { "type": "string" }
+        }
+      }
+    }
+  }
+}

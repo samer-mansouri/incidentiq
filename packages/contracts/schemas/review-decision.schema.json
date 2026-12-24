@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://incidentiq.local/schemas/review-decision.schema.json",
+  "title": "ReviewDecision",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["decision", "reason", "expected_version"],
+  "properties": {
+    "decision": { "type": "string", "enum": ["accept", "modify", "reject"] },
+    "reason": { "type": "string", "minLength": 3, "maxLength": 2000 },
+    "revised_summary": { "type": "string", "maxLength": 4000 },
+    "expected_version": { "type": "integer", "minimum": 1 }
+  }
+}

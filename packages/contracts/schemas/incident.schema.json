@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://incidentiq.local/schemas/incident.schema.json",
+  "title": "Incident",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "project_id",
+    "fingerprint",
+    "title",
+    "state",
+    "severity",
+    "origin",
+    "affected_services",
+    "occurrence_count",
+    "version",
+    "opened_at",
+    "last_seen_at"
+  ],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "project_id": { "type": "string", "minLength": 1 },
+    "fingerprint": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "state": {
+      "type": "string",
+      "enum": [
+        "OPEN",
+        "INVESTIGATING",
+        "INVESTIGATION_FAILED",
+        "REVIEW_REQUIRED",
+        "MITIGATING",
+        "RESOLVED",
+        "DISMISSED"
+      ]
+    },
+    "severity": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+    "origin": { "type": "string", "enum": ["detector", "manual"] },
+    "affected_services": { "type": "array", "items": { "type": "string" } },
+    "occurrence_count": { "type": "integer", "minimum": 1 },
+    "version": { "type": "integer", "minimum": 1 },
+    "opened_at": { "type": "string", "format": "date-time" },
+    "last_seen_at": { "type": "string", "format": "date-time" },
+    "resolved_at": { "type": ["string", "null"], "format": "date-time" }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://incidentiq.local/schemas/chunk.schema.json",
+  "title": "KnowledgeChunk",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "project_id",
+    "source_id",
+    "revision_id",
+    "source_type",
+    "path",
+    "text_hash",
+    "text"
+  ],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "project_id": { "type": "string", "minLength": 1 },
+    "source_id": { "type": "string", "minLength": 1 },
+    "revision_id": { "type": "string", "minLength": 1 },
+    "service_slug": { "type": ["string", "null"] },
+    "source_type": { "type": "string", "enum": ["runbook", "code", "architecture", "incident_report"] },
+    "path": { "type": "string", "minLength": 1 },
+    "line_start": { "type": ["integer", "null"], "minimum": 1 },
+    "line_end": { "type": ["integer", "null"], "minimum": 1 },
+    "symbol": { "type": ["string", "null"] },
+    "heading": { "type": ["string", "null"] },
+    "text_hash": { "type": "string", "minLength": 8 },
+    "text": { "type": "string", "minLength": 1, "maxLength": 16384 }
+  }
+}

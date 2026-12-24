@@ -1,0 +1,4 @@
+name: incidentiq
+
+include:
+  - path: infrastructure/compose/lightweight.yaml

@@ -1,0 +1,19 @@
+{
+  "name": "incidentiq",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI-powered incident investigation and DevOps observability platform (monorepo)",
+  "packageManager": "pnpm@9.15.4",
+  "engines": {
+    "node": ">=22.0.0 <23",
+    "pnpm": ">=9.0.0 <12"
+  },
+  "scripts": {
+    "contracts:validate": "pnpm --filter @incidentiq/contracts validate",
+    "contracts:validate:ts": "pnpm --filter @incidentiq/contracts validate:ts",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "lint": "pnpm -r --if-present lint",
+    "test": "pnpm -r --if-present test",
+    "check:hygiene": "bash infrastructure/scripts/check-hygiene.sh"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://incidentiq.local/schemas/alert.schema.json",
+  "title": "Alert",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "project_id", "alert_key", "fingerprint", "severity", "summary", "created_at"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "project_id": { "type": "string", "minLength": 1 },
+    "detector_window_id": { "type": ["string", "null"] },
+    "alert_key": { "type": "string", "minLength": 1 },
+    "fingerprint": { "type": "string", "minLength": 1 },
+    "severity": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+    "summary": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "evidence": { "type": "object" },
+    "created_at": { "type": "string", "format": "date-time" }
+  }
+}
