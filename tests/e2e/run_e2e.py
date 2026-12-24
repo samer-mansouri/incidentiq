@@ -315,9 +315,12 @@ def run_suite(demo_only: bool = False) -> int:
         assert_true(st == 200, f"Fault clear failed: {st}")
         fault_id = None
         for _ in range(10):
-            st_probe, _ = checkout_once(gateway_url, f"e2e-rec-probe-{uuid.uuid4().hex[:8]}")
-            if st_probe == 201:
-                break
+            try:
+                st_probe, _ = checkout_once(gateway_url, f"e2e-rec-probe-{uuid.uuid4().hex[:8]}")
+                if st_probe == 201:
+                    break
+            except Exception:
+                pass
             time.sleep(0.5)
         for i in range(3):
             st, chk = checkout_once(gateway_url, f"e2e-rec-{uuid.uuid4().hex[:8]}-{i}")
