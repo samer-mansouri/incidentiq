@@ -1,0 +1,540 @@
+import { HttpStatus, Injectable } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { AuditService, CursorPage } from '../audit/audit.service';
+import { ApiException } from '../common/api-exception';
+import {
+  IncidentState,
+  isValidIncidentTransition,
+  ReviewDecisionInput,
+  validateReviewDecision,
+} from '../common/contracts';
+import { decodeCursor, encodeCursor } from '../common/cursor';
+import { DatabaseService } from '../database/database.service';
+
+export type IncidentSeverity = 'low' | 'medium' | 'high' | 'critical';
+export type IncidentOrigin = 'detector' | 'manual';
+
+export interface IncidentRecord {
+  id: string;
+  project_id: string;
+  fingerprint: string;
+  title: string;
+  state: IncidentState;
+  severity: IncidentSeverity;
+  origin: IncidentOrigin;
+  affected_services: string[];
+  occurrence_count: number;
+  version: number;
+  opened_at: string;
+  last_seen_at: string;
+  resolved_at: string | null;
+}
+
+export interface ReviewRecord {
+  id: string;
+  project_id: string;
+  incident_id: string;
+  investigation_id: string | null;
+  actor_id: string;
+  decision: 'accept' | 'modify' | 'reject';
+  revised_summary: string | null;
+  reason: string;
+  incident_version: number;
+  created_at: string;
+}
+
+const VALID_STATES = new Set<string>([
+  'OPEN',
+  'INVESTIGATING',
+  'INVESTIGATION_FAILED',
+  'REVIEW_REQUIRED',
+  'MITIGATING',
+  'RESOLVED',
+  'DISMISSED',
+]);
+
+const VALID_SEVERITIES = new Set<string>(['low', 'medium', 'high', 'critical']);
+
+function formatIncident(row: IncidentRecord): IncidentRecord {
+  return {
+    id: row.id,
+    project_id: row.project_id,
+    fingerprint: row.fingerprint,
+    title: row.title,
+    state: row.state,
+    severity: row.severity,
+    origin: row.origin,
+    affected_services: Array.isArray(row.affected_services)
+      ? row.affected_services
+      : [],
+    occurrence_count: Number(row.occurrence_count),
+    version: Number(row.version),
+    opened_at: new Date(row.opened_at).toISOString(),
+    last_seen_at: new Date(row.last_seen_at).toISOString(),
+    resolved_at: row.resolved_at
+      ? new Date(row.resolved_at).toISOString()
+      : null,
+  };
+}
+
+@Injectable()
+export class IncidentsService {
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly auditService: AuditService,
+  ) {}
+
+  async listIncidents(
+    projectId: string,
+    filters: {
+      state?: string;
+      severity?: string;
+      service?: string;
+      search?: string;
+      limit?: number;
+      cursor?: string;
+    },
+  ): Promise<CursorPage<IncidentRecord>> {
+    const safeLimit = Math.min(Math.max(filters.limit ?? 25, 1), 100);
+    const params: unknown[] = [projectId];
+    const clauses: string[] = ['project_id = $1'];
+
+    if (filters.state && VALID_STATES.has(filters.state)) {
+      params.push(filters.state);
+      clauses.push(`state = $${params.length}`);
+    }
+
+    if (filters.severity && VALID_SEVERITIES.has(filters.severity)) {
+      params.push(filters.severity);
+      clauses.push(`severity = $${params.length}`);
+    }
+
+    if (filters.service && filters.service.trim()) {
+      params.push(filters.service.trim());
+      clauses.push(`$${params.length} = ANY(affected_services)`);
+    }
+
+    if (filters.search && filters.search.trim()) {
+      params.push(`%${filters.search.trim()}%`);
+      clauses.push(
+        `(title ILIKE $${params.length} OR fingerprint ILIKE $${params.length})`,
+      );
+    }
+
+    if (filters.cursor) {
+      const decoded = decodeCursor(filters.cursor);
+      if (!decoded) {
+        throw new ApiException(
+          HttpStatus.BAD_REQUEST,
+          'INVALID_CURSOR',
+          'Invalid pagination cursor',
+        );
+      }
+      params.push(decoded.ts, decoded.id);
+      clauses.push(
+        `(last_seen_at, id) < ($${params.length - 1}::timestamptz, $${params.length}::uuid)`,
+      );
+    }
+
+    params.push(safeLimit + 1);
+    const res = await this.db.query<IncidentRecord>(
+      `SELECT id, project_id, fingerprint, title, state, severity, origin,
+              affected_services, occurrence_count, version, opened_at, last_seen_at, resolved_at
+       FROM platform.incidents
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY last_seen_at DESC, id DESC
+       LIMIT $${params.length}`,
+      params,
+    );
+
+    const hasMore = res.rows.length > safeLimit;
+    const rows = hasMore ? res.rows.slice(0, safeLimit) : res.rows;
+    const items = rows.map(formatIncident);
+    const last = items[items.length - 1];
+
+    return {
+      items,
+      next_cursor:
+        hasMore && last
+          ? encodeCursor({ ts: last.last_seen_at, id: last.id })
+          : null,
+      has_more: hasMore,
+    };
+  }
+
+  async createIncident(
+    projectId: string,
+    workspaceId: string,
+    actorId: string,
+    body: {
+      title?: unknown;
+      fingerprint?: unknown;
+      severity?: unknown;
+      origin?: unknown;
+      affected_services?: unknown;
+    },
+    idempotencyKey?: string,
+  ): Promise<{ status: number; body: IncidentRecord }> {
+    if (
+      typeof body.title !== 'string' ||
+      body.title.trim().length === 0 ||
+      body.title.trim().length > 256 ||
+      typeof body.fingerprint !== 'string' ||
+      body.fingerprint.trim().length === 0 ||
+      body.fingerprint.trim().length > 256 ||
+      typeof body.severity !== 'string' ||
+      !VALID_SEVERITIES.has(body.severity)
+    ) {
+      throw new ApiException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        'Valid title, fingerprint, and severity (low|medium|high|critical) are required',
+      );
+    }
+
+    const title = body.title.trim();
+    const fingerprint = body.fingerprint.trim();
+    const severity = body.severity as IncidentSeverity;
+    const origin: IncidentOrigin =
+      body.origin === 'detector' ? 'detector' : 'manual';
+    const affectedServices = Array.isArray(body.affected_services)
+      ? body.affected_services.filter(
+          (s): s is string => typeof s === 'string' && s.trim().length > 0,
+        )
+      : [];
+
+    const route = `POST /api/v1/projects/${projectId}/incidents`;
+    const requestHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          projectId,
+          title,
+          fingerprint,
+          severity,
+          origin,
+          affected_services: affectedServices,
+        }),
+      )
+      .digest('hex');
+
+    return this.db.withTransaction(async (client) => {
+      if (idempotencyKey && idempotencyKey.trim()) {
+        const key = idempotencyKey.trim();
+        const existing = await client.query<{
+          request_hash: string;
+          response_status: number;
+          response_body: IncidentRecord;
+          expires_at: string;
+        }>(
+          `SELECT request_hash, response_status, response_body, expires_at
+           FROM platform.idempotency_keys
+           WHERE key = $1 AND route = $2
+           LIMIT 1`,
+          [key, route],
+        );
+
+        const row = existing.rows[0];
+        if (row && new Date(row.expires_at).getTime() > Date.now()) {
+          if (row.request_hash !== requestHash) {
+            throw new ApiException(
+              HttpStatus.CONFLICT,
+              'IDEMPOTENCY_CONFLICT',
+              'Idempotency-Key already used with a different request payload',
+            );
+          }
+          return {
+            status: row.response_status,
+            body: row.response_body,
+          };
+        }
+      }
+
+      let created: IncidentRecord;
+      try {
+        const insertRes = await client.query<IncidentRecord>(
+          `INSERT INTO platform.incidents
+             (project_id, fingerprint, title, state, severity, origin, affected_services, created_by)
+           VALUES ($1, $2, $3, 'OPEN', $4, $5, $6, $7)
+           RETURNING id, project_id, fingerprint, title, state, severity, origin,
+                     affected_services, occurrence_count, version, opened_at, last_seen_at, resolved_at`,
+          [
+            projectId,
+            fingerprint,
+            title,
+            severity,
+            origin,
+            affectedServices,
+            actorId,
+          ],
+        );
+        created = formatIncident(insertRes.rows[0]!);
+      } catch (err: unknown) {
+        const pgErr = err as { code?: string };
+        if (pgErr.code === '23505') {
+          throw new ApiException(
+            HttpStatus.CONFLICT,
+            'ACTIVE_INCIDENT_EXISTS',
+            'An active incident with this fingerprint already exists in the project',
+          );
+        }
+        throw err;
+      }
+
+      await this.auditService.recordEvent(
+        {
+          workspaceId,
+          projectId,
+          actorId,
+          actorType: 'user',
+          action: 'incident.created',
+          resourceType: 'incident',
+          resourceId: created.id,
+          metadata: { fingerprint, severity, origin },
+        },
+        client,
+      );
+
+      if (idempotencyKey && idempotencyKey.trim()) {
+        const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+        await client.query(
+          `INSERT INTO platform.idempotency_keys
+             (key, project_id, actor_id, route, request_hash, response_status, response_body, expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)
+           ON CONFLICT (key, route, request_hash) DO NOTHING`,
+          [
+            idempotencyKey.trim(),
+            projectId,
+            actorId,
+            route,
+            requestHash,
+            HttpStatus.CREATED,
+            JSON.stringify(created),
+            expiresAt.toISOString(),
+          ],
+        );
+      }
+
+      return {
+        status: HttpStatus.CREATED,
+        body: created,
+      };
+    });
+  }
+
+  async getIncident(
+    incidentId: string,
+    projectId: string,
+  ): Promise<IncidentRecord> {
+    const res = await this.db.query<IncidentRecord>(
+      `SELECT id, project_id, fingerprint, title, state, severity, origin,
+              affected_services, occurrence_count, version, opened_at, last_seen_at, resolved_at
+       FROM platform.incidents
+       WHERE id = $1 AND project_id = $2
+       LIMIT 1`,
+      [incidentId, projectId],
+    );
+    const row = res.rows[0];
+    if (!row) {
+      throw new ApiException(
+        HttpStatus.NOT_FOUND,
+        'NOT_FOUND',
+        'Incident not found',
+      );
+    }
+    return formatIncident(row);
+  }
+
+  async transitionState(
+    incidentId: string,
+    projectId: string,
+    workspaceId: string,
+    actorId: string,
+    body: { state?: unknown; expected_version?: unknown; reason?: unknown },
+  ): Promise<IncidentRecord> {
+    if (
+      typeof body.state !== 'string' ||
+      !VALID_STATES.has(body.state) ||
+      typeof body.expected_version !== 'number' ||
+      !Number.isInteger(body.expected_version) ||
+      body.expected_version < 1
+    ) {
+      throw new ApiException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        'Valid target state and integer expected_version >= 1 are required',
+      );
+    }
+
+    const targetState = body.state as IncidentState;
+    const expectedVersion = body.expected_version;
+    const reason =
+      typeof body.reason === 'string' && body.reason.trim()
+        ? body.reason.trim()
+        : null;
+
+    return this.db.withTransaction(async (client) => {
+      const currentRes = await client.query<IncidentRecord>(
+        `SELECT id, project_id, fingerprint, title, state, severity, origin,
+                affected_services, occurrence_count, version, opened_at, last_seen_at, resolved_at
+         FROM platform.incidents
+         WHERE id = $1 AND project_id = $2
+         LIMIT 1`,
+        [incidentId, projectId],
+      );
+      const current = currentRes.rows[0];
+      if (!current) {
+        throw new ApiException(
+          HttpStatus.NOT_FOUND,
+          'NOT_FOUND',
+          'Incident not found',
+        );
+      }
+
+      if (!isValidIncidentTransition(current.state, targetState)) {
+        throw new ApiException(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'INVALID_STATE_TRANSITION',
+          `Transition from ${current.state} to ${targetState} is not allowed`,
+          { from: current.state, to: targetState },
+        );
+      }
+
+      const updateRes = await client.query<IncidentRecord>(
+        `UPDATE platform.incidents
+         SET state = $1,
+             version = version + 1,
+             resolved_at = CASE
+               WHEN $1 IN ('RESOLVED', 'DISMISSED') THEN now()
+               WHEN $1 = 'OPEN' THEN NULL
+               ELSE resolved_at
+             END
+         WHERE id = $2 AND project_id = $3 AND version = $4
+         RETURNING id, project_id, fingerprint, title, state, severity, origin,
+                   affected_services, occurrence_count, version, opened_at, last_seen_at, resolved_at`,
+        [targetState, incidentId, projectId, expectedVersion],
+      );
+
+      const updated = updateRes.rows[0];
+      if (!updated) {
+        throw new ApiException(
+          HttpStatus.CONFLICT,
+          'VERSION_CONFLICT',
+          'Incident version conflict; reload and retry',
+          { expected_version: expectedVersion, current_version: current.version },
+        );
+      }
+
+      await this.auditService.recordEvent(
+        {
+          workspaceId,
+          projectId,
+          actorId,
+          actorType: 'user',
+          action: 'incident.state_changed',
+          resourceType: 'incident',
+          resourceId: incidentId,
+          metadata: {
+            from_state: current.state,
+            to_state: targetState,
+            previous_version: current.version,
+            new_version: updated.version,
+            reason,
+          },
+        },
+        client,
+      );
+
+      return formatIncident(updated);
+    });
+  }
+
+  async createReview(
+    incidentId: string,
+    projectId: string,
+    workspaceId: string,
+    actorId: string,
+    rawBody: unknown,
+  ): Promise<ReviewRecord> {
+    if (!validateReviewDecision(rawBody)) {
+      throw new ApiException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        'Review payload failed schema validation',
+        { errors: validateReviewDecision.errors ?? [] },
+      );
+    }
+
+    const body = rawBody as ReviewDecisionInput;
+
+    return this.db.withTransaction(async (client) => {
+      const incRes = await client.query<{ id: string; version: number }>(
+        `SELECT id, version
+         FROM platform.incidents
+         WHERE id = $1 AND project_id = $2
+         LIMIT 1`,
+        [incidentId, projectId],
+      );
+      const incident = incRes.rows[0];
+      if (!incident) {
+        throw new ApiException(
+          HttpStatus.NOT_FOUND,
+          'NOT_FOUND',
+          'Incident not found',
+        );
+      }
+
+      if (Number(incident.version) !== body.expected_version) {
+        throw new ApiException(
+          HttpStatus.CONFLICT,
+          'VERSION_CONFLICT',
+          'Incident version conflict; reload and retry',
+          {
+            expected_version: body.expected_version,
+            current_version: Number(incident.version),
+          },
+        );
+      }
+
+      const reviewRes = await client.query<ReviewRecord>(
+        `INSERT INTO platform.reviews
+           (project_id, incident_id, actor_id, decision, revised_summary, reason, incident_version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING id, project_id, incident_id, investigation_id, actor_id, decision, revised_summary, reason, incident_version, created_at`,
+        [
+          projectId,
+          incidentId,
+          actorId,
+          body.decision,
+          body.revised_summary ?? null,
+          body.reason,
+          incident.version,
+        ],
+      );
+      const created = reviewRes.rows[0]!;
+
+      await this.auditService.recordEvent(
+        {
+          workspaceId,
+          projectId,
+          actorId,
+          actorType: 'user',
+          action: 'incident.review_submitted',
+          resourceType: 'review',
+          resourceId: created.id,
+          metadata: {
+            incident_id: incidentId,
+            decision: body.decision,
+            incident_version: incident.version,
+          },
+        },
+        client,
+      );
+
+      return {
+        ...created,
+        incident_version: Number(created.incident_version),
+        created_at: new Date(created.created_at).toISOString(),
+      };
+    });
+  }
+}
