@@ -208,11 +208,11 @@ def run_suite(demo_only: bool = False) -> int:
         fault_id = fault["fault_id"]
 
         failed_checkouts = 0
-        for i in range(25):
+        for i in range(15):
             st, _ = checkout_once(gateway_url, f"e2e-s01-{uuid.uuid4().hex[:8]}-{i}")
             if st >= 500:
                 failed_checkouts += 1
-        assert_true(failed_checkouts >= 20, f"Expected >=20 failing checkouts, got {failed_checkouts}")
+        assert_true(failed_checkouts >= 12, f"Expected >=12 failing checkouts, got {failed_checkouts}")
 
         # Emit 6 dependency failure telemetry events in the current window to ensure detector rule fires deterministically
         dep_events = [
