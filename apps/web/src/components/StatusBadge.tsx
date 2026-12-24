@@ -1,7 +1,21 @@
 import React from "react";
-import type { IncidentState, ServiceHealthStatus } from "@/types/api";
+import type {
+  ConfidenceLevel,
+  DemoRunState,
+  IncidentState,
+  InvestigationRunStatus,
+  KnowledgeSourceStatus,
+  ServiceHealthStatus,
+} from "@/types/api";
 
-export type BadgeStatus = IncidentState | ServiceHealthStatus;
+export type BadgeStatus =
+  | IncidentState
+  | ServiceHealthStatus
+  | InvestigationRunStatus
+  | DemoRunState
+  | KnowledgeSourceStatus
+  | ConfidenceLevel
+  | string;
 
 interface StatusStyle {
   label: string;
@@ -9,7 +23,7 @@ interface StatusStyle {
   dotClasses: string;
 }
 
-const STATUS_MAP: Record<BadgeStatus, StatusStyle> = {
+const STATUS_MAP: Record<string, StatusStyle> = {
   OPEN: {
     label: "Open",
     classes: "border-red-300 bg-red-50 text-red-900",
@@ -62,6 +76,101 @@ const STATUS_MAP: Record<BadgeStatus, StatusStyle> = {
   },
   unknown: {
     label: "Unknown",
+    classes: "border-slate-300 bg-slate-100 text-slate-800",
+    dotClasses: "bg-slate-500",
+  },
+  QUEUED: {
+    label: "Queued",
+    classes: "border-slate-300 bg-slate-100 text-slate-800",
+    dotClasses: "bg-slate-500",
+  },
+  RUNNING: {
+    label: "Running",
+    classes: "border-blue-300 bg-blue-50 text-blue-900",
+    dotClasses: "bg-blue-600",
+  },
+  COMPLETED: {
+    label: "Completed",
+    classes: "border-emerald-300 bg-emerald-50 text-emerald-900",
+    dotClasses: "bg-emerald-600",
+  },
+  FAILED: {
+    label: "Failed",
+    classes: "border-rose-300 bg-rose-50 text-rose-900",
+    dotClasses: "bg-rose-700",
+  },
+  CANCELLED: {
+    label: "Cancelled",
+    classes: "border-slate-300 bg-slate-100 text-slate-800",
+    dotClasses: "bg-slate-500",
+  },
+  INSUFFICIENT_EVIDENCE: {
+    label: "Insufficient Evidence",
+    classes: "border-amber-300 bg-amber-50 text-amber-900",
+    dotClasses: "bg-amber-600",
+  },
+  PARTIAL: {
+    label: "Partial",
+    classes: "border-amber-300 bg-amber-50 text-amber-900",
+    dotClasses: "bg-amber-600",
+  },
+  PENDING: {
+    label: "Pending",
+    classes: "border-slate-300 bg-slate-100 text-slate-800",
+    dotClasses: "bg-slate-500",
+  },
+  FAULT_ACTIVE: {
+    label: "Fault Active",
+    classes: "border-red-300 bg-red-50 text-red-900",
+    dotClasses: "bg-red-600",
+  },
+  RECOVERING: {
+    label: "Recovering",
+    classes: "border-amber-300 bg-amber-50 text-amber-900",
+    dotClasses: "bg-amber-600",
+  },
+  FINISHED: {
+    label: "Finished",
+    classes: "border-emerald-300 bg-emerald-50 text-emerald-900",
+    dotClasses: "bg-emerald-600",
+  },
+  pending: {
+    label: "Pending",
+    classes: "border-slate-300 bg-slate-100 text-slate-800",
+    dotClasses: "bg-slate-500",
+  },
+  indexing: {
+    label: "Indexing",
+    classes: "border-blue-300 bg-blue-50 text-blue-900",
+    dotClasses: "bg-blue-600",
+  },
+  active: {
+    label: "Active",
+    classes: "border-emerald-300 bg-emerald-50 text-emerald-900",
+    dotClasses: "bg-emerald-600",
+  },
+  failed: {
+    label: "Failed",
+    classes: "border-rose-300 bg-rose-50 text-rose-900",
+    dotClasses: "bg-rose-700",
+  },
+  deactivated: {
+    label: "Deactivated",
+    classes: "border-slate-300 bg-slate-100 text-slate-800",
+    dotClasses: "bg-slate-500",
+  },
+  high: {
+    label: "High confidence",
+    classes: "border-emerald-300 bg-emerald-50 text-emerald-900",
+    dotClasses: "bg-emerald-600",
+  },
+  medium: {
+    label: "Medium confidence",
+    classes: "border-amber-300 bg-amber-50 text-amber-900",
+    dotClasses: "bg-amber-600",
+  },
+  low: {
+    label: "Low confidence",
     classes: "border-slate-300 bg-slate-100 text-slate-800",
     dotClasses: "bg-slate-500",
   },
