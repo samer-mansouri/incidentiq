@@ -1,0 +1,546 @@
+{
+  "provider_mode": "openai",
+  "is_fixture_plumbing_only": false,
+  "plumbing_notice": "Real model evaluation run.",
+  "evaluation_run": {
+    "id": "f9011012-6062-42d7-b85b-92e9e36235c3",
+    "dataset_version": "dev-v2.0.0",
+    "config_hash": "ce56c97c3261bddb",
+    "provider_mode": "openai",
+    "config": {
+      "split": "dev",
+      "mode": "live-openai-eval",
+      "provider_mode": "openai",
+      "generation_model_id": "gpt-4o-mini",
+      "embedding_model_id": "text-embedding-3-small",
+      "embedding_dimensions": 1536,
+      "retrieval_k": 5,
+      "rrf_k": 60,
+      "seeds": [
+        1001,
+        1002,
+        1011,
+        1012,
+        1021,
+        1022,
+        1031,
+        1032,
+        1041,
+        1042,
+        1051,
+        1052,
+        1091,
+        1092,
+        1101,
+        1102
+      ]
+    },
+    "started_at": "2026-12-24T18:49:07.094111Z",
+    "finished_at": "2026-12-24T18:51:56.692408Z"
+  },
+  "evaluation_result": {
+    "run_id": "f9011012-6062-42d7-b85b-92e9e36235c3",
+    "dataset_version": "dev-v2.0.0",
+    "provider_mode": "openai",
+    "is_fixture_plumbing_only": false,
+    "metrics": {
+      "incident_detection_precision": 1.0,
+      "incident_detection_recall": 1.0,
+      "incident_detection_fpr": 0.0,
+      "detection_time_ms_mean": null,
+      "detection_time_ms_p50": null,
+      "detection_time_ms_p95": null,
+      "recovery_time_ms_mean": null,
+      "recovery_time_ms_p50": null,
+      "recovery_time_ms_p95": null,
+      "root_cause_top1_accuracy": 0.0,
+      "root_cause_recall_at_3": 0.0,
+      "retrieval_recall_at_5": 0.964286,
+      "retrieval_precision_at_5": 0.414286,
+      "retrieval_mrr": 0.857143,
+      "citation_validity_rate": null,
+      "substantive_evidence_support_rate": null,
+      "unsupported_hypothesis_rate": null,
+      "abstention_rate": 0.0,
+      "expected_abstention_accuracy": 0.0,
+      "latency_ms_mean": 9848.25,
+      "latency_ms_p50": 10089.5,
+      "latency_ms_p95": 13669.0,
+      "input_tokens_total": 82591,
+      "output_tokens_total": 8304,
+      "embedding_tokens_total": 324,
+      "total_tokens": 91219,
+      "cost_usd_total": 0.017373,
+      "generation_cost_usd_total": 0.017372,
+      "embedding_cost_usd_total": 1e-06,
+      "cost_is_billed": 0,
+      "cost_is_reported": 0,
+      "cost_is_estimated": 1,
+      "cost_is_unknown": 0
+    },
+    "denominators": {
+      "total_scenarios": 16,
+      "positive_scenarios": 10,
+      "negative_scenarios": 6,
+      "detection_time_samples": 0,
+      "recovery_time_samples": 0,
+      "root_cause_evaluated": 10,
+      "retrieval_evaluated": 14,
+      "total_citations": 0,
+      "total_evidence_items": 0,
+      "total_hypotheses": 0,
+      "unsupported_hypothesis_count": 0,
+      "expected_abstention_scenarios": 2,
+      "latency_samples": 16
+    },
+    "scenario_outcomes": [
+      {
+        "scenario_id": "S00",
+        "seed": 1001,
+        "expected_incident": false,
+        "detected_incident": false,
+        "outcome": "pass",
+        "notes": "openai live worker/ai-engine eval (model=gpt-4o-mini, inv=17a75443-54ed-4839-8f0b-158564b1f103)"
+      },
+      {
+        "scenario_id": "S00",
+        "seed": 1002,
+        "expected_incident": false,
+        "detected_incident": false,
+        "outcome": "pass",
+        "notes": "openai live worker/ai-engine eval (model=gpt-4o-mini, inv=406ec9bd-6aec-4563-8306-25ef9b65b336)"
+      },
+      {
+        "scenario_id": "S01",
+        "seed": 1011,
+        "expected_incident": true,
+        "detected_incident": true,
+        "outcome": "pass",
+        "notes": "openai live worker/ai-engine eval (model=gpt-4o-mini, inv=add24cd0-31f4-4595-92a0-6217a6b0f903)"
+      },
+      {
+        "scenario_id": "S01",
+        "seed": 1012,
+        "expected_incident": true,
+        "detected_incident": true,
+        "outcome": "pass",
+        "notes": "openai live worker/ai-engine eval (model=gpt-4o-mini, inv=f7cf334d-d28f-4f24-acac-e46eafdd5bbf)"
+      },
+      {
+        "scenario_id": "S02",
+        "seed": 1021,
+        "expected_incident": true,
+        "detected_incident": true,
+        "outcome": "pass",
+        "notes": "openai live worker/ai-engine eval (model=gpt-4o-mini, inv=14a49120-bcc1-48bc-bb60-bda1dfd1f58a)"
+      },
+      {
+        "scenario_id": "S02",
+        "seed": 1022,
+        "expected_incident": true,
+        "detected_incident": true,
+        "outcome": "pass",
+        "notes": "openai live worker/ai-engine eval (model=gpt-4o-mini, inv=d09e02f3-d1b0-434f-8bdc-d50e97e287dc)"
+      },
+      {
+        "scenario_id": "S03",
+        "seed": 1031,
+        "expected_incident": true,
+        "detected_incident": true,
+        "outcome": "pass",
+        "notes": "openai live worker/ai-engine eval (model=gpt-4o-mini, inv=787f843f-0d3e-4c8e-99f3-7de8491b784c)"
+      },
+      {
+        "scenario_id": "S03",
+        "seed": 1032,
+        "expected_incident": true,
+        "detected_incident": true,
+        "outcome": "pass",
+        "notes": "openai live worker/ai-engine eval (model=gpt-4o-mini, inv=709e753e-3c46-412d-a7c6-6d161319512b)"
+      },
+      {
+        "scenario_id": "S04",
+        "seed": 1041,
+        "expected_incident": true,
+        "detected_incident": true,
+        "outcome": "pass",
+        "notes": "openai live worker/ai-engine eval (model=gpt-4o-mini, inv=7622ae8a-4219-4b01-aaaf-42061ecb7092)"
+      },
+      {
+        "scenario_id": "S04",
+        "seed": 1042,
+        "expected_incident": true,
+        "detected_incident": true,
+        "outcome": "pass",
+        "notes": "openai live worker/ai-engine eval (model=gpt-4o-mini, inv=bd144374-6349-4b87-9a31-93753e3a03a0)"
+      },
+      {
+        "scenario_id": "S05",
+        "seed": 1051,
+        "expected_incident": true,
+        "detected_incident": true,
+        "outcome": "pass",
+        "notes": "openai live worker/ai-engine eval (model=gpt-4o-mini, inv=22d117a3-1274-4d58-810e-88b75c32f505)"
+      },
+      {
+        "scenario_id": "S05",
+        "seed": 1052,
+        "expected_incident": true,
+        "detected_incident": true,
+        "outcome": "pass",
+        "notes": "openai live worker/ai-engine eval (model=gpt-4o-mini, inv=1e9ad14c-3e8a-496c-bebd-fa18531b3699)"
+      },
+      {
+        "scenario_id": "S09",
+        "seed": 1091,
+        "expected_incident": false,
+        "detected_incident": false,
+        "outcome": "pass",
+        "notes": "openai live worker/ai-engine eval (model=gpt-4o-mini, inv=5e3a0f45-19cb-4d45-8d71-bd9bd5dd1633)"
+      },
+      {
+        "scenario_id": "S09",
+        "seed": 1092,
+        "expected_incident": false,
+        "detected_incident": false,
+        "outcome": "pass",
+        "notes": "openai live worker/ai-engine eval (model=gpt-4o-mini, inv=5e4b9988-2087-48b1-9e67-b9c97874bd91)"
+      },
+      {
+        "scenario_id": "S10",
+        "seed": 1101,
+        "expected_incident": false,
+        "detected_incident": false,
+        "outcome": "pass",
+        "notes": "openai live worker/ai-engine eval (model=gpt-4o-mini, inv=af4152f8-136b-480b-b3a3-221b07e1db38)"
+      },
+      {
+        "scenario_id": "S10",
+        "seed": 1102,
+        "expected_incident": false,
+        "detected_incident": false,
+        "outcome": "pass",
+        "notes": "openai live worker/ai-engine eval (model=gpt-4o-mini, inv=ce9f19e2-4fca-4ad7-a6ee-e24ea842848d)"
+      }
+    ]
+  },
+  "retrieval_comparison": {
+    "k": 5,
+    "rrf_k": 60,
+    "query_count": 14,
+    "vector_recall_at_k": 0.940476,
+    "hybrid_recall_at_k": 0.964286,
+    "recall_delta": 0.02381,
+    "vector_mrr": 0.821429,
+    "hybrid_mrr": 0.857143,
+    "mrr_delta": 0.035714,
+    "per_query": [
+      {
+        "query_id": "dev-s00-healthy-01",
+        "vector_hits": [
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/auth-runbook.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md"
+        ],
+        "hybrid_hits": [
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/auth-runbook.md"
+        ],
+        "vector_recall_at_k": 1.0,
+        "hybrid_recall_at_k": 1.0,
+        "vector_mrr": 0.333333,
+        "hybrid_mrr": 0.5
+      },
+      {
+        "query_id": "dev-s00-healthy-02",
+        "vector_hits": [
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/auth-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md"
+        ],
+        "hybrid_hits": [
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/auth-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md"
+        ],
+        "vector_recall_at_k": 1.0,
+        "hybrid_recall_at_k": 1.0,
+        "vector_mrr": 0.5,
+        "hybrid_mrr": 0.5
+      },
+      {
+        "query_id": "dev-s01-payment-503-01",
+        "vector_hits": [
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md"
+        ],
+        "hybrid_hits": [
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md"
+        ],
+        "vector_recall_at_k": 1.0,
+        "hybrid_recall_at_k": 1.0,
+        "vector_mrr": 1.0,
+        "hybrid_mrr": 1.0
+      },
+      {
+        "query_id": "dev-s01-payment-503-02",
+        "vector_hits": [
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/auth-runbook.md"
+        ],
+        "hybrid_hits": [
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/auth-runbook.md"
+        ],
+        "vector_recall_at_k": 1.0,
+        "hybrid_recall_at_k": 1.0,
+        "vector_mrr": 1.0,
+        "hybrid_mrr": 1.0
+      },
+      {
+        "query_id": "dev-s02-latency-cascade-01",
+        "vector_hits": [
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/auth-runbook.md"
+        ],
+        "hybrid_hits": [
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/auth-runbook.md"
+        ],
+        "vector_recall_at_k": 1.0,
+        "hybrid_recall_at_k": 1.0,
+        "vector_mrr": 1.0,
+        "hybrid_mrr": 1.0
+      },
+      {
+        "query_id": "dev-s02-latency-cascade-02",
+        "vector_hits": [
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/auth-runbook.md"
+        ],
+        "hybrid_hits": [
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/auth-runbook.md"
+        ],
+        "vector_recall_at_k": 1.0,
+        "hybrid_recall_at_k": 1.0,
+        "vector_mrr": 1.0,
+        "hybrid_mrr": 1.0
+      },
+      {
+        "query_id": "dev-s03-inventory-db-01",
+        "vector_hits": [
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md"
+        ],
+        "hybrid_hits": [
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md"
+        ],
+        "vector_recall_at_k": 1.0,
+        "hybrid_recall_at_k": 1.0,
+        "vector_mrr": 1.0,
+        "hybrid_mrr": 1.0
+      },
+      {
+        "query_id": "dev-s03-inventory-db-02",
+        "vector_hits": [
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/auth-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md"
+        ],
+        "hybrid_hits": [
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/auth-runbook.md",
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md"
+        ],
+        "vector_recall_at_k": 1.0,
+        "hybrid_recall_at_k": 0.5,
+        "vector_mrr": 1.0,
+        "hybrid_mrr": 1.0
+      },
+      {
+        "query_id": "dev-s04-auth-outage-01",
+        "vector_hits": [
+          "simulation/fixtures/knowledge/auth-runbook.md",
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md"
+        ],
+        "hybrid_hits": [
+          "simulation/fixtures/knowledge/auth-runbook.md",
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/inventory-runbook.md"
+        ],
+        "vector_recall_at_k": 0.666667,
+        "hybrid_recall_at_k": 1.0,
+        "vector_mrr": 1.0,
+        "hybrid_mrr": 1.0
+      },
+      {
+        "query_id": "dev-s04-auth-outage-02",
+        "vector_hits": [
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/auth-runbook.md"
+        ],
+        "hybrid_hits": [
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/auth-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/payment-runbook.md"
+        ],
+        "vector_recall_at_k": 1.0,
+        "hybrid_recall_at_k": 1.0,
+        "vector_mrr": 0.333333,
+        "hybrid_mrr": 0.5
+      },
+      {
+        "query_id": "dev-s05-gateway-502-01",
+        "vector_hits": [
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/auth-runbook.md"
+        ],
+        "hybrid_hits": [
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/auth-runbook.md"
+        ],
+        "vector_recall_at_k": 1.0,
+        "hybrid_recall_at_k": 1.0,
+        "vector_mrr": 1.0,
+        "hybrid_mrr": 1.0
+      },
+      {
+        "query_id": "dev-s05-gateway-502-02",
+        "vector_hits": [
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/auth-runbook.md"
+        ],
+        "hybrid_hits": [
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/auth-runbook.md"
+        ],
+        "vector_recall_at_k": 1.0,
+        "hybrid_recall_at_k": 1.0,
+        "vector_mrr": 1.0,
+        "hybrid_mrr": 1.0
+      },
+      {
+        "query_id": "dev-s09-transient-01",
+        "vector_hits": [
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/auth-runbook.md",
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/inventory-runbook.md"
+        ],
+        "hybrid_hits": [
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/auth-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/gateway-runbook.md"
+        ],
+        "vector_recall_at_k": 0.5,
+        "hybrid_recall_at_k": 1.0,
+        "vector_mrr": 0.333333,
+        "hybrid_mrr": 0.5
+      },
+      {
+        "query_id": "dev-s09-transient-02",
+        "vector_hits": [
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/inventory-runbook.md"
+        ],
+        "hybrid_hits": [
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/auth-runbook.md",
+          "simulation/fixtures/knowledge/payment-runbook.md"
+        ],
+        "vector_recall_at_k": 1.0,
+        "hybrid_recall_at_k": 1.0,
+        "vector_mrr": 1.0,
+        "hybrid_mrr": 1.0
+      }
+    ]
+  },
+  "cost_report": {
+    "provider_mode": "openai",
+    "cost_status": "estimated",
+    "token_usage_status": "reported",
+    "cost_usd_total": 0.017373,
+    "generation_cost_usd_total": 0.017372,
+    "embedding_cost_usd_total": 1e-06,
+    "input_tokens_total": 82591,
+    "output_tokens_total": 8304,
+    "embedding_tokens_total": 324,
+    "total_tokens": 91219
+  }
+}

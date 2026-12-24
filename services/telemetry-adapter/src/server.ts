@@ -21,6 +21,7 @@ export interface ForwardResult {
 
 export type BatchForwarder = (
   batch: CanonicalTelemetryBatch,
+  ingestionKeyOverride?: string,
 ) => Promise<ForwardResult>;
 
 export interface AdapterConfig {
@@ -101,12 +102,16 @@ export function createHttpForwarder(
   apiBaseUrl: string,
   ingestionKey: string,
 ): BatchForwarder {
-  return async (batch: CanonicalTelemetryBatch): Promise<ForwardResult> => {
+  return async (
+    batch: CanonicalTelemetryBatch,
+    ingestionKeyOverride?: string,
+  ): Promise<ForwardResult> => {
+    const effectiveKey = ingestionKey || ingestionKeyOverride || '';
     const response = await fetch(`${apiBaseUrl}/api/v1/telemetry/logs`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        ...(ingestionKey ? { 'x-ingestion-key': ingestionKey } : {}),
+        ...(effectiveKey ? { 'x-ingestion-key': effectiveKey } : {}),
       },
       body: JSON.stringify(batch),
     });
@@ -188,9 +193,16 @@ export function createAdapterServer(config: AdapterConfig): Server {
           config.maxBatchBytes,
         );
 
+        const headerKey =
+          typeof req.headers['x-ingestion-key'] === 'string'
+            ? req.headers['x-ingestion-key'].trim()
+            : undefined;
         let forwarded = 0;
         for (const batch of batches) {
-          const result = await forwarder(batch);
+          const result = await forwarder(
+            batch,
+            config.ingestionKey ? undefined : headerKey,
+          );
           if (!result.ok) {
             sendJson(res, result.status >= 400 ? result.status : 502, {
               code: 'FORWARD_FAILED',

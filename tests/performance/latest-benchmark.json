@@ -1,0 +1,168 @@
+{
+  "measured_at": "2026-12-24T18:43:25Z",
+  "provider_mode": "fixture",
+  "hardware": {
+    "os": "Linux-6.8.0-163-generic-x86_64-with-glibc2.35",
+    "python": "3.11.9",
+    "cpu_model": "11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz",
+    "cpu_cores": 8,
+    "mem_total_mb": 31820.8
+  },
+  "api_latency_ms": {
+    "health": {
+      "count": 30,
+      "min_ms": 0.71,
+      "p50_ms": 0.89,
+      "p95_ms": 1.33,
+      "p99_ms": 1.43,
+      "max_ms": 1.44
+    },
+    "list_incidents": {
+      "count": 30,
+      "min_ms": 2.59,
+      "p50_ms": 3.13,
+      "p95_ms": 3.83,
+      "p99_ms": 3.91,
+      "max_ms": 3.92
+    },
+    "list_logs": {
+      "count": 30,
+      "min_ms": 3.66,
+      "p50_ms": 4.14,
+      "p95_ms": 5.16,
+      "p99_ms": 6.23,
+      "max_ms": 6.65
+    }
+  },
+  "telemetry": {
+    "batch_events": 100,
+    "ingest_http_ms": 86.25,
+    "ingest_throughput_events_per_sec": 1159.43,
+    "freshness_ms": 90.09
+  },
+  "investigation_fixture": {
+    "investigation_id": "b8375303-eeda-4c6b-a22c-a9496453f7d5",
+    "state": "SUCCEEDED",
+    "end_to_end_ms": 524.53
+  },
+  "docker": {
+    "containers": [
+      {
+        "container": "incidentiq-telemetry-adapter",
+        "cpu": "0.00%",
+        "mem_usage": "17.42MiB / 192MiB",
+        "mem_pct": "9.07%"
+      },
+      {
+        "container": "incidentiq-web",
+        "cpu": "0.00%",
+        "mem_usage": "37.3MiB / 384MiB",
+        "mem_pct": "9.71%"
+      },
+      {
+        "container": "incidentiq-sim-gateway",
+        "cpu": "12.64%",
+        "mem_usage": "19.9MiB / 192MiB",
+        "mem_pct": "10.37%"
+      },
+      {
+        "container": "incidentiq-sim-order",
+        "cpu": "0.01%",
+        "mem_usage": "22.42MiB / 192MiB",
+        "mem_pct": "11.68%"
+      },
+      {
+        "container": "incidentiq-sim-auth",
+        "cpu": "0.00%",
+        "mem_usage": "16.67MiB / 192MiB",
+        "mem_pct": "8.68%"
+      },
+      {
+        "container": "incidentiq-worker",
+        "cpu": "0.10%",
+        "mem_usage": "44.85MiB / 384MiB",
+        "mem_pct": "11.68%"
+      },
+      {
+        "container": "incidentiq-sim-controller",
+        "cpu": "0.01%",
+        "mem_usage": "18.95MiB / 192MiB",
+        "mem_pct": "9.87%"
+      },
+      {
+        "container": "incidentiq-sim-inventory",
+        "cpu": "0.01%",
+        "mem_usage": "20.68MiB / 192MiB",
+        "mem_pct": "10.77%"
+      },
+      {
+        "container": "incidentiq-api",
+        "cpu": "0.01%",
+        "mem_usage": "37.02MiB / 384MiB",
+        "mem_pct": "9.64%"
+      },
+      {
+        "container": "incidentiq-ai-engine",
+        "cpu": "0.03%",
+        "mem_usage": "181.2MiB / 512MiB",
+        "mem_pct": "35.39%"
+      },
+      {
+        "container": "incidentiq-sim-payment",
+        "cpu": "0.00%",
+        "mem_usage": "27.52MiB / 192MiB",
+        "mem_pct": "14.33%"
+      },
+      {
+        "container": "incidentiq-otel-collector",
+        "cpu": "0.02%",
+        "mem_usage": "37.32MiB / 256MiB",
+        "mem_pct": "14.58%"
+      },
+      {
+        "container": "incidentiq-qdrant",
+        "cpu": "2.29%",
+        "mem_usage": "25.23MiB / 512MiB",
+        "mem_pct": "4.93%"
+      },
+      {
+        "container": "incidentiq-postgres",
+        "cpu": "0.53%",
+        "mem_usage": "55.98MiB / 512MiB",
+        "mem_pct": "10.93%"
+      },
+      {
+        "container": "incidentiq-redis",
+        "cpu": "0.49%",
+        "mem_usage": "7.23MiB / 128MiB",
+        "mem_pct": "5.65%"
+      }
+    ],
+    "disk": [
+      {
+        "type": "Images",
+        "total": "88",
+        "active": "44",
+        "size": "19.58GB"
+      },
+      {
+        "type": "Containers",
+        "total": "149",
+        "active": "44",
+        "size": "1.428GB"
+      },
+      {
+        "type": "Local Volumes",
+        "total": "158",
+        "active": "60",
+        "size": "14.09GB"
+      },
+      {
+        "type": "Build Cache",
+        "total": "356",
+        "active": "0",
+        "size": "6.446GB"
+      }
+    ]
+  }
+}
