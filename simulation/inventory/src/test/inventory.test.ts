@@ -76,4 +76,73 @@ describe('sim-inventory HTTP service', () => {
     assert.equal(release.data.released_count, 1);
     assert.equal(db.state.products.find((p) => p.id === target.id)?.stock_qty, target.stock_qty);
   });
+
+  it('supports S02 latency, S03 db_error, and S04 bounded pool_contention via /internal/fault', async () => {
+    const target = DEMO_PRODUCTS[0]!;
+
+    // S02: bounded latency on /inventory/reserve
+    const latSet = await httpJson<{ active: boolean; mode: string }>(`${baseUrl}/internal/fault`, {
+      method: 'POST',
+      body: { mode: 'latency', latency_ms: 80, duration_seconds: 30 }
+    });
+    assert.equal(latSet.status, 200);
+    assert.equal(latSet.data.active, true);
+    assert.equal(latSet.data.mode, 'latency');
+
+    const t0 = Date.now();
+    const delayedReserve = await httpJson(`${baseUrl}/inventory/reserve`, {
+      method: 'POST',
+      body: { order_ref: 'ord-inv-lat', items: [{ product_id: target.id, quantity: 1 }] }
+    });
+    assert.equal(delayedReserve.status, 201);
+    assert.ok(Date.now() - t0 >= 70);
+    await httpJson(`${baseUrl}/inventory/release`, {
+      method: 'POST',
+      body: { order_ref: 'ord-inv-lat' }
+    });
+    await httpJson(`${baseUrl}/internal/fault`, { method: 'DELETE' });
+
+    // S03: db_error toggle
+    const dbFault = await httpJson<{ active: boolean; mode: string }>(`${baseUrl}/internal/fault`, {
+      method: 'POST',
+      body: { mode: 'db_error', status_code: 503, duration_seconds: 30 }
+    });
+    assert.equal(dbFault.status, 200);
+    assert.equal(dbFault.data.mode, 'db_error');
+
+    const failedProducts = await httpJson<{ error: string }>(`${baseUrl}/products`);
+    assert.equal(failedProducts.status, 503);
+    assert.equal(failedProducts.data.error, 'db_connection_unavailable');
+
+    await httpJson(`${baseUrl}/internal/fault`, { method: 'DELETE' });
+    const recoveredProducts = await httpJson(`${baseUrl}/products`);
+    assert.equal(recoveredProducts.status, 200);
+
+    // S04: bounded pool_contention
+    const poolFault = await httpJson<{ active: boolean; mode: string }>(`${baseUrl}/internal/fault`, {
+      method: 'POST',
+      body: {
+        mode: 'pool_contention',
+        max_concurrent: 1,
+        acquire_timeout_ms: 40,
+        hold_ms: 120,
+        duration_seconds: 30
+      }
+    });
+    assert.equal(poolFault.status, 200);
+    assert.equal(poolFault.data.mode, 'pool_contention');
+
+    const [r1, r2] = await Promise.all([
+      httpJson<{ products?: unknown[]; error?: string }>(`${baseUrl}/products`),
+      httpJson<{ products?: unknown[]; error?: string }>(`${baseUrl}/products`)
+    ]);
+    const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+    assert.deepEqual(statuses, [200, 503]);
+    const failedResp = r1.status === 503 ? r1 : r2;
+    assert.equal(failedResp.data.error, 'pool_acquire_timeout');
+
+    await httpJson(`${baseUrl}/internal/fault`, { method: 'DELETE' });
+    const afterClear = await httpJson<{ active: boolean }>(`${baseUrl}/internal/fault`);
+    assert.equal(afterClear.data.active, false);
+  });
 });
