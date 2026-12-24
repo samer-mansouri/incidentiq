@@ -541,14 +541,26 @@ export class InMemoryDatabaseService {
       return { rows: inc ? [{ id: inc.id, version: inc.version }] : [] };
     }
 
+    if (sql.startsWith('SELECT id FROM platform.investigations WHERE incident_id = $1 AND project_id = $2')) {
+      return { rows: [] };
+    }
+
     // Reviews
     if (sql.startsWith('INSERT INTO platform.reviews')) {
-      const [projectId, incidentId, actorId, decision, revisedSummary, reason, incidentVersion] = params;
+      const hasInvestigationId = params.length >= 8;
+      const projectId = params[0];
+      const incidentId = params[1];
+      const investigationId = hasInvestigationId ? params[2] : null;
+      const actorId = hasInvestigationId ? params[3] : params[2];
+      const decision = hasInvestigationId ? params[4] : params[3];
+      const revisedSummary = hasInvestigationId ? params[5] : params[4];
+      const reason = hasInvestigationId ? params[6] : params[5];
+      const incidentVersion = hasInvestigationId ? params[7] : params[6];
       const row: DbReview = {
         id: randomUUID(),
         project_id: String(projectId),
         incident_id: String(incidentId),
-        investigation_id: null,
+        investigation_id: investigationId ? String(investigationId) : null,
         actor_id: String(actorId),
         decision: String(decision),
         revised_summary: revisedSummary ? String(revisedSummary) : null,

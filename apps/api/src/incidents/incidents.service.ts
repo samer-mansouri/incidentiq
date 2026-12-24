@@ -495,14 +495,25 @@ export class IncidentsService {
         );
       }
 
+      const latestInvRes = await client.query<{ id: string }>(
+        `SELECT id
+         FROM platform.investigations
+         WHERE incident_id = $1 AND project_id = $2
+         ORDER BY attempt DESC, created_at DESC
+         LIMIT 1`,
+        [incidentId, projectId],
+      );
+      const latestInvestigationId = latestInvRes.rows[0]?.id ?? null;
+
       const reviewRes = await client.query<ReviewRecord>(
         `INSERT INTO platform.reviews
-           (project_id, incident_id, actor_id, decision, revised_summary, reason, incident_version)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+           (project_id, incident_id, investigation_id, actor_id, decision, revised_summary, reason, incident_version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          RETURNING id, project_id, incident_id, investigation_id, actor_id, decision, revised_summary, reason, incident_version, created_at`,
         [
           projectId,
           incidentId,
+          latestInvestigationId,
           actorId,
           body.decision,
           body.revised_summary ?? null,
@@ -536,5 +547,222 @@ export class IncidentsService {
         created_at: new Date(created.created_at).toISOString(),
       };
     });
+  }
+
+  async listReviews(
+    incidentId: string,
+    projectId: string,
+  ): Promise<{ items: ReviewRecord[] }> {
+    const res = await this.db.query<ReviewRecord>(
+      `SELECT id, project_id, incident_id, investigation_id, actor_id,
+              decision, revised_summary, reason, incident_version, created_at
+       FROM platform.reviews
+       WHERE incident_id = $1 AND project_id = $2
+       ORDER BY created_at DESC`,
+      [incidentId, projectId],
+    );
+    return {
+      items: res.rows.map((row) => ({
+        ...row,
+        incident_version: Number(row.incident_version),
+        created_at: new Date(row.created_at).toISOString(),
+      })),
+    };
+  }
+
+  async askFollowUp(
+    incidentId: string,
+    projectId: string,
+    workspaceId: string,
+    actorId: string,
+    body: { question?: unknown; investigation_id?: unknown },
+  ): Promise<{
+    incident_id: string;
+    investigation_id: string | null;
+    question: string;
+    answer: string;
+    citations: Array<{
+      local_id: string;
+      kind: string;
+      source_ref: string;
+      excerpt: string;
+    }>;
+    grounded: boolean;
+    provider_mode: 'fixture' | 'openai';
+  }> {
+    if (
+      typeof body.question !== 'string' ||
+      body.question.trim().length === 0 ||
+      body.question.trim().length > 2000
+    ) {
+      throw new ApiException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        'question must be a non-empty string (max 2000 characters)',
+      );
+    }
+    const question = body.question.trim();
+
+    const uuidRe =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    let requestedInvestigationId: string | null = null;
+    if (body.investigation_id !== undefined && body.investigation_id !== null) {
+      if (
+        typeof body.investigation_id !== 'string' ||
+        !uuidRe.test(body.investigation_id)
+      ) {
+        throw new ApiException(
+          HttpStatus.BAD_REQUEST,
+          'VALIDATION_ERROR',
+          'investigation_id must be a valid UUID',
+        );
+      }
+      requestedInvestigationId = body.investigation_id;
+    }
+
+    const incident = await this.getIncident(incidentId, projectId);
+
+    const invRes = requestedInvestigationId
+      ? await this.db.query<{ id: string; provider_mode: string; state: string }>(
+          `SELECT id, provider_mode, state
+           FROM platform.investigations
+           WHERE id = $1 AND incident_id = $2 AND project_id = $3
+           LIMIT 1`,
+          [requestedInvestigationId, incidentId, projectId],
+        )
+      : await this.db.query<{ id: string; provider_mode: string; state: string }>(
+          `SELECT id, provider_mode, state
+           FROM platform.investigations
+           WHERE incident_id = $1 AND project_id = $2
+           ORDER BY attempt DESC, created_at DESC
+           LIMIT 1`,
+          [incidentId, projectId],
+        );
+
+    const investigation = invRes.rows[0] ?? null;
+    if (requestedInvestigationId && !investigation) {
+      throw new ApiException(
+        HttpStatus.NOT_FOUND,
+        'NOT_FOUND',
+        'Investigation not found for this incident',
+      );
+    }
+
+    const providerMode: 'fixture' | 'openai' =
+      investigation?.provider_mode === 'openai' ? 'openai' : 'fixture';
+
+    let evidenceRows: Array<{
+      local_id: string;
+      kind: string;
+      source_ref: string;
+      excerpt: string;
+    }> = [];
+    let hypotheses: Array<{ summary?: string; supporting_evidence?: string[] }> = [];
+
+    if (investigation) {
+      const evRes = await this.db.query<{
+        local_id: string;
+        kind: string;
+        source_ref: string;
+        excerpt: string;
+      }>(
+        `SELECT local_id, kind, source_ref, excerpt
+         FROM platform.evidence
+         WHERE investigation_id = $1 AND project_id = $2
+         ORDER BY local_id ASC`,
+        [investigation.id, projectId],
+      );
+      evidenceRows = evRes.rows;
+
+      const findingRes = await this.db.query<{
+        structured_output: Record<string, unknown>;
+      }>(
+        `SELECT structured_output
+         FROM platform.findings
+         WHERE investigation_id = $1 AND project_id = $2
+         LIMIT 1`,
+        [investigation.id, projectId],
+      );
+      const structured = findingRes.rows[0]?.structured_output;
+      if (structured && Array.isArray(structured['hypotheses'])) {
+        hypotheses = structured['hypotheses'] as Array<{
+          summary?: string;
+          supporting_evidence?: string[];
+        }>;
+      }
+    }
+
+    const tokens = Array.from(
+      new Set(
+        question
+          .toLowerCase()
+          .split(/[^a-z0-9_]+/)
+          .filter((t) => t.length >= 3),
+      ),
+    );
+
+    const scored = evidenceRows
+      .map((ev) => {
+        const haystack = `${ev.kind} ${ev.source_ref} ${ev.excerpt}`.toLowerCase();
+        const score = tokens.reduce(
+          (acc, tok) => (haystack.includes(tok) ? acc + 1 : acc),
+          0,
+        );
+        return { ev, score };
+      })
+      .filter((item) => item.score > 0)
+      .sort((a, b) => b.score - a.score || a.ev.local_id.localeCompare(b.ev.local_id))
+      .slice(0, 5)
+      .map((item) => item.ev);
+
+    const citations =
+      scored.length > 0
+        ? scored
+        : [];
+
+    let answer: string;
+    let grounded: boolean;
+
+    if (evidenceRows.length === 0) {
+      grounded = false;
+      answer = `Insufficient evidence: no persisted investigation evidence is available for incident "${incident.title}" to answer this question.`;
+    } else if (citations.length === 0) {
+      grounded = false;
+      answer = `Insufficient evidence in the current investigation registry to answer "${question}" with grounded citations. Available evidence IDs: ${evidenceRows.map((e) => e.local_id).join(', ')}.`;
+    } else {
+      grounded = true;
+      const topHyp = hypotheses[0];
+      const citeList = citations
+        .map((c) => `[${c.local_id}] (${c.kind}: ${c.source_ref}) ${c.excerpt.slice(0, 200)}`)
+        .join('; ');
+      answer = topHyp?.summary
+        ? `Based on the investigation evidence for "${incident.title}": ${topHyp.summary} Supporting evidence: ${citeList}.`
+        : `Based on the investigation evidence for "${incident.title}": ${citeList}.`;
+    }
+
+    await this.auditService.recordEvent({
+      workspaceId,
+      projectId,
+      actorId,
+      actorType: 'user',
+      action: 'incident.follow_up_asked',
+      resourceType: 'incident',
+      resourceId: incidentId,
+      metadata: {
+        investigation_id: investigation?.id ?? null,
+        grounded,
+        citation_ids: citations.map((c) => c.local_id),
+      },
+    });
+
+    return {
+      incident_id: incidentId,
+      investigation_id: investigation?.id ?? null,
+      question,
+      answer,
+      citations,
+      grounded,
+      provider_mode: providerMode,
+    };
   }
 }
