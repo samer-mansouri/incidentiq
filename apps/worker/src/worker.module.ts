@@ -1,3 +1,5 @@
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
 import {
   Injectable,
   Module,
@@ -8,6 +10,10 @@ import { Queue, Worker } from 'bullmq';
 import IORedis from 'ioredis';
 import { Pool } from 'pg';
 import { DetectionModule } from './detection/detection.module';
+import {
+  LATE_EVENT_GRACE_MS,
+  WINDOW_DURATION_MS,
+} from './detection/detection.rules';
 import { DetectionService } from './detection/detection.service';
 import type { InvestigationExecuteJobPayload } from './detection/detection.types';
 import { InvestigationHandler } from './detection/investigation.handler';
@@ -190,18 +196,29 @@ export class WorkerRuntimeService implements OnModuleInit, OnModuleDestroy {
         const payload = (job.data?.payload ?? {}) as {
           source_id?: string;
           source_type?: KnowledgeSourceType;
+          type?: KnowledgeSourceType;
+          uri?: string;
           revision?: string;
           files?: SourceFileInput[];
         };
-        if (!job.data?.project_id || !payload.source_id || !payload.files?.length) {
+        if (!job.data?.project_id || !payload.source_id) {
           return { skipped: true };
+        }
+        const files =
+          payload.files && payload.files.length > 0
+            ? payload.files
+            : payload.uri
+              ? await loadFilesFromUri(payload.uri)
+              : [];
+        if (files.length === 0) {
+          return { skipped: true, reason: 'no_files_resolved' };
         }
         return indexer.indexSource({
           projectId: job.data.project_id,
           sourceId: payload.source_id,
-          sourceType: payload.source_type ?? 'runbook',
+          sourceType: payload.source_type ?? payload.type ?? 'runbook',
           revision: payload.revision ?? `rev-${Date.now()}`,
-          files: payload.files,
+          files,
         });
       },
       { connection },
@@ -246,14 +263,21 @@ export class WorkerRuntimeService implements OnModuleInit, OnModuleDestroy {
       `SELECT id FROM platform.projects`,
     );
     const nowMs = Date.now();
-    const finalizedEndMs = Math.floor((nowMs - 10_000) / 60_000) * 60_000;
-    const windowStartIso = new Date(finalizedEndMs - 60_000).toISOString();
+    const finalizedEndMs =
+      Math.floor((nowMs - LATE_EVENT_GRACE_MS) / WINDOW_DURATION_MS) *
+      WINDOW_DURATION_MS;
+    const windowStarts = [
+      new Date(finalizedEndMs - 2 * WINDOW_DURATION_MS).toISOString(),
+      new Date(finalizedEndMs - WINDOW_DURATION_MS).toISOString(),
+    ];
     for (const row of res.rows) {
-      await this.detectionService.evaluateWindowFromDb({
-        projectId: row.id,
-        windowStartIso,
-        nowMs,
-      });
+      for (const windowStartIso of windowStarts) {
+        await this.detectionService.evaluateWindowFromDb({
+          projectId: row.id,
+          windowStartIso,
+          nowMs,
+        });
+      }
     }
   }
 
@@ -273,6 +297,88 @@ export class WorkerRuntimeService implements OnModuleInit, OnModuleDestroy {
       await this.pool.end();
     }
   }
+}
+
+const TEXT_EXTENSIONS = new Set([
+  '.md',
+  '.ts',
+  '.js',
+  '.mjs',
+  '.py',
+  '.json',
+  '.yaml',
+  '.yml',
+  '.sql',
+  '.txt',
+]);
+
+const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', '.venv', 'coverage']);
+
+const KNOWN_SERVICES = [
+  'payment',
+  'order',
+  'inventory',
+  'auth',
+  'gateway',
+  'api',
+  'worker',
+  'ai-engine',
+  'telemetry-adapter',
+  'sim-controller',
+];
+
+function inferServiceSlug(relPath: string): string | null {
+  const lower = relPath.toLowerCase();
+  for (const svc of KNOWN_SERVICES) {
+    if (lower.includes(svc)) return svc;
+  }
+  return null;
+}
+
+async function loadFilesFromUri(rawUri: string): Promise<SourceFileInput[]> {
+  const repoRoot = process.env.KNOWLEDGE_ROOT_DIR
+    ? path.resolve(process.env.KNOWLEDGE_ROOT_DIR)
+    : path.resolve(__dirname, '../../..');
+  const cleaned = rawUri.replace(/^file:\/\//, '').replace(/^\/+/, '');
+  const target = path.resolve(repoRoot, cleaned);
+  if (target !== repoRoot && !target.startsWith(repoRoot + path.sep)) {
+    return [];
+  }
+
+  let stat;
+  try {
+    stat = await fs.stat(target);
+  } catch {
+    return [];
+  }
+
+  if (stat.isFile()) {
+    const rel = path.relative(repoRoot, target).replace(/\\/g, '/');
+    const content = await fs.readFile(target, 'utf8');
+    return [{ path: rel, content, service_slug: inferServiceSlug(rel) }];
+  }
+
+  if (!stat.isDirectory()) {
+    return [];
+  }
+
+  const results: SourceFileInput[] = [];
+  async function walk(dir: string): Promise<void> {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (SKIP_DIRS.has(entry.name)) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full);
+      } else if (entry.isFile() && TEXT_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+        const rel = path.relative(repoRoot, full).replace(/\\/g, '/');
+        const content = await fs.readFile(full, 'utf8');
+        results.push({ path: rel, content, service_slug: inferServiceSlug(rel) });
+      }
+    }
+  }
+  await walk(target);
+  return results;
 }
 
 @Module({

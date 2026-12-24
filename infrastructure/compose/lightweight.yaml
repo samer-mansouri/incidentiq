@@ -273,6 +273,7 @@ services:
     environment:
       PORT: "4101"
       DATABASE_URL_SIMULATION: "postgresql://${IQ_SIM_DB_USER:-iq_sim}:${IQ_SIM_DB_PASSWORD:-change-me-local-sim-only}@postgres:5432/${POSTGRES_DB:-incidentiq}?options=-csearch_path%3Dsimulation"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4318"
     ports:
       - "127.0.0.1:${SIM_AUTH_PORT:-4101}:4101"
     mem_limit: 192m
@@ -300,6 +301,7 @@ services:
     environment:
       PORT: "4102"
       DATABASE_URL_SIMULATION: "postgresql://${IQ_SIM_DB_USER:-iq_sim}:${IQ_SIM_DB_PASSWORD:-change-me-local-sim-only}@postgres:5432/${POSTGRES_DB:-incidentiq}?options=-csearch_path%3Dsimulation"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4318"
     ports:
       - "127.0.0.1:${SIM_INVENTORY_PORT:-4102}:4102"
     mem_limit: 192m
@@ -323,6 +325,7 @@ services:
       - no-new-privileges:true
     environment:
       PORT: "4103"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4318"
     ports:
       - "127.0.0.1:${SIM_PAYMENT_PORT:-4103}:4103"
     mem_limit: 192m
@@ -356,6 +359,7 @@ services:
       DATABASE_URL_SIMULATION: "postgresql://${IQ_SIM_DB_USER:-iq_sim}:${IQ_SIM_DB_PASSWORD:-change-me-local-sim-only}@postgres:5432/${POSTGRES_DB:-incidentiq}?options=-csearch_path%3Dsimulation"
       INVENTORY_SERVICE_URL: "http://sim-inventory:4102"
       PAYMENT_SERVICE_URL: "http://sim-payment:4103"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4318"
     ports:
       - "127.0.0.1:${SIM_ORDER_PORT:-4104}:4104"
     mem_limit: 192m
@@ -389,6 +393,7 @@ services:
       AUTH_SERVICE_URL: "http://sim-auth:4101"
       INVENTORY_SERVICE_URL: "http://sim-inventory:4102"
       ORDER_SERVICE_URL: "http://sim-order:4104"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4318"
     ports:
       - "127.0.0.1:${SIM_GATEWAY_PORT:-4100}:4100"
     mem_limit: 192m

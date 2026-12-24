@@ -4,6 +4,7 @@ import {
   type Server,
   type ServerResponse,
 } from 'node:http';
+import { gunzipSync } from 'node:zlib';
 import {
   type CanonicalTelemetryBatch,
   chunkTelemetryEvents,
@@ -154,9 +155,11 @@ export function createAdapterServer(config: AdapterConfig): Server {
     if (method === 'POST' && urlPath === '/v1/logs') {
       try {
         const rawBody = await readBody(req, config.maxBodyBytes);
+        const encoding = String(req.headers['content-encoding'] ?? '').toLowerCase();
+        const bodyBuf = encoding.includes('gzip') ? gunzipSync(rawBody) : rawBody;
         let parsed: OtlpExportLogsRequest;
         try {
-          parsed = JSON.parse(rawBody.toString('utf8')) as OtlpExportLogsRequest;
+          parsed = JSON.parse(bodyBuf.toString('utf8')) as OtlpExportLogsRequest;
         } catch {
           sendJson(res, 400, {
             code: 'INVALID_JSON',
