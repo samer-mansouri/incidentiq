@@ -47,6 +47,7 @@ def main() -> int:
 
     sim_sql = SIM_SEED_SQL.read_text(encoding="utf-8")
     run_psql(sim_sql)
+    run_psql("UPDATE simulation.products SET stock_qty = GREATEST(stock_qty, 10000);")
 
     default_pw = os.environ.get("INCIDENTIQ_DEMO_PASSWORD", "IncidentIQ-Local-Dev-123!")
     e2e_pw = os.environ.get("E2E_PASSWORD", "IncidentIQ-E2E-Local-Only-123!")
