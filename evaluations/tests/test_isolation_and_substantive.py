@@ -93,6 +93,7 @@ def test_isolated_live_scenario_cleans_up_project_and_faults_on_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("AI_PROVIDER", "fixture")
+    monkeypatch.setenv("JWT_ACCESS_SECRET", "test-secret-min-32-chars-for-unit-test")
     dataset = load_dataset("dev")
     s00 = next(c for c in dataset.scenarios if c.scenario_id == "S00")
 
