@@ -509,7 +509,7 @@ def run_isolated_live_scenario(
             _ingest_into_isolated_project(api_url=api_url, ingestion_key=ingestion_key, events=events)
 
         # 5. Clear fault & observe genuine recovery traffic (before waiting for detector grace)
-        fault_cleared_at: datetime | None = None
+        fault_cleared_at: datetime | None = _utc_now() if is_sustained else None
         if fault_id:
             _http_req(
                 f"{controller_url.rstrip('/')}/demo/runs/{sim_run_id}/faults/{fault_id}",
@@ -518,8 +518,6 @@ def run_isolated_live_scenario(
             )
             fault_id = None
         clear_all_simulator_faults()
-        if is_sustained:
-            fault_cleared_at = _utc_now()
 
         recovery_trace_ids: list[str] = []
         rec_events: list[dict[str, Any]] = []
@@ -629,17 +627,22 @@ def run_isolated_live_scenario(
 
             if inv_id:
                 inv_id_note = f" inv={inv_id}"
-                poll_end = time.monotonic() + 60.0
+                poll_end = time.monotonic() + 120.0
+                last_inv_state = "UNKNOWN"
                 while time.monotonic() < poll_end:
                     st_get, det, _ = _http_req(
                         f"{api_url.rstrip('/')}/api/v1/investigations/{inv_id}",
                         method="GET",
                         headers=auth_headers,
                     )
-                    if st_get == 200 and det.get("state") in ("SUCCEEDED", "FAILED", "CANCELLED"):
-                        inv_detail = det
-                        break
+                    if st_get == 200:
+                        last_inv_state = str(det.get("state") or "UNKNOWN")
+                        if last_inv_state in ("SUCCEEDED", "FAILED", "CANCELLED"):
+                            inv_detail = det
+                            break
                     time.sleep(1.5)
+                if inv_detail is None:
+                    inv_id_note += f" timeout_state={last_inv_state}"
 
             if inv_detail is not None:
                 finding = inv_detail.get("findings") or inv_detail.get("finding") or {}
@@ -673,15 +676,31 @@ def run_isolated_live_scenario(
                     )
 
                 if fault_cleared_at is not None and rec_events:
-                    healthy_dts = [
-                        dt
-                        for evt in rec_events
-                        if evt.get("severity") not in ("ERROR", "FATAL", "WARN")
-                        and int((evt.get("attributes") or {}).get("status_code") or 200) < 500
-                        and (dt := _parse_iso(evt.get("event_time"))) is not None
-                    ]
-                    if healthy_dts:
-                        first_healthy = min(healthy_dts)
+                    events_by_trace: dict[str, list[dict[str, Any]]] = {}
+                    for evt in rec_events:
+                        tid = str(evt.get("trace_id") or "")
+                        if tid:
+                            events_by_trace.setdefault(tid, []).append(evt)
+
+                    healthy_trace_dts: list[datetime] = []
+                    for tid, evts in events_by_trace.items():
+                        all_ok = all(
+                            e.get("severity") not in ("ERROR", "FATAL", "WARN")
+                            and int((e.get("attributes") or {}).get("status_code") or 200) < 500
+                            for e in evts
+                        )
+                        if not all_ok:
+                            continue
+                        dts = [
+                            dt
+                            for e in evts
+                            if (dt := _parse_iso(e.get("event_time"))) is not None and dt >= fault_cleared_at
+                        ]
+                        if dts:
+                            healthy_trace_dts.append(max(dts))
+
+                    if healthy_trace_dts:
+                        first_healthy = min(healthy_trace_dts)
                         recovery_time_ms = round(
                             max(0.0, (first_healthy - fault_cleared_at).total_seconds() * 1000.0), 3
                         )

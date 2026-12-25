@@ -631,3 +631,59 @@ def test_correlate_telemetry_context_reads_nested_metrics_and_prioritizes_errors
     assert "measurements=missing" in missing_entry["excerpt"]
     assert "error_ratio=0" not in missing_entry["excerpt"]
     assert "healthy" not in missing_entry["excerpt"]
+
+
+def test_correlate_telemetry_context_emits_causal_trace_analysis() -> None:
+    payload = {
+        "telemetry_events": [
+            {
+                "event_id": "evt_inv_err",
+                "service_slug": "sim-inventory",
+                "severity": "ERROR",
+                "event_time": "2026-12-25T10:00:00.100Z",
+                "message": "pool_acquire_timeout",
+                "trace_id": "11111111111111111111111111111111",
+            },
+            {
+                "event_id": "evt_ord_warn",
+                "service_slug": "sim-order",
+                "severity": "WARN",
+                "event_time": "2026-12-25T10:00:00.120Z",
+                "message": "inventory_reserve_failed",
+                "trace_id": "11111111111111111111111111111111",
+            },
+        ],
+        "traces": [
+            {
+                "trace_id": "11111111111111111111111111111111",
+                "services": ["sim-gateway", "sim-order", "sim-inventory"],
+                "call_chain": ["sim-gateway", "sim-order", "sim-inventory"],
+                "status": "error",
+                "span_count": 3,
+                "originating_error_service": "sim-inventory",
+                "propagated_services": ["sim-order", "sim-gateway"],
+                "critical_path_service": "sim-inventory",
+                "max_duration_ms": 1200,
+            }
+        ],
+        "causal_analysis": {
+            "dependency_graph": [
+                {"edge": "sim-gateway -> sim-order", "calls": 3, "errors": 3},
+                {"edge": "sim-order -> sim-inventory", "calls": 3, "errors": 3},
+            ],
+            "originating_error_services": [{"service": "sim-inventory", "error_traces": 3}],
+            "upstream_symptom_services": [
+                {"service": "sim-order", "symptom_traces": 3},
+                {"service": "sim-gateway", "symptom_traces": 3},
+            ],
+            "critical_path_latency": [{"service": "sim-inventory", "max_duration_ms": 1200}],
+        },
+        "detector_windows": [],
+    }
+    entries = correlate_telemetry_context(payload, _valid_request())
+    causal_entries = [e for e in entries if e["source_ref"] == "causal:trace-analysis"]
+    assert len(causal_entries) == 1
+    excerpt = causal_entries[0]["excerpt"]
+    assert "originating_error_services=[sim-inventory(3 error traces)]" in excerpt
+    assert "upstream_symptom_services=[sim-order(3 upstream symptom traces)" in excerpt
+    assert "critical_path_latency=[sim-inventory(max_ms=1200)]" in excerpt

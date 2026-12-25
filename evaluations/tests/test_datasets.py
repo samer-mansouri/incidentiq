@@ -63,3 +63,23 @@ def test_dataset_validator_rejects_ground_truth_in_input() -> None:
     }
     with pytest.raises(ValueError, match="forbidden ground-truth keys"):
         validate_dataset_payload(copy.deepcopy(payload))
+
+
+def test_independent_test_dataset_is_valid_and_disjoint() -> None:
+    dev = load_dataset("dev")
+    held_out = load_dataset("held_out")
+    ind = load_dataset("independent_test")
+
+    assert ind.split == "independent_test"
+    ind_counts = Counter(s.scenario_id for s in ind.scenarios)
+    for sid in REQUIRED_SCENARIO_IDS:
+        assert ind_counts[sid] >= 2, f"independent_test missing multiple seeds for {sid}"
+
+    validate_disjoint_splits(dev, ind)
+    validate_disjoint_splits(held_out, ind)
+
+    dev_queries = {s.input_data.get("query") for s in dev.scenarios}
+    held_queries = {s.input_data.get("query") for s in held_out.scenarios}
+    ind_queries = {s.input_data.get("query") for s in ind.scenarios}
+    assert ind_queries.isdisjoint(dev_queries)
+    assert ind_queries.isdisjoint(held_queries)

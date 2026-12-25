@@ -123,3 +123,40 @@ def test_isolated_live_scenario_cleans_up_project_and_faults_on_failure(
 
     assert faults_cleared == 2
     assert cleaned == ["99999999-9999-4999-8999-999999999999"]
+
+
+def test_substantive_evidence_rejects_healthy_info_and_wrong_service() -> None:
+    from evaluations.scorers.metrics import _evidence_substantively_supports_claim
+
+    healthy_gateway_log = {
+        "local_id": "E1",
+        "kind": "log_event",
+        "source_ref": "evt_ok",
+        "excerpt": "[2026-12-25T00:00:00Z] INFO sim-gateway: GET /products completed 200 OK",
+    }
+    assert not _evidence_substantively_supports_claim(
+        healthy_gateway_log,
+        "Payment dependency outage 503 on sim-payment",
+    )
+
+    wrong_service_log = {
+        "local_id": "E2",
+        "kind": "log_event",
+        "source_ref": "evt_order",
+        "excerpt": "[2026-12-25T00:00:01Z] WARN sim-order: Order compensation triggered",
+    }
+    assert not _evidence_substantively_supports_claim(
+        wrong_service_log,
+        "Connection pool contention on sim-inventory",
+    )
+
+    matching_log = {
+        "local_id": "E3",
+        "kind": "log_event",
+        "source_ref": "evt_inv",
+        "excerpt": "[2026-12-25T00:00:01Z] ERROR sim-inventory: pool_acquire_timeout during reserve",
+    }
+    assert _evidence_substantively_supports_claim(
+        matching_log,
+        "Connection pool contention on sim-inventory",
+    )

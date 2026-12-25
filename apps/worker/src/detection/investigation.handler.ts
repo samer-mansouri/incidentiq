@@ -247,7 +247,7 @@ export class InvestigationHandler {
     const providerMode = pinnedProviderMode;
     const aiEngineUrl = (process.env.AI_ENGINE_URL ?? 'http://127.0.0.1:5000').replace(/\/+$/, '');
     const jwtSecret = process.env.INTERNAL_SERVICE_JWT_SECRET ?? '';
-    const deadlineMs = Number(process.env.INVESTIGATION_DEADLINE_MS ?? 30_000);
+    const deadlineMs = Number(process.env.INVESTIGATION_DEADLINE_MS ?? 60_000);
 
     const requestBody = {
       schema_version: 1 as const,
@@ -334,8 +334,16 @@ export class InvestigationHandler {
         let estimatedCostUsd: number | null = null;
         if (headerProviderMode === 'fixture') {
           estimatedCostUsd = 0;
-        } else if (headerProviderMode === 'openai' && headerModelId?.includes('gpt-4o-mini')) {
-          estimatedCostUsd = Number(((inTok * 0.15 + outTok * 0.6) / 1_000_000).toFixed(8));
+        } else if (headerProviderMode === 'openai' && headerModelId) {
+          if (headerModelId.includes('gpt-4o-mini')) {
+            estimatedCostUsd = Number(((inTok * 0.15 + outTok * 0.6) / 1_000_000).toFixed(8));
+          } else if (headerModelId.includes('gpt-4.1-mini')) {
+            estimatedCostUsd = Number(((inTok * 0.4 + outTok * 1.6) / 1_000_000).toFixed(8));
+          } else if (headerModelId.includes('gpt-4.1')) {
+            estimatedCostUsd = Number(((inTok * 2.0 + outTok * 8.0) / 1_000_000).toFixed(8));
+          } else if (headerModelId.includes('gpt-4o')) {
+            estimatedCostUsd = Number(((inTok * 2.5 + outTok * 10.0) / 1_000_000).toFixed(8));
+          }
         }
         tokenUsage = {
           input_tokens: headerInputTokens,

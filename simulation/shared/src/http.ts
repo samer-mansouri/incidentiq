@@ -80,7 +80,7 @@ export async function httpJson<T = unknown>(
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 5000);
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 12000);
   try {
     const response = await fetch(url, {
       method: options.method ?? 'GET',
