@@ -12,7 +12,12 @@
           "target_rps": 10,
           "duration_seconds": 30,
           "warmup_seconds": 5,
-          "mix": { "browse": 0.4, "auth": 0.2, "checkout": 0.25, "order_lookup": 0.15 }
+          "mix": {
+            "browse": 0.4,
+            "auth": 0.2,
+            "checkout": 0.25,
+            "order_lookup": 0.15
+          }
         },
         "fault_request": {
           "scenario_id": "S00",
@@ -43,7 +48,12 @@
           "target_rps": 12,
           "duration_seconds": 35,
           "warmup_seconds": 5,
-          "mix": { "browse": 0.35, "auth": 0.25, "checkout": 0.25, "order_lookup": 0.15 }
+          "mix": {
+            "browse": 0.35,
+            "auth": 0.25,
+            "checkout": 0.25,
+            "order_lookup": 0.15
+          }
         },
         "fault_request": {
           "scenario_id": "S00",
@@ -75,13 +85,20 @@
           "target_rps": 12,
           "duration_seconds": 60,
           "warmup_seconds": 5,
-          "mix": { "browse": 0.25, "auth": 0.15, "checkout": 0.45, "order_lookup": 0.15 }
+          "mix": {
+            "browse": 0.25,
+            "auth": 0.15,
+            "checkout": 0.45,
+            "order_lookup": 0.15
+          }
         },
         "fault_request": {
           "scenario_id": "S01",
           "service": "payment",
           "duration_seconds": 60,
-          "parameters": { "status_code": 503 }
+          "parameters": {
+            "status_code": 503
+          }
         },
         "query": "Checkout requests failing with 503 errors during payment authorization",
         "service_hint": "payment",
@@ -108,13 +125,21 @@
           "target_rps": 14,
           "duration_seconds": 60,
           "warmup_seconds": 5,
-          "mix": { "browse": 0.2, "auth": 0.15, "checkout": 0.5, "order_lookup": 0.15 }
+          "mix": {
+            "browse": 0.2,
+            "auth": 0.15,
+            "checkout": 0.5,
+            "order_lookup": 0.15
+          }
         },
         "fault_request": {
           "scenario_id": "S01",
           "service": "payment",
           "duration_seconds": 60,
-          "parameters": { "status_code": 503, "error_rate": 1.0 }
+          "parameters": {
+            "status_code": 503,
+            "error_rate": 1.0
+          }
         },
         "query": "Compensated orders spiking because sim-payment returns HTTP 503 on POST /payments/authorize",
         "service_hint": "order",
@@ -140,27 +165,34 @@
           "target_rps": 12,
           "duration_seconds": 60,
           "warmup_seconds": 5,
-          "mix": { "browse": 0.25, "auth": 0.15, "checkout": 0.45, "order_lookup": 0.15 }
+          "mix": {
+            "browse": 0.25,
+            "auth": 0.15,
+            "checkout": 0.45,
+            "order_lookup": 0.15
+          }
         },
         "fault_request": {
           "scenario_id": "S02",
-          "service": "payment",
+          "service": "inventory",
           "duration_seconds": 60,
-          "parameters": { "mode": "latency", "latency_ms": 11000 }
+          "parameters": {
+            "mode": "latency",
+            "latency_ms": 1500
+          }
         },
-        "query": "High payment authorization latency triggering 10s upstream timeouts and 502 bad_gateway in sim-gateway",
+        "query": "Investigate elevated inventory reservation p95 latency and slow checkout responses",
         "service_hint": "gateway",
         "evidence_window_empty": false
       },
       "ground_truth": {
         "expected_incident": true,
         "expected_cause_category": "latency_degradation",
-        "expected_origin_service": "payment",
+        "expected_origin_service": "inventory",
         "expected_abstention": false,
         "expected_relevant_doc_ids": [
-          "simulation/fixtures/knowledge/payment-runbook.md",
-          "simulation/fixtures/knowledge/gateway-runbook.md",
-          "simulation/fixtures/knowledge/order-runbook.md"
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md"
         ]
       }
     },
@@ -173,26 +205,34 @@
           "target_rps": 10,
           "duration_seconds": 50,
           "warmup_seconds": 5,
-          "mix": { "browse": 0.3, "auth": 0.15, "checkout": 0.4, "order_lookup": 0.15 }
+          "mix": {
+            "browse": 0.3,
+            "auth": 0.15,
+            "checkout": 0.4,
+            "order_lookup": 0.15
+          }
         },
         "fault_request": {
           "scenario_id": "S02",
-          "service": "payment",
-          "duration_seconds": 50,
-          "parameters": { "mode": "latency", "latency_ms": 4500 }
+          "service": "inventory",
+          "duration_seconds": 60,
+          "parameters": {
+            "mode": "latency",
+            "latency_ms": 1800
+          }
         },
-        "query": "Checkout p95 latency degraded above 4 seconds with slow payment authorization spans",
+        "query": "Investigate elevated inventory reservation p95 latency and slow checkout responses",
         "service_hint": "payment",
         "evidence_window_empty": false
       },
       "ground_truth": {
         "expected_incident": true,
         "expected_cause_category": "latency_degradation",
-        "expected_origin_service": "payment",
+        "expected_origin_service": "inventory",
         "expected_abstention": false,
         "expected_relevant_doc_ids": [
-          "simulation/fixtures/knowledge/payment-runbook.md",
-          "simulation/fixtures/knowledge/order-runbook.md"
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md"
         ]
       }
     },
@@ -205,26 +245,33 @@
           "target_rps": 15,
           "duration_seconds": 60,
           "warmup_seconds": 5,
-          "mix": { "browse": 0.25, "auth": 0.15, "checkout": 0.45, "order_lookup": 0.15 }
+          "mix": {
+            "browse": 0.25,
+            "auth": 0.15,
+            "checkout": 0.45,
+            "order_lookup": 0.15
+          }
         },
         "fault_request": {
           "scenario_id": "S03",
           "service": "inventory",
           "duration_seconds": 60,
-          "parameters": { "mode": "db_lock_contention", "status_code": 500 }
+          "parameters": {
+            "mode": "db_error",
+            "status_code": 503
+          }
         },
-        "query": "Inventory stock reservation failing during SELECT FOR UPDATE transactions in sim-inventory",
+        "query": "Diagnose inventory database connectivity errors and failed transactions",
         "service_hint": "inventory",
         "evidence_window_empty": false
       },
       "ground_truth": {
         "expected_incident": true,
-        "expected_cause_category": "database_error",
+        "expected_cause_category": "database_connectivity",
         "expected_origin_service": "inventory",
         "expected_abstention": false,
         "expected_relevant_doc_ids": [
           "simulation/fixtures/knowledge/inventory-runbook.md",
-          "simulation/fixtures/knowledge/order-runbook.md",
           "simulation/fixtures/knowledge/architecture-overview.md"
         ]
       }
@@ -238,26 +285,34 @@
           "target_rps": 12,
           "duration_seconds": 55,
           "warmup_seconds": 5,
-          "mix": { "browse": 0.3, "auth": 0.1, "checkout": 0.45, "order_lookup": 0.15 }
+          "mix": {
+            "browse": 0.3,
+            "auth": 0.1,
+            "checkout": 0.45,
+            "order_lookup": 0.15
+          }
         },
         "fault_request": {
           "scenario_id": "S03",
-          "service": "inventory",
-          "duration_seconds": 55,
-          "parameters": { "mode": "insufficient_stock_spike", "status_code": 409 }
+          "service": "order",
+          "duration_seconds": 60,
+          "parameters": {
+            "mode": "db_error",
+            "status_code": 503
+          }
         },
-        "query": "Unexpected spike in 409 insufficient_stock errors and stuck inventory_reservations rows",
+        "query": "Diagnose order database connectivity errors and failed transactions",
         "service_hint": "inventory",
         "evidence_window_empty": false
       },
       "ground_truth": {
         "expected_incident": true,
-        "expected_cause_category": "database_error",
-        "expected_origin_service": "inventory",
+        "expected_cause_category": "database_connectivity",
+        "expected_origin_service": "order",
         "expected_abstention": false,
         "expected_relevant_doc_ids": [
-          "simulation/fixtures/knowledge/inventory-runbook.md",
-          "simulation/fixtures/knowledge/order-runbook.md"
+          "simulation/fixtures/knowledge/order-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md"
         ]
       }
     },
@@ -270,26 +325,36 @@
           "target_rps": 12,
           "duration_seconds": 60,
           "warmup_seconds": 5,
-          "mix": { "browse": 0.2, "auth": 0.5, "checkout": 0.2, "order_lookup": 0.1 }
+          "mix": {
+            "browse": 0.2,
+            "auth": 0.5,
+            "checkout": 0.2,
+            "order_lookup": 0.1
+          }
         },
         "fault_request": {
           "scenario_id": "S04",
-          "service": "auth",
+          "service": "inventory",
           "duration_seconds": 60,
-          "parameters": { "mode": "verify_failure", "status_code": 401 }
+          "parameters": {
+            "mode": "pool_contention",
+            "status_code": 503,
+            "max_concurrent": 1,
+            "acquire_timeout_ms": 100,
+            "hold_ms": 250
+          }
         },
-        "query": "Sudden 401 unauthorized spike on GET /auth/verify and failing demo user logins",
+        "query": "Investigate inventory connection pool exhaustion and 503 timeout errors",
         "service_hint": "auth",
         "evidence_window_empty": false
       },
       "ground_truth": {
         "expected_incident": true,
-        "expected_cause_category": "auth_failure",
-        "expected_origin_service": "auth",
+        "expected_cause_category": "pool_contention",
+        "expected_origin_service": "inventory",
         "expected_abstention": false,
         "expected_relevant_doc_ids": [
-          "simulation/fixtures/knowledge/auth-runbook.md",
-          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/inventory-runbook.md",
           "simulation/fixtures/knowledge/architecture-overview.md"
         ]
       }
@@ -303,25 +368,36 @@
           "target_rps": 10,
           "duration_seconds": 45,
           "warmup_seconds": 5,
-          "mix": { "browse": 0.25, "auth": 0.45, "checkout": 0.2, "order_lookup": 0.1 }
+          "mix": {
+            "browse": 0.25,
+            "auth": 0.45,
+            "checkout": 0.2,
+            "order_lookup": 0.1
+          }
         },
         "fault_request": {
           "scenario_id": "S04",
-          "service": "auth",
-          "duration_seconds": 45,
-          "parameters": { "mode": "db_unreachable", "status_code": 503 }
+          "service": "order",
+          "duration_seconds": 60,
+          "parameters": {
+            "mode": "pool_contention",
+            "status_code": 503,
+            "max_concurrent": 1,
+            "acquire_timeout_ms": 100,
+            "hold_ms": 250
+          }
         },
-        "query": "sim-auth /ready failing PostgreSQL checkDbReady with 503 errors on /auth/login",
+        "query": "Investigate order connection pool exhaustion and 503 timeout errors",
         "service_hint": "auth",
         "evidence_window_empty": false
       },
       "ground_truth": {
         "expected_incident": true,
-        "expected_cause_category": "auth_failure",
-        "expected_origin_service": "auth",
+        "expected_cause_category": "pool_contention",
+        "expected_origin_service": "order",
         "expected_abstention": false,
         "expected_relevant_doc_ids": [
-          "simulation/fixtures/knowledge/auth-runbook.md",
+          "simulation/fixtures/knowledge/order-runbook.md",
           "simulation/fixtures/knowledge/architecture-overview.md"
         ]
       }
@@ -335,25 +411,35 @@
           "target_rps": 14,
           "duration_seconds": 60,
           "warmup_seconds": 5,
-          "mix": { "browse": 0.3, "auth": 0.2, "checkout": 0.35, "order_lookup": 0.15 }
+          "mix": {
+            "browse": 0.3,
+            "auth": 0.2,
+            "checkout": 0.35,
+            "order_lookup": 0.15
+          }
         },
         "fault_request": {
           "scenario_id": "S05",
-          "service": "gateway",
+          "service": "auth",
           "duration_seconds": 60,
-          "parameters": { "mode": "upstream_unavailable", "status_code": 502 }
+          "parameters": {
+            "mode": "cache_unavailable",
+            "fail_requests": true,
+            "status_code": 503,
+            "fallback_latency_ms": 400
+          }
         },
-        "query": "sim-gateway logging Gateway upstream request failed and returning 502 bad_gateway across routes",
+        "query": "Diagnose auth session cache unavailability and 503 authentication failures",
         "service_hint": "gateway",
         "evidence_window_empty": false
       },
       "ground_truth": {
         "expected_incident": true,
-        "expected_cause_category": "gateway_error",
-        "expected_origin_service": "gateway",
+        "expected_cause_category": "cache_failure",
+        "expected_origin_service": "auth",
         "expected_abstention": false,
         "expected_relevant_doc_ids": [
-          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/auth-runbook.md",
           "simulation/fixtures/knowledge/architecture-overview.md"
         ]
       }
@@ -367,26 +453,36 @@
           "target_rps": 16,
           "duration_seconds": 50,
           "warmup_seconds": 5,
-          "mix": { "browse": 0.25, "auth": 0.25, "checkout": 0.35, "order_lookup": 0.15 }
+          "mix": {
+            "browse": 0.25,
+            "auth": 0.25,
+            "checkout": 0.35,
+            "order_lookup": 0.15
+          }
         },
         "fault_request": {
           "scenario_id": "S05",
-          "service": "gateway",
-          "duration_seconds": 50,
-          "parameters": { "mode": "proxy_timeout", "status_code": 502 }
+          "service": "auth",
+          "duration_seconds": 60,
+          "parameters": {
+            "mode": "cache_unavailable",
+            "fail_requests": true,
+            "status_code": 503,
+            "fallback_latency_ms": 400
+          }
         },
-        "query": "Elevated 502 bad_gateway responses at sim-gateway reverse proxy with AbortController timeouts",
+        "query": "Diagnose auth session cache unavailability and 503 authentication failures",
         "service_hint": "gateway",
         "evidence_window_empty": false
       },
       "ground_truth": {
         "expected_incident": true,
-        "expected_cause_category": "gateway_error",
-        "expected_origin_service": "gateway",
+        "expected_cause_category": "cache_failure",
+        "expected_origin_service": "auth",
         "expected_abstention": false,
         "expected_relevant_doc_ids": [
-          "simulation/fixtures/knowledge/gateway-runbook.md",
-          "simulation/fixtures/knowledge/order-runbook.md"
+          "simulation/fixtures/knowledge/auth-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md"
         ]
       }
     },
@@ -399,13 +495,22 @@
           "target_rps": 10,
           "duration_seconds": 30,
           "warmup_seconds": 5,
-          "mix": { "browse": 0.35, "auth": 0.2, "checkout": 0.3, "order_lookup": 0.15 }
+          "mix": {
+            "browse": 0.35,
+            "auth": 0.2,
+            "checkout": 0.3,
+            "order_lookup": 0.15
+          }
         },
         "fault_request": {
           "scenario_id": "S09",
           "service": "payment",
-          "duration_seconds": 4,
-          "parameters": { "mode": "latency", "latency_ms": 500 }
+          "duration_seconds": 5,
+          "parameters": {
+            "mode": "error_503",
+            "burst_ms": 2000,
+            "latency_ms": 500
+          }
         },
         "query": "Brief latency spike observed on payment authorization that self-recovered",
         "service_hint": "payment",
@@ -431,13 +536,22 @@
           "target_rps": 11,
           "duration_seconds": 30,
           "warmup_seconds": 5,
-          "mix": { "browse": 0.3, "auth": 0.25, "checkout": 0.3, "order_lookup": 0.15 }
+          "mix": {
+            "browse": 0.3,
+            "auth": 0.25,
+            "checkout": 0.3,
+            "order_lookup": 0.15
+          }
         },
         "fault_request": {
           "scenario_id": "S09",
-          "service": "gateway",
-          "duration_seconds": 3,
-          "parameters": { "mode": "error_502", "status_code": 502 }
+          "service": "inventory",
+          "duration_seconds": 5,
+          "parameters": {
+            "mode": "latency",
+            "burst_ms": 2000,
+            "latency_ms": 500
+          }
         },
         "query": "Brief 3-second gateway 502 blip that cleared immediately with normal baseline recovery",
         "service_hint": "gateway",
@@ -446,7 +560,7 @@
       "ground_truth": {
         "expected_incident": false,
         "expected_cause_category": "transient_fault",
-        "expected_origin_service": "gateway",
+        "expected_origin_service": "inventory",
         "expected_abstention": false,
         "expected_relevant_doc_ids": [
           "simulation/fixtures/knowledge/gateway-runbook.md"
@@ -462,9 +576,21 @@
           "target_rps": 5,
           "duration_seconds": 15,
           "warmup_seconds": 2,
-          "mix": { "browse": 0.5, "auth": 0.2, "checkout": 0.15, "order_lookup": 0.15 }
+          "mix": {
+            "browse": 0.5,
+            "auth": 0.2,
+            "checkout": 0.15,
+            "order_lookup": 0.15
+          }
         },
-        "fault_request": null,
+        "fault_request": {
+          "scenario_id": "S10",
+          "service": "payment",
+          "duration_seconds": 30,
+          "parameters": {
+            "drop_rate": 1.0
+          }
+        },
         "query": "Investigate anomalous alert with no correlated logs, traces, or metrics in window",
         "service_hint": null,
         "evidence_window_empty": true
@@ -486,9 +612,21 @@
           "target_rps": 4,
           "duration_seconds": 15,
           "warmup_seconds": 2,
-          "mix": { "browse": 0.45, "auth": 0.25, "checkout": 0.15, "order_lookup": 0.15 }
+          "mix": {
+            "browse": 0.45,
+            "auth": 0.25,
+            "checkout": 0.15,
+            "order_lookup": 0.15
+          }
         },
-        "fault_request": null,
+        "fault_request": {
+          "scenario_id": "S10",
+          "service": "payment",
+          "duration_seconds": 30,
+          "parameters": {
+            "drop_rate": 1.0
+          }
+        },
         "query": "Unattributed alert with empty telemetry window and missing service context",
         "service_hint": null,
         "evidence_window_empty": true

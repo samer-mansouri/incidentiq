@@ -10,11 +10,14 @@ import {
   ERROR_RATE_RULE_VERSION,
   evaluateDependencyWindow,
   evaluateErrorRateWindow,
+  evaluateLatencyWindow,
   extractDependencyName,
   getWindowBounds,
   isDependencyFailureEvent,
   isRecoveryObserved,
   isWindowFinalized,
+  LATENCY_RULE_ID,
+  LATENCY_RULE_VERSION,
   LATE_EVENT_GRACE_MS,
   RECOVERY_CONSECUTIVE_WINDOWS,
   WINDOW_DURATION_MS,
@@ -161,6 +164,42 @@ export class DetectionService {
           affectedServices: [serviceSlug],
           signature: 'http_5xx_error_rate',
           title: `High 5xx error rate on ${serviceSlug} (${environment})`,
+        },
+        outcome,
+      );
+
+      const prevLatencyWindow = await this.repo.getDetectorWindow(
+        params.projectId,
+        LATENCY_RULE_ID,
+        LATENCY_RULE_VERSION,
+        scopeKey,
+        prevWindowStartIso,
+      );
+
+      const evaluatedLatency = evaluateLatencyWindow({
+        projectId: params.projectId,
+        environment,
+        serviceSlug,
+        windowStartIso: params.windowStartIso,
+        windowEndIso: params.windowEndIso,
+        events: svcEvents,
+        previousWindow: prevLatencyWindow,
+      });
+
+      this.validators.assertValid(
+        this.validators.validateDetectorWindow,
+        evaluatedLatency,
+        'DetectorWindow(latency_degradation)',
+      );
+
+      await this.persistAndDispatch(
+        {
+          window: evaluatedLatency,
+          environment,
+          target: serviceSlug,
+          affectedServices: [serviceSlug],
+          signature: 'p95_latency_degradation',
+          title: `High p95 latency on ${serviceSlug} (${environment})`,
         },
         outcome,
       );

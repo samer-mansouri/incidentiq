@@ -125,10 +125,20 @@ _CAUSE_CATEGORY_ALIASES: dict[str, str] = {
     "latency_spike": "latency_degradation",
     "high_latency": "latency_degradation",
     "inventory_latency": "latency_degradation",
-    "database_error": "database_error",
-    "db_connection_error": "database_error",
-    "database_connectivity_failure": "database_error",
-    "db_error": "database_error",
+    "database_connectivity": "database_connectivity",
+    "database_error": "database_connectivity",
+    "db_connection_error": "database_connectivity",
+    "database_connectivity_failure": "database_connectivity",
+    "db_error": "database_connectivity",
+    "pool_contention": "pool_contention",
+    "connection_pool_exhaustion": "pool_contention",
+    "connection_pool_contention": "pool_contention",
+    "connection_pool_timeout": "pool_contention",
+    "resource_exhaustion": "pool_contention",
+    "cache_failure": "cache_failure",
+    "cache_unavailable": "cache_failure",
+    "auth_cache_failure": "cache_failure",
+    "auth_cache_issue": "cache_failure",
     "auth_failure": "auth_failure",
     "auth_outage": "auth_failure",
     "authentication_failure": "auth_failure",
@@ -147,6 +157,11 @@ def normalize_cause_category(raw: Any) -> str:
     return _CAUSE_CATEGORY_ALIASES.get(key, key)
 
 
+def _normalize_service_slug(raw: Any) -> str:
+    slug = str(raw or "").strip().lower()
+    return slug[4:] if slug.startswith("sim-") else slug
+
+
 def _hypothesis_matches(
     hypothesis: dict[str, Any],
     expected_cause: str | None,
@@ -157,7 +172,8 @@ def _hypothesis_matches(
         == normalize_cause_category(expected_cause)
     )
     service_ok = True if expected_service is None else (
-        str(hypothesis.get("affected_service", "")).strip().lower() == expected_service.strip().lower()
+        _normalize_service_slug(hypothesis.get("affected_service"))
+        == _normalize_service_slug(expected_service)
     )
     return cause_ok and service_ok
 
@@ -200,6 +216,44 @@ def score_root_cause(observations: Sequence[ScenarioObservation]) -> dict[str, A
     }
 
 
+_TOKEN_RE = __import__("re").compile(r"[a-z0-9]{3,}")
+_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "from", "that", "this", "was", "were", "are",
+    "has", "have", "not", "but", "into", "during", "when", "where", "which",
+})
+
+
+def _claim_tokens(text: str) -> set[str]:
+    return {t for t in _TOKEN_RE.findall((text or "").lower()) if t not in _STOPWORDS}
+
+
+def _evidence_substantively_supports_claim(
+    entry: dict[str, Any] | None,
+    claim_text: str,
+) -> bool:
+    if entry is None:
+        return False
+    if "excerpt" not in entry:
+        return True
+    excerpt = str(entry.get("excerpt") or "").strip()
+    if len(excerpt) < 8:
+        return False
+    claim_toks = _claim_tokens(claim_text)
+    if not claim_toks:
+        return True
+    ev_text = f"{excerpt} {entry.get('source_ref') or ''}".lower()
+    ev_toks = _claim_tokens(ev_text)
+    return bool(claim_toks.intersection(ev_toks)) or any(
+        len(t) >= 5 and t[:5] in ev_text for t in claim_toks
+    )
+
+
+def _has_nonempty_excerpt(entry: dict[str, Any] | None) -> bool:
+    if entry is None:
+        return False
+    return "excerpt" not in entry or bool(str(entry.get("excerpt") or "").strip())
+
+
 def score_retrieval_and_citations(
     observations: Sequence[ScenarioObservation],
     *,
@@ -216,6 +270,7 @@ def score_retrieval_and_citations(
 
     total_evidence_items = 0
     substantively_supported_items = 0
+    independently_supported_items = 0
     total_hypotheses = 0
     unsupported_hypotheses = 0
 
@@ -237,14 +292,13 @@ def score_retrieval_and_citations(
         resp = obs.investigation_response or {}
         registry = resp.get("evidence_registry") or []
         valid_ids: set[str] = set()
-        substantive_ids: set[str] = set()
+        registry_by_id: dict[str, dict[str, Any]] = {}
         for entry in registry:
             if not isinstance(entry, dict) or not entry.get("local_id"):
                 continue
             eid = str(entry["local_id"])
             valid_ids.add(eid)
-            if "excerpt" not in entry or bool(str(entry.get("excerpt") or "").strip()):
-                substantive_ids.add(eid)
+            registry_by_id[eid] = entry
 
         for observation in resp.get("observations") or []:
             if not isinstance(observation, dict):
@@ -255,8 +309,14 @@ def score_retrieval_and_citations(
                 total_citations += 1
                 if eid in valid_ids:
                     valid_citations += 1
-            if eids and all(eid in substantive_ids for eid in eids):
+            claim_text = str(observation.get("statement") or "")
+            if eids and all(_has_nonempty_excerpt(registry_by_id.get(eid)) for eid in eids):
                 substantively_supported_items += 1
+            if eids and all(
+                _evidence_substantively_supports_claim(registry_by_id.get(eid), claim_text)
+                for eid in eids
+            ):
+                independently_supported_items += 1
 
         for hyp in resp.get("hypotheses") or []:
             if not isinstance(hyp, dict):
@@ -271,10 +331,20 @@ def score_retrieval_and_citations(
                     valid_citations += 1
 
             has_invalid = any(eid not in valid_ids for eid in supporting + contradicting)
+            hyp_claim = " ".join(
+                str(hyp.get(f) or "")
+                for f in ("summary", "affected_service", "cause_category")
+            )
             if not supporting or has_invalid:
                 unsupported_hypotheses += 1
-            elif all(eid in substantive_ids for eid in supporting):
-                substantively_supported_items += 1
+            else:
+                if all(_has_nonempty_excerpt(registry_by_id.get(eid)) for eid in supporting):
+                    substantively_supported_items += 1
+                if all(
+                    _evidence_substantively_supports_claim(registry_by_id.get(eid), hyp_claim)
+                    for eid in supporting
+                ):
+                    independently_supported_items += 1
 
     retrieval_recall_at_k = (
         round(sum(recall_scores) / len(recall_scores), 6) if recall_scores else None
@@ -296,7 +366,11 @@ def score_retrieval_and_citations(
         "substantive_evidence_support_rate": _safe_div(
             substantively_supported_items, total_evidence_items
         ),
+        "independent_evidence_support_rate": _safe_div(
+            independently_supported_items, total_evidence_items
+        ),
         "substantively_supported_items": substantively_supported_items,
+        "independently_supported_items": independently_supported_items,
         "total_evidence_items": total_evidence_items,
         "unsupported_hypothesis_count": unsupported_hypotheses,
         "total_hypotheses": total_hypotheses,
@@ -461,6 +535,7 @@ def compute_all_metrics(
         "retrieval_mrr": retrieval["retrieval_mrr"],
         "citation_validity_rate": retrieval["citation_validity_rate"],
         "substantive_evidence_support_rate": retrieval["substantive_evidence_support_rate"],
+        "independent_evidence_support_rate": retrieval["independent_evidence_support_rate"],
         "unsupported_hypothesis_rate": retrieval["unsupported_hypothesis_rate"],
         "abstention_rate": abstention["abstention_rate"],
         "expected_abstention_accuracy": abstention["expected_abstention_accuracy"],

@@ -19,6 +19,11 @@ export const DEPENDENCY_RULE_ID = 'dependency_unavailable';
 export const DEPENDENCY_RULE_VERSION = '1.0.0';
 export const DEPENDENCY_FAILURE_THRESHOLD = 5;
 
+export const LATENCY_RULE_ID = 'latency_degradation';
+export const LATENCY_RULE_VERSION = '1.0.0';
+export const LATENCY_P95_THRESHOLD_MS = 1000;
+export const LATENCY_CONSECUTIVE_WINDOWS = 2;
+
 export const RECOVERY_ERROR_RATIO_THRESHOLD = 0.03;
 export const RECOVERY_CONSECUTIVE_WINDOWS = 3;
 
@@ -257,6 +262,54 @@ export function evaluateDependencyWindow(params: {
   };
 }
 
+export function evaluateLatencyWindow(params: {
+  projectId: string;
+  environment: string;
+  serviceSlug: string;
+  windowStartIso: string;
+  windowEndIso: string;
+  events: TelemetryEventRecord[];
+  previousWindow: DetectorWindowRecord | null;
+}): DetectorWindowRecord {
+  const requestEvents = params.events.filter(isCompletedRequestEvent);
+  const requestCount = requestEvents.length;
+  const errorCount = requestEvents.filter(is5xxErrorEvent).length;
+  const latencies = requestEvents
+    .map((e) => extractLatencyMs(e.attributes))
+    .filter((v): v is number => v !== null);
+
+  const errorRatio = requestCount > 0 ? Number((errorCount / requestCount).toFixed(6)) : null;
+  const p95LatencyMs = computeP95(latencies);
+
+  let result: WindowResult = 'healthy';
+  if (requestCount < MIN_REQUEST_VOLUME) {
+    result = 'insufficient_sample';
+  } else if (p95LatencyMs !== null && p95LatencyMs >= LATENCY_P95_THRESHOLD_MS) {
+    const prevQualified =
+      params.previousWindow !== null &&
+      params.previousWindow.metrics.request_count >= MIN_REQUEST_VOLUME &&
+      (params.previousWindow.metrics.p95_latency_ms ?? 0) >= LATENCY_P95_THRESHOLD_MS;
+
+    result = prevQualified ? 'breached' : 'healthy';
+  }
+
+  return {
+    project_id: params.projectId,
+    rule_id: LATENCY_RULE_ID,
+    rule_version: LATENCY_RULE_VERSION,
+    scope_key: `${params.environment}:${params.serviceSlug}`,
+    window_start: params.windowStartIso,
+    window_end: params.windowEndIso,
+    metrics: {
+      request_count: requestCount,
+      error_count: errorCount,
+      error_ratio: errorRatio,
+      p95_latency_ms: p95LatencyMs,
+    },
+    result,
+  };
+}
+
 export function isRecoveryObserved(consecutiveWindowsNewestFirst: DetectorWindowRecord[]): boolean {
   if (consecutiveWindowsNewestFirst.length < RECOVERY_CONSECUTIVE_WINDOWS) {
     return false;
@@ -289,6 +342,10 @@ export function deriveAlertSeverity(window: DetectorWindowRecord): IncidentSever
   if (window.rule_id === DEPENDENCY_RULE_ID) {
     const failures = window.metrics.dependency_failures ?? window.metrics.error_count;
     return failures >= 15 ? 'critical' : 'high';
+  }
+  if (window.rule_id === LATENCY_RULE_ID) {
+    const p95 = window.metrics.p95_latency_ms ?? 0;
+    return p95 >= 3000 ? 'critical' : 'high';
   }
   const ratio = window.metrics.error_ratio ?? 0;
   return ratio >= 0.5 ? 'critical' : 'high';

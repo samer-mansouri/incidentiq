@@ -270,11 +270,20 @@ def build_investigation_graph(
         prompt_version = config.get("prompt_version") or "v1"
         default_usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "source": "estimated"}
 
-        if not evidence_registry:
+        has_operational_evidence = any(
+            isinstance(e, dict)
+            and e.get("kind") in {"log_event", "trace", "error_group", "detector_window"}
+            for e in evidence_registry
+        )
+
+        if not evidence_registry or not has_operational_evidence:
             candidate = build_insufficient_evidence_response(
                 request_data=req,
-                evidence_registry=[],
-                limitations=prior_limitations or ["No telemetry or knowledge evidence was returned for the selected window."],
+                evidence_registry=evidence_registry,
+                limitations=prior_limitations
+                or [
+                    "No operational telemetry, traces, or detector windows were observed in the incident window; static knowledge chunks alone are insufficient."
+                ],
                 provider_mode=mode,
             )
             stages.append(

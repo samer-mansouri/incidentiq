@@ -151,6 +151,14 @@ export function createServiceServer(options: {
       if (!res.writableEnded) {
         sendJson(res, 404, { error: 'not_found', path: url.pathname }, traceCtx);
       }
+
+      const sanitizedPath = url.pathname.replace(/\/faults\/[^/]+$/, '/faults/:faultId');
+      logger.info('Request completed', traceCtx, {
+        method: req.method ?? 'UNKNOWN',
+        path: sanitizedPath,
+        status_code: res.statusCode,
+        duration_ms: Date.now() - startedAt
+      });
     } catch (err) {
       if (err instanceof HttpError) {
         logger.warn('Request failed', traceCtx, {

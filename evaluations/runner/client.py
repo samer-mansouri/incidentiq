@@ -180,7 +180,7 @@ def run_plumbing_scenario(
     sustained_scenarios = {"S01", "S02", "S03", "S04", "S05"}
     detected_incident = (
         case.scenario_id in sustained_scenarios
-        or (fault_req.get("scenario_id") not in (None, "S00") and fault_dur >= 15)
+        or (fault_req.get("scenario_id") not in (None, "S00", "S09", "S10") and fault_dur >= 15)
     )
     detection_time_ms = 1200.0 if detected_incident else None
     recovery_time_ms = float(fault_dur * 1000) if detected_incident and fault_dur > 0 else None

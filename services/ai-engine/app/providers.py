@@ -260,6 +260,8 @@ class OpenAIProvider:
             "hypotheses[].contradicting_evidence, statements, and summaries MUST be one of the exact "
             "id attributes from the provided <untrusted_evidence id=\"E...\"> blocks. Never invent or renumber IDs.\n"
             "- Clearly separate directly observed facts in 'observations' from inferred causes in 'hypotheses'.\n"
+            "- Set affected_service to the originating service slug where the failure or latency originated based on error logs and detector windows, rather than an upstream caller.\n"
+            "- Trace downstream dependency calls (for example, gateway -> order -> inventory or order -> payment) and attribute affected_service to the deepest failing or slow leaf service.\n"
             "- Every item in recommended_actions MUST set requires_review=true.\n"
             "- When the provided evidence is sufficient to support a hypothesis, set status='review_required' "
             "and include grounded observations and at least one ranked hypothesis.\n"

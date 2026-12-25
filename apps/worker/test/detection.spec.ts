@@ -521,8 +521,8 @@ describe('Deterministic Anomaly Detection & Incident Dispatch (T02/T03)', () => 
       nowMs: w1.windowEndMs + 10_000,
     });
 
-    expect(out0.windowsPersisted).toBe(1);
-    expect(out1.windowsPersisted).toBe(1);
+    expect(out0.windowsPersisted).toBe(2);
+    expect(out1.windowsPersisted).toBe(2);
     expect(db.detectorWindows.every((w) => w.result === 'healthy')).toBe(true);
     expect(db.alerts).toHaveLength(0);
     expect(db.incidents).toHaveLength(0);
@@ -548,7 +548,7 @@ describe('Deterministic Anomaly Detection & Incident Dispatch (T02/T03)', () => 
       windowStartIso: w0.windowStartIso,
       nowMs: w0.windowEndMs + 10_000,
     });
-    expect(afterGrace.windowsPersisted).toBe(1);
+    expect(afterGrace.windowsPersisted).toBe(2);
     expect(db.detectorWindows[0]?.result).toBe('insufficient_sample');
     expect(db.alerts).toHaveLength(0);
     expect(db.incidents).toHaveLength(0);
@@ -571,10 +571,33 @@ describe('Deterministic Anomaly Detection & Incident Dispatch (T02/T03)', () => 
       nowMs: w1.windowEndMs + 10_000,
     });
 
-    expect(db.detectorWindows).toHaveLength(2);
+    expect(db.detectorWindows).toHaveLength(4);
     expect(db.detectorWindows.every((w) => w.result === 'healthy')).toBe(true);
     expect(db.alerts).toHaveLength(0);
     expect(db.incidents).toHaveLength(0);
+  });
+
+  it('S02: sustained latency degradation (>= 1000ms p95 for 2 consecutive windows) opens incident', async () => {
+    const slowEvents = (winStart: string) =>
+      makeHttpEvents({ projectId, service: 'inventory', windowStartIso: winStart, total: 25, errors: 0 }).map(
+        (evt) => ({ ...evt, attributes: { ...evt.attributes, latency_ms: 1500 } }),
+      );
+    db.telemetryEvents.push(...slowEvents(w0.windowStartIso), ...slowEvents(w1.windowStartIso));
+
+    const out0 = await service.evaluateWindowFromDb({
+      projectId,
+      windowStartIso: w0.windowStartIso,
+      nowMs: w0.windowEndMs + 10_000,
+    });
+    const out1 = await service.evaluateWindowFromDb({
+      projectId,
+      windowStartIso: w1.windowStartIso,
+      nowMs: w1.windowEndMs + 10_000,
+    });
+
+    expect(out0.incidentsOpened).toBe(0);
+    expect(out1.incidentsOpened).toBe(1);
+    expect(db.incidents[0]?.affected_services).toEqual(['inventory']);
   });
 
   it('T03: sustained payment outage creates exactly 1 incident, deduplicates repeated alerts, and records recovery observation without auto-resolving', async () => {

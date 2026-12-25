@@ -260,8 +260,10 @@ class InternalApiEvidenceFetcher:
         try:
             payload = self._http_get(url, headers, self.timeout_seconds)
         except Exception as exc:
+            status = getattr(exc, "code", None)
+            detail = f"{type(exc).__name__}({status})" if status is not None else type(exc).__name__
             raise InternalContextError(
-                f"Failed to fetch internal investigation context: {type(exc).__name__}"
+                f"Failed to fetch internal investigation context: {detail}"
             ) from exc
 
         if not isinstance(payload, dict):
