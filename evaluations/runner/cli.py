@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +16,7 @@ from evaluations.datasets import EvaluationDataset, load_dataset
 from evaluations.results.exporter import REPO_ROOT, export_evaluation_report
 from evaluations.runner.client import run_live_scenario, run_plumbing_scenario
 from evaluations.runner.ground_truth import BenchmarkGroundTruthReader
+from evaluations.runner.isolated_live import login_operator, run_isolated_live_scenario
 from evaluations.runner.recover import recover_and_score_report
 from evaluations.scorers.metrics import ScenarioObservation, compute_all_metrics
 from evaluations.scorers.retrieval_comparison import (
@@ -57,7 +59,7 @@ def run_evaluation(
     mode: str = "plumbing",
     output_path: str | Path | None = None,
     markdown_output_path: str | Path | None = None,
-    controller_url: str = "http://127.0.0.1:4100",
+    controller_url: str = "http://127.0.0.1:4200",
     api_url: str = "http://127.0.0.1:4000",
     ai_engine_url: str = "http://127.0.0.1:5000",
     project_id: str = "00000000-0000-0000-0000-000000000001",
@@ -71,11 +73,16 @@ def run_evaluation(
         raise ValueError(f"Unsupported provider_mode: {provider_mode}")
     if provider_mode == "fixture" and os.environ.get("AI_PROVIDER", "fixture") != "fixture":
         raise RuntimeError("AI_PROVIDER must be 'fixture' when provider_mode='fixture'")
-    if mode not in {"plumbing", "live"}:
+    if mode not in {"plumbing", "live", "isolated-live"}:
         raise ValueError(f"Unsupported runner mode: {mode}")
 
     dataset: EvaluationDataset = load_dataset(dataset_name_or_path)
     corpus = load_knowledge_corpus()
+
+    resolved_operator_token = operator_token
+    last_login_at = time.monotonic()
+    if mode == "isolated-live" and not resolved_operator_token:
+        resolved_operator_token = login_operator(api_url)
 
     config: dict[str, Any] = {
         "split": dataset.split,
@@ -109,6 +116,23 @@ def run_evaluation(
 
         if mode == "plumbing":
             obs = run_plumbing_scenario(case, retrieved_doc_ids=retrieved_docs)
+        elif mode == "isolated-live":
+            if not operator_token and (time.monotonic() - last_login_at) > 480.0:
+                resolved_operator_token = login_operator(api_url)
+                last_login_at = time.monotonic()
+            raw_obs = run_isolated_live_scenario(
+                case,
+                controller_url=controller_url,
+                api_url=api_url,
+                operator_token=resolved_operator_token,
+                provider_mode=provider_mode,
+            )
+            obs = ScenarioObservation(
+                **{
+                    **raw_obs.__dict__,
+                    "retrieved_doc_ids": retrieved_docs,
+                }
+            )
         else:
             obs = run_live_scenario(
                 case,
@@ -116,7 +140,7 @@ def run_evaluation(
                 api_url=api_url,
                 ai_engine_url=ai_engine_url,
                 project_id=project_id,
-                operator_token=operator_token,
+                operator_token=resolved_operator_token,
                 internal_jwt=internal_jwt,
                 provider_mode=provider_mode,
             )
@@ -212,8 +236,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--mode",
         default="plumbing",
-        choices=["plumbing", "live"],
-        help="Execution mode (plumbing or live)",
+        choices=["plumbing", "live", "isolated-live"],
+        help="Execution mode (plumbing, live, or isolated-live)",
     )
     parser.add_argument(
         "--output",
@@ -225,7 +249,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=None,
         help="Optional output Markdown report path",
     )
-    parser.add_argument("--controller-url", default="http://127.0.0.1:4100")
+    parser.add_argument("--controller-url", default="http://127.0.0.1:4200")
     parser.add_argument("--api-url", default="http://127.0.0.1:4000")
     parser.add_argument("--ai-engine-url", default="http://127.0.0.1:5000")
     parser.add_argument("--project-id", default="00000000-0000-0000-0000-000000000001")

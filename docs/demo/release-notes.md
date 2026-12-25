@@ -1,8 +1,8 @@
-# IncidentIQ v1.0.1 Release Notes
+# IncidentIQ v1.0.2 Release Notes
 
 ## Overview
 
-IncidentIQ v1.0.1 builds on the v1.0.0 platform release with evaluation scorer mapping fixes, persisted OpenAI investigation recovery (`--recover-from`), cause-category alias normalization, and strict `n/a (unknown)` vs `0.0000` distinction across evaluation reports.
+IncidentIQ v1.0.2 introduces per-scenario project isolation (`--mode isolated-live`), `latency_degradation` detection (`S02`), `S10` incomplete-telemetry abstention enforcement, independent substantive evidence support scoring, centralized OpenAI provider configuration (`gpt-4o-mini`, `text-embedding-3-small`, `1536` dims) for local operation while preserving `fixture` mode for CI/tests, and isolated `dev` + `held_out` OpenAI evaluation reports with end-to-end detection and recovery timing.
 
 ## Key Capabilities
 

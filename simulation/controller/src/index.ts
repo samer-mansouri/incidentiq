@@ -5,8 +5,8 @@ import { createBenchmarkPool, PgBenchmarkStore } from './benchmark-store.js';
 const port = Number(process.env.PORT ?? 4200);
 const appEnv = process.env.APP_ENV ?? 'simulation';
 const paymentUrl = process.env.SIM_PAYMENT_URL ?? 'http://sim-payment:4103';
-const inventoryUrl = process.env.SIM_INVENTORY_URL ?? 'http://sim-inventory:4104';
-const orderUrl = process.env.SIM_ORDER_URL ?? 'http://sim-order:4102';
+const inventoryUrl = process.env.SIM_INVENTORY_URL ?? 'http://sim-inventory:4102';
+const orderUrl = process.env.SIM_ORDER_URL ?? 'http://sim-order:4104';
 const authUrl = process.env.SIM_AUTH_URL ?? 'http://sim-auth:4101';
 const jwtSecret =
   process.env.JWT_ACCESS_SECRET ?? 'change-me-local-jwt-access-secret-min-32-chars';

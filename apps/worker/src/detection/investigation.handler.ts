@@ -264,7 +264,7 @@ export class InvestigationHandler {
         max_input_tokens: 4096,
         max_output_tokens: 1024,
       },
-      deadline_ms: Number.isFinite(deadlineMs) && deadlineMs >= 1000 ? deadlineMs : 30_000,
+      deadline_ms: Number.isFinite(deadlineMs) && deadlineMs >= 1000 ? deadlineMs : 45_000,
     };
 
     try {

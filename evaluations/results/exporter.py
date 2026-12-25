@@ -125,6 +125,7 @@ def render_markdown_report(bundle: dict[str, Any]) -> str:
         f"| Retrieval MRR | {_fmt(metrics.get('retrieval_mrr'))} | {denominators.get('retrieval_evaluated', 0)} |",
         f"| Citation Validity Rate | {_fmt(metrics.get('citation_validity_rate'))} | {denominators.get('total_citations', 0)} citations |",
         f"| Substantive Evidence Support Rate | {_fmt(metrics.get('substantive_evidence_support_rate'))} | {denominators.get('total_evidence_items', 0)} items |",
+        f"| Independent Evidence Support Rate | {_fmt(metrics.get('independent_evidence_support_rate'))} | {denominators.get('total_evidence_items', 0)} items |",
         f"| Unsupported Hypothesis Rate | {_fmt(metrics.get('unsupported_hypothesis_rate'))} | {denominators.get('unsupported_hypothesis_count', 0)}/{denominators.get('total_hypotheses', 0)} hypotheses |",
         f"| Abstention Rate | {_fmt(metrics.get('abstention_rate'))} | {denominators.get('total_scenarios', 0)} scenarios |",
         f"| Expected Abstention Accuracy | {_fmt(metrics.get('expected_abstention_accuracy'))} | {denominators.get('expected_abstention_scenarios', 0)} expected |",
