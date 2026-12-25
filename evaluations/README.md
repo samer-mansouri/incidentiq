@@ -28,3 +28,19 @@ Run tests:
 ```bash
 pytest evaluations/tests -v
 ```
+
+Recover and re-score persisted live investigations without repeating paid LLM calls:
+
+```bash
+python3 -m evaluations.runner \
+  --recover-from evaluations/results/openai-eval-dev.json \
+  --dataset dev \
+  --output evaluations/results/openai-eval-dev.json \
+  --markdown-output evaluations/results/openai-eval-dev.md
+```
+
+## Measured Results Summary
+
+- **Fixture Plumbing (`dev-v2.0.0`, 16 scenarios):** Detection Precision `1.0000`, Recall `1.0000`, FPR `0.0000`, Retrieval Recall@5 `0.9643`, Citation Validity `1.0000` (`28` citations), Expected Abstention Accuracy `1.0000` (`2/2`), `$0.000`.
+- **OpenAI (`gpt-4o-mini` + `text-embedding-3-small`, `dev-v2.0.0`, 16 scenarios):** Detection Precision `1.0000`, Recall `1.0000`, FPR `0.0000`, Detection/Recovery Time `n/a (unknown)` (`samples=0`), Root-Cause Top-1 `0.2000` (`2/10`), Retrieval Recall@5 `0.9643` (vs Vector-only `0.9405`), Citation Validity `1.0000` (`362` citations), Substantive Support `1.0000` (`55` items), Unsupported Hypotheses `0.0000` (`0/16`), Latency p50 `10089.500 ms` / p95 `13669.000 ms`, `91,219` reported tokens, estimated cost `$0.017`.
+- **OpenAI (`gpt-4o-mini` + `text-embedding-3-small`, `held-out-v2.0.0`, 16 scenarios):** Detection Precision `1.0000`, Recall `1.0000`, FPR `0.0000`, Detection/Recovery Time `n/a (unknown)` (`samples=0`), Root-Cause Top-1 `0.2000` (`2/10`), Retrieval Recall@5 `1.0000` (vs Vector-only `1.0000`), Citation Validity `1.0000` (`228` citations), Substantive Support `1.0000` (`50` items), Unsupported Hypotheses `0.0000` (`0/16`), Latency p50 `7584.000 ms` / p95 `9133.250 ms`, `74,092` reported tokens, estimated cost `$0.014`.

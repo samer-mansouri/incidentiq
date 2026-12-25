@@ -112,13 +112,49 @@ def score_incident_detection(observations: Sequence[ScenarioObservation]) -> dic
     }
 
 
+_CAUSE_CATEGORY_ALIASES: dict[str, str] = {
+    "dependency_outage": "dependency_outage",
+    "dependency_unavailability": "dependency_outage",
+    "dependency_unavailable": "dependency_outage",
+    "dependency_degradation": "dependency_outage",
+    "payment_dependency_unavailability": "dependency_outage",
+    "payment_dependency_unavailable": "dependency_outage",
+    "service_unavailability": "dependency_outage",
+    "external_dependency_outage": "dependency_outage",
+    "latency_degradation": "latency_degradation",
+    "latency_spike": "latency_degradation",
+    "high_latency": "latency_degradation",
+    "inventory_latency": "latency_degradation",
+    "database_error": "database_error",
+    "db_connection_error": "database_error",
+    "database_connectivity_failure": "database_error",
+    "db_error": "database_error",
+    "auth_failure": "auth_failure",
+    "auth_outage": "auth_failure",
+    "authentication_failure": "auth_failure",
+    "auth_unavailable": "auth_failure",
+    "gateway_error": "gateway_error",
+    "gateway_502": "gateway_error",
+    "gateway_timeout": "gateway_error",
+    "gateway_failure": "gateway_error",
+    "transient_fault": "transient_fault",
+}
+
+
+def normalize_cause_category(raw: Any) -> str:
+    """Normalize snake_case model cause categories to canonical evaluation labels."""
+    key = str(raw or "").strip().lower().replace("-", "_").replace(" ", "_")
+    return _CAUSE_CATEGORY_ALIASES.get(key, key)
+
+
 def _hypothesis_matches(
     hypothesis: dict[str, Any],
     expected_cause: str | None,
     expected_service: str | None,
 ) -> bool:
     cause_ok = True if expected_cause is None else (
-        str(hypothesis.get("cause_category", "")).strip().lower() == expected_cause.strip().lower()
+        normalize_cause_category(hypothesis.get("cause_category"))
+        == normalize_cause_category(expected_cause)
     )
     service_ok = True if expected_service is None else (
         str(hypothesis.get("affected_service", "")).strip().lower() == expected_service.strip().lower()

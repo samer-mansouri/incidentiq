@@ -1,8 +1,8 @@
-# IncidentIQ v0.1.0 Release Notes
+# IncidentIQ v1.0.1 Release Notes
 
 ## Overview
 
-IncidentIQ v0.1.0 delivers the end-to-end MVP platform for automated incident detection, evidence-grounded AI investigation, human-in-the-loop review, and reproducible evaluation.
+IncidentIQ v1.0.1 builds on the v1.0.0 platform release with evaluation scorer mapping fixes, persisted OpenAI investigation recovery (`--recover-from`), cause-category alias normalization, and strict `n/a (unknown)` vs `0.0000` distinction across evaluation reports.
 
 ## Key Capabilities
 

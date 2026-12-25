@@ -254,7 +254,9 @@ def run_live_scenario(
     sim_run_id = run_resp["id"]
 
     fault_req = inp.get("fault_request")
+    fault_injected_perf: float | None = None
     if fault_req is not None:
+        fault_injected_perf = time.perf_counter()
         _http_json(
             f"{controller_url.rstrip('/')}/demo/runs/{sim_run_id}/faults",
             method="POST",
@@ -269,6 +271,7 @@ def run_live_scenario(
     )
     incidents = incidents_resp.get("items") or []
     detected_incident = len(incidents) > 0
+    detected_perf = time.perf_counter() if detected_incident else None
 
     ai_resp: dict[str, Any] | None = None
     ai_headers: dict[str, str] = {}
@@ -300,6 +303,21 @@ def run_live_scenario(
     )
     elapsed_ms = round((time.perf_counter() - start) * 1000.0, 3)
 
+    retrieved_docs: list[str] = []
+    for entry in (ai_resp or {}).get("evidence_registry") or []:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("kind") == "knowledge_chunk" and entry.get("source_ref"):
+            ref = str(entry["source_ref"])
+            if ref not in retrieved_docs:
+                retrieved_docs.append(ref)
+
+    detection_time_ms: float | None = None
+    if detected_perf is not None and fault_injected_perf is not None:
+        detection_time_ms = round(max(0.0, (detected_perf - fault_injected_perf) * 1000.0), 3)
+
+    recovery_time_ms: float | None = None
+
     in_tok: int | None = 0 if provider_mode == "fixture" else None
     out_tok: int | None = 0 if provider_mode == "fixture" else None
     emb_tok: int | None = 0 if provider_mode == "fixture" else None
@@ -307,9 +325,12 @@ def run_live_scenario(
     if provider_mode != "fixture" and ai_headers:
         raw_in = ai_headers.get("x-ai-input-tokens")
         raw_out = ai_headers.get("x-ai-output-tokens")
+        raw_emb = ai_headers.get("x-ai-embedding-tokens")
         if raw_in is not None and raw_out is not None and raw_in.isdigit() and raw_out.isdigit():
             in_tok = int(raw_in)
             out_tok = int(raw_out)
+            if raw_emb is not None and raw_emb.isdigit():
+                emb_tok = int(raw_emb)
             token_source = "reported" if emb_tok is not None else "unknown"
 
     gt = case.ground_truth
@@ -323,9 +344,11 @@ def run_live_scenario(
         expected_origin_service=gt.get("expected_origin_service"),
         expected_abstention=bool(gt.get("expected_abstention", False)),
         expected_relevant_doc_ids=tuple(gt.get("expected_relevant_doc_ids") or ()),
-        retrieved_doc_ids=(),
+        retrieved_doc_ids=tuple(retrieved_docs),
         investigation_response=ai_resp,
         latency_ms=elapsed_ms,
+        detection_time_ms=detection_time_ms,
+        recovery_time_ms=recovery_time_ms,
         input_tokens=in_tok,
         output_tokens=out_tok,
         embedding_tokens=emb_tok,

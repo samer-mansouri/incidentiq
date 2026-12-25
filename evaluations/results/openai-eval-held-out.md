@@ -25,14 +25,14 @@
 
 | Metric | Value | Denominator |
 | --- | --- | --- |
-| Root-Cause Top-1 Accuracy | 0.0000 | 10 |
-| Root-Cause Recall@3 | 0.0000 | 10 |
+| Root-Cause Top-1 Accuracy | 0.2000 | 10 |
+| Root-Cause Recall@3 | 0.2000 | 10 |
 | Retrieval Recall@5 | 1.0000 | 14 |
 | Retrieval Precision@5 | 0.4000 | 14 |
 | Retrieval MRR | 0.8393 | 14 |
-| Citation Validity Rate | n/a (unknown) | 0 citations |
-| Substantive Evidence Support Rate | n/a (unknown) | 0 items |
-| Unsupported Hypothesis Rate | n/a (unknown) | 0/0 hypotheses |
+| Citation Validity Rate | 1.0000 | 228 citations |
+| Substantive Evidence Support Rate | 1.0000 | 50 items |
+| Unsupported Hypothesis Rate | 0.0000 | 0/16 hypotheses |
 | Abstention Rate | 0.0000 | 16 scenarios |
 | Expected Abstention Accuracy | 0.0000 | 2 expected |
 

@@ -15,6 +15,7 @@ from evaluations.datasets import EvaluationDataset, load_dataset
 from evaluations.results.exporter import REPO_ROOT, export_evaluation_report
 from evaluations.runner.client import run_live_scenario, run_plumbing_scenario
 from evaluations.runner.ground_truth import BenchmarkGroundTruthReader
+from evaluations.runner.recover import recover_and_score_report
 from evaluations.scorers.metrics import ScenarioObservation, compute_all_metrics
 from evaluations.scorers.retrieval_comparison import (
     CorpusDocument,
@@ -229,20 +230,33 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--ai-engine-url", default="http://127.0.0.1:5000")
     parser.add_argument("--project-id", default="00000000-0000-0000-0000-000000000001")
     parser.add_argument("--persist-db", action="store_true")
+    parser.add_argument(
+        "--recover-from",
+        default=None,
+        help="Recover and re-score persisted investigations from an existing JSON report without LLM calls",
+    )
 
     args = parser.parse_args(argv)
-    report = run_evaluation(
-        dataset_name_or_path=args.dataset,
-        provider_mode=args.provider_mode,
-        mode=args.mode,
-        output_path=args.output,
-        markdown_output_path=args.markdown_output,
-        controller_url=args.controller_url,
-        api_url=args.api_url,
-        ai_engine_url=args.ai_engine_url,
-        project_id=args.project_id,
-        persist_db=args.persist_db,
-    )
+    if args.recover_from:
+        report = recover_and_score_report(
+            args.recover_from,
+            dataset_name_or_path=args.dataset,
+            output_path=args.output,
+            markdown_output_path=args.markdown_output,
+        )
+    else:
+        report = run_evaluation(
+            dataset_name_or_path=args.dataset,
+            provider_mode=args.provider_mode,
+            mode=args.mode,
+            output_path=args.output,
+            markdown_output_path=args.markdown_output,
+            controller_url=args.controller_url,
+            api_url=args.api_url,
+            ai_engine_url=args.ai_engine_url,
+            project_id=args.project_id,
+            persist_db=args.persist_db,
+        )
     print(
         json.dumps(
             {
