@@ -266,8 +266,12 @@ def run_suite(demo_only: bool = False) -> int:
             {},
             headers={**auth_headers, "idempotency-key": idem_key},
         )
-        assert_true(st in (200, 201, 202) and isinstance(inv_resp, dict), f"Trigger investigation failed: {st} {inv_resp}")
-        investigation_id = inv_resp["id"]
+        if st == 409 and isinstance(inv_resp, dict) and inv_resp.get("code") == "ACTIVE_INVESTIGATION_EXISTS":
+            investigation_id = (inv_resp.get("details") or {}).get("active_investigation_id")
+            assert_true(bool(investigation_id), f"Missing active_investigation_id in 409 response: {inv_resp}")
+        else:
+            assert_true(st in (200, 201, 202) and isinstance(inv_resp, dict), f"Trigger investigation failed: {st} {inv_resp}")
+            investigation_id = inv_resp["id"]
 
         inv_detail: dict | None = None
         for _ in range(30):
