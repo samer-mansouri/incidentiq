@@ -152,9 +152,10 @@ export function createServiceServer(options: {
         sendJson(res, 404, { error: 'not_found', path: url.pathname }, traceCtx);
       }
 
+      const sanitizedPath = url.pathname.replace(/\/faults\/[^/]+$/, '/faults/:faultId');
       logger.info('Request completed', traceCtx, {
         method: req.method ?? 'UNKNOWN',
-        path: url.pathname,
+        path: sanitizedPath,
         status_code: res.statusCode,
         duration_ms: Date.now() - startedAt
       });
