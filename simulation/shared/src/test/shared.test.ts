@@ -18,7 +18,9 @@ import {
   sendJson,
   shouldSkipSpanPath,
   type OtlpExportTracesRequest,
-  type Queryable
+  type Queryable,
+  type SimDb,
+  withTransaction
 } from '../index.js';
 
 describe('trace helpers', () => {
@@ -122,6 +124,49 @@ describe('seedSimulationData', () => {
     assert.equal(res.productsSeeded, DEMO_PRODUCTS.length);
     assert.equal(queries.length, DEMO_USERS.length + DEMO_PRODUCTS.length);
     assert.ok(queries.every((q) => q.text.includes('ON CONFLICT') && q.text.includes('simulation.')));
+  });
+});
+
+describe('transactions', () => {
+  function fakeDb(answer: (sql: string) => Error | null) {
+    const queries: string[] = [];
+    const released: unknown[] = [];
+    const db = {
+      async connect() {
+        return {
+          async query(sql: string) {
+            queries.push(sql);
+            const failure = answer(sql);
+            if (failure) throw failure;
+            return { rows: [] };
+          },
+          release(err?: unknown) {
+            released.push(err);
+          }
+        };
+      }
+    } as unknown as SimDb;
+    return { db, queries, released };
+  }
+
+  it('returns a healthy connection to the pool after an ordinary query error', async () => {
+    const { db, queries, released } = fakeDb((sql) => (sql === 'X' ? new Error('syntax') : null));
+    await assert.rejects(withTransaction(db, (c) => c.query('X')), /syntax/);
+    assert.deepEqual(queries, ['BEGIN', 'X', 'ROLLBACK']);
+    assert.deepEqual(released, [undefined]);
+  });
+
+  it('discards a connection that stopped answering, without waiting for a rollback', async () => {
+    const { db, queries, released } = fakeDb((sql) => (sql === 'X' ? new Error('Query read timeout') : null));
+    await assert.rejects(withTransaction(db, (c) => c.query('X')), /Query read timeout/);
+    assert.deepEqual(queries, ['BEGIN', 'X']);
+    assert.ok(released[0] instanceof Error);
+  });
+
+  it('discards a connection whose rollback fails', async () => {
+    const { db, released } = fakeDb((sql) => (sql === 'BEGIN' ? null : new Error('terminated')));
+    await assert.rejects(withTransaction(db, (c) => c.query('X')), /terminated/);
+    assert.ok(released[0] instanceof Error);
   });
 });
 
