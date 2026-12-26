@@ -16,6 +16,7 @@ import {
   type InvestigationRecord,
   type QueryResultLike,
   type TelemetryEventRecord,
+  evaluateErrorRateWindow,
 } from '../src/detection';
 
 interface StoredEvidence {
@@ -536,6 +537,20 @@ describe('Deterministic Anomaly Detection & Incident Dispatch (T02/T03)', () => 
     repo = new DetectionRepository(db);
     service = new DetectionService(repo);
     handler = new InvestigationHandler(repo);
+  });
+
+  it('counts a request once although it logs both its failure and its completion', () => {
+    const line = (span: string, n: number, status: number) => ({
+      ...makeHttpEvents({ projectId, service: 'orders', windowStartIso: w0.windowStartIso, total: 1, errors: 0 })[0]!,
+      event_id: `${span}-${n}`,
+      span_id: span,
+      attributes: { status_code: status, duration_ms: 40 },
+    });
+    const events = Array.from({ length: 40 }, (_, i) => (i < 4 ? [line(`s${i}`, 0, 503), line(`s${i}`, 1, 503)] : [line(`s${i}`, 0, 200)])).flat();
+    const window = evaluateErrorRateWindow({
+      projectId, environment: 'simulation', serviceSlug: 'orders', ...w0, events, previousWindow: null,
+    });
+    expect(window.metrics).toMatchObject({ request_count: 40, error_count: 4, error_ratio: 0.1, p95_latency_ms: 40 });
   });
 
   it('T02: healthy baseline creates no incident', async () => {

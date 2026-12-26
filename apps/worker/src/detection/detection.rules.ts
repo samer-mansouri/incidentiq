@@ -200,12 +200,20 @@ export function evaluateErrorRateWindow(params: {
   events: TelemetryEventRecord[];
   previousWindow: DetectorWindowRecord | null;
 }): DetectorWindowRecord {
-  const requestEvents = params.events.filter(isCompletedRequestEvent);
-  const requestCount = requestEvents.length;
-  const errorCount = requestEvents.filter(is5xxErrorEvent).length;
-  const latencies = requestEvents
-    .map((e) => extractLatencyMs(e.attributes))
-    .filter((v): v is number => v !== null);
+  // One request can log several lines with a status, for example its cause and then its completion.
+  const requests = new Map<string, { failed: boolean; latencyMs: number | null }>();
+  for (const event of params.events.filter(isCompletedRequestEvent)) {
+    const key = event.span_id ?? event.event_id;
+    const known = requests.get(key);
+    const latencyMs = extractLatencyMs(event.attributes);
+    requests.set(key, {
+      failed: is5xxErrorEvent(event) || (known?.failed ?? false),
+      latencyMs: latencyMs === null ? (known?.latencyMs ?? null) : Math.max(latencyMs, known?.latencyMs ?? 0),
+    });
+  }
+  const requestCount = requests.size;
+  const errorCount = [...requests.values()].filter((r) => r.failed).length;
+  const latencies = [...requests.values()].map((r) => r.latencyMs).filter((v): v is number => v !== null);
 
   const errorRatio = requestCount > 0 ? Number((errorCount / requestCount).toFixed(6)) : null;
   const p95LatencyMs = computeP95(latencies);

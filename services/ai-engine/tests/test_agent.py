@@ -169,6 +169,18 @@ def test_changes_count_only_before_the_incident_and_on_an_involved_service() -> 
     assert top(*failing, change("web", "2026-05-01T09:55:00Z")) == ("order", "dependency_outage")
 
 
+def test_a_changed_setting_leads_only_when_it_fits_the_observed_mechanism() -> None:
+    exhausted = [stat("inventory", 50, 30, 30), log("inventory", "Database connection pool exhausted: acquire timeout", dependency="database")]
+
+    def setting(key: str) -> dict[str, Any]:
+        record = change("inventory", "2026-05-01T09:55:00Z")
+        record["data"] = {**record["data"], "kind": "config_change", "config_changes": [{"key": key, "before": "10", "after": "2"}]}
+        return record
+
+    assert top(*exhausted, setting("DB_POOL_SIZE")) == ("inventory", "config_regression")
+    assert top(*exhausted, setting("LOG_LEVEL")) == ("inventory", "pool_contention")
+
+
 def test_agent_plans_calls_tools_and_reports_every_stage() -> None:
     chat = Chat(
         {"objectives": ["Separate payment from order"], "tool_calls": [{"tool": "search_traces", "args": {"service": "sim-payment", "shell": "rm"}}, {"tool": "drop_table", "args": {}}]},

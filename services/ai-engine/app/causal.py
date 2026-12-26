@@ -40,6 +40,17 @@ _LOG_RULES: list[tuple[str, float, re.Pattern[str]]] = [
     ("auth_failure", 1.0, re.compile(r"invalid (token|credential|signature)|token expired|unauthori[sz]ed", re.I)),
 ]
 _REFUSED = re.compile(r"refused|unavailable|unreachable|ECONNREFUSED|ENOTFOUND|ECONNRESET|connection.{0,20}(fail|lost|terminat)|\b08[0-9A-Z]{3}\b|\b57P0[1-3]\b", re.I)
+# What a changed setting can break. A match links a configuration change to the mechanism that the telemetry shows.
+_SETTING_EFFECTS: list[tuple[re.Pattern[str], set[str]]] = [
+    (re.compile(r"pool|max_?(conn|client)", re.I), {"pool_contention"}),
+    (re.compile(r"retr(y|ies)|backoff", re.I), {"retry_storm"}),
+    (re.compile(r"timeout|deadline", re.I), {"dependency_outage", "transient_error_rate", "latency_degradation", "slow_query"}),
+    (re.compile(r"cache|redis", re.I), {"cache_failure"}),
+    (re.compile(r"mem(ory)?_|_mem|heap", re.I), {"memory_pressure"}),
+    (re.compile(r"cpu|worker|thread|concurren", re.I), {"cpu_pressure", "latency_degradation"}),
+    (re.compile(r"database_url|(db|pg|postgres)_?(host|port|user|url|name)", re.I), {"database_connectivity"}),
+    (re.compile(r"secret|token|credential|api_?key", re.I), {"auth_failure"}),
+]
 _CHANGE_WINDOW = dt.timedelta(minutes=30)
 
 
@@ -252,6 +263,16 @@ def analyse(facts: Facts) -> dict[str, Any]:
             f"{service} changed to {change.get('revision')} {minutes} min before the incident; this is timing, not proof",
             change["id"],
         )
+        for setting in change.get("config_changes") or [] if configured else []:
+            key = str(setting.get("key") or "")
+            effects = {c for pattern, found in _SETTING_EFFECTS if pattern.search(key) for c in found}
+            shown = max((c for (s, category), c in candidates.items() if s == service and category in effects), key=lambda c: c.score, default=None)
+            if shown:
+                # The mechanism is still visible as its own candidate; the change explains why it appeared.
+                candidate(str(service), "config_regression").add(
+                    shown.score, f"{key[:80]} was changed, which fits the observed {shown.category.replace('_', ' ')}", *shown.evidence[:3]
+                )
+                break
 
     ranked = sorted(candidates.values(), key=lambda c: (-c.score, c.service, c.category))
     return {
