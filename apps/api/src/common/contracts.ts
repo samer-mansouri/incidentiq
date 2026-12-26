@@ -45,7 +45,7 @@ function findContractsDir(): string {
   throw new Error('Could not locate packages/contracts directory');
 }
 
-const contractsDir = findContractsDir();
+export const contractsDir = findContractsDir();
 
 const stateMachinePath = path.join(
   contractsDir,
