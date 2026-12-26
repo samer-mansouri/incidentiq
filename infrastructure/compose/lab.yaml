@@ -29,7 +29,7 @@ services:
       sim-gateway:
         condition: service_healthy
     volumes:
-      - ../lab/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./infrastructure/lab/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - incidentiq_nginx_logs:/var/log/nginx
     ports:
       - "127.0.0.1:${LAB_NGINX_PORT:-4180}:8080"
@@ -46,7 +46,7 @@ services:
 
   lab-linux:
     build:
-      context: ../..
+      context: .
       dockerfile: infrastructure/lab/images/Dockerfile.linux
     container_name: incidentiq-lab-linux
     profiles: ["lab"]

@@ -33,8 +33,8 @@ services:
       - "--storage.tsdb.retention.size=512MB"
       - "--web.enable-lifecycle"
     volumes:
-      - ../observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ../observability/generated:/etc/prometheus/generated:ro
+      - ./infrastructure/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infrastructure/observability/generated:/etc/prometheus/generated:ro
       - incidentiq_promdata:/prometheus
     ports:
       - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
@@ -63,7 +63,7 @@ services:
     command:
       - "-config.file=/etc/loki/loki.yaml"
     volumes:
-      - ../observability/loki.yaml:/etc/loki/loki.yaml:ro
+      - ./infrastructure/observability/loki.yaml:/etc/loki/loki.yaml:ro
       - incidentiq_lokidata:/loki
     ports:
       - "127.0.0.1:${LOKI_PORT:-3100}:3100"
@@ -87,7 +87,7 @@ services:
     command:
       - "-config.file=/etc/tempo/tempo.yaml"
     volumes:
-      - ../observability/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - ./infrastructure/observability/tempo.yaml:/etc/tempo/tempo.yaml:ro
       - incidentiq_tempodata:/var/tempo
     ports:
       - "127.0.0.1:${TEMPO_PORT:-3200}:3200"
@@ -210,7 +210,7 @@ services:
 
   infra-collector:
     build:
-      context: ../..
+      context: .
       dockerfile: services/infra-collector/Dockerfile
     container_name: incidentiq-infra-collector
     profiles: ["observability"]
@@ -267,8 +267,8 @@ services:
       - "--config=/etc/otelcol-contrib/config.yaml"
       - "--config=/etc/otelcol-contrib/observability.yaml"
     volumes:
-      - ../otel/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
-      - ../otel/otel-collector-observability.yaml:/etc/otelcol-contrib/observability.yaml:ro
+      - ./infrastructure/otel/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - ./infrastructure/otel/otel-collector-observability.yaml:/etc/otelcol-contrib/observability.yaml:ro
     depends_on:
       loki:
         condition: service_started
@@ -283,7 +283,7 @@ services:
     profiles: ["lab"]
     command: ["-host=0.0.0.0", "-config=/config/proxies.json"]
     volumes:
-      - ../lab/toxiproxy/proxies.json:/config/proxies.json:ro
+      - ./infrastructure/lab/toxiproxy/proxies.json:/config/proxies.json:ro
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
