@@ -319,7 +319,6 @@ class RunnerConfig:
     manifest_path: Path = DEFAULT_MANIFEST_PATH
     paid_lock_path: Path = DEFAULT_PAID_LOCK_PATH
     max_concurrent_engine_calls: int = MAX_CONCURRENT_ENGINE_CALLS
-    operator_token: str = ""
     sim_controller_jwt_secret: str = ""
     sim_controller_token: str = ""
     compose_project: str = ""
@@ -552,26 +551,35 @@ def _execute_strategy(
     }
 
 
-def _default_poll_incidents(
-    api_url: str,
+def _poll_incidents(
+    db: SqlExecutor,
     project_id: str,
-    operator_token: str,
+    since: datetime,
     timeout_seconds: float,
-    http_fn: Callable[..., tuple[int, dict[str, Any]]] = default_http_request,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> list[dict[str, Any]]:
-    deadline = time.monotonic() + timeout_seconds
-    headers = {"Authorization": f"Bearer {operator_token}"} if operator_token else {}
-    while time.monotonic() < deadline:
-        st, body = http_fn(
-            f"{api_url.rstrip('/')}/api/v1/projects/{project_id}/incidents",
-            method="GET",
-            headers=headers,
-            timeout_seconds=10.0,
+    """Incidents that the detector opened for this case, oldest first. A failed query stops the run."""
+
+    def read() -> list[dict[str, Any]]:
+        return db.query(
+            """
+            SELECT i.id::text AS id, i.affected_services, min(a.created_at)::text AS detected_at
+            FROM platform.incidents i
+            JOIN platform.incident_alerts ia ON ia.project_id = i.project_id AND ia.incident_id = i.id
+            JOIN platform.alerts a ON a.project_id = ia.project_id AND a.id = ia.alert_id
+            WHERE i.project_id = %s AND i.origin = 'detector' AND a.created_at >= %s
+            GROUP BY i.id
+            ORDER BY min(a.created_at)
+            """,
+            (project_id, _to_iso(since)),
         )
-        found = [i for i in body.get("items") or [] if i.get("state") != "RESOLVED"] if st == 200 else []
-        if found:
-            return found
+
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        if read():
+            # Alerts of the last window may still join or open an incident.
+            sleep_fn(5.0)
+            return read()
         sleep_fn(2.0)
     return []
 
@@ -754,25 +762,15 @@ def run_matched_eval(
             if poll_incidents_fn is not None:
                 incidents = poll_incidents_fn(project.project_id)
             else:
-                incidents = _default_poll_incidents(
-                    cfg.api_url,
-                    project.project_id,
-                    cfg.operator_token,
-                    cfg.detector_wait_seconds,
-                    sleep_fn=sleep_fn,
-                )
+                incidents = _poll_incidents(db, project.project_id, window_start, cfg.detector_wait_seconds, sleep_fn)
 
-            incidents = sorted(
-                (i for i in incidents if (_parse_iso(i.get("opened_at")) or window_start) >= window_start - timedelta(seconds=30)),
-                key=lambda i: str(i.get("opened_at") or ""),
-            )
             detected = len(incidents) > 0
             incident_count = len(incidents)
             detection_latency_ms: float | None = None
             if detected:
                 incident_id = str(incidents[0]["id"])
                 manual_incident = False
-                opened_dt = _parse_iso(incidents[0].get("opened_at"))
+                opened_dt = _parse_iso(incidents[0].get("detected_at"))
                 if opened_dt is not None:
                     detection_latency_ms = round(
                         max(0.0, (opened_dt - fault_started_at).total_seconds() * 1000.0), 3

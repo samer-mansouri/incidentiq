@@ -71,8 +71,8 @@ python -m evaluations.matched freeze
 python -m evaluations.matched score \
   --results evaluations/results/matched/dev-fixture.jsonl \
   --dataset dev \
-  --out evaluations/results/matched/dev-fixture-summary.json \
-  --md evaluations/results/matched/dev-fixture-summary.md
+  --out evaluations/results/matched/dev-fixture.summary.json \
+  --md evaluations/results/matched/dev-fixture.summary.md
 ```
 
 ## Environment Variables
@@ -92,10 +92,17 @@ All endpoints and credentials come from environment variables (never hard-coded)
 | `SIM_CONTROLLER_TOKEN` | Optional pre-signed demo-operator bearer token |
 | `EVAL_SOURCE_PROJECT_ID` | Template project UUID whose services and active knowledge are cloned per case |
 | `EVAL_INGESTION_KEY_FILE` | File updated atomically with the active case project's ingestion key |
+| `EVAL_METRICS_DIR` | Directory with the Prometheus target files; their project label follows the current case |
+| `EVAL_SOURCE_KEYS_FILE` | File the infrastructure collector reads its source keys from |
+| `QDRANT_URL`, `EVAL_QDRANT_COLLECTION` | Vector store and collection that hold the template project's knowledge; its vectors are copied to each case |
 | `EVAL_COMPOSE_PROJECT` | Required compose project label checked before every `docker` action |
 | `EVAL_CONTAINER_MAP` | JSON object mapping `sim-*` service names to container names |
 | `EVAL_SERVICE_FAULT_URLS` | Optional JSON object mapping short service names to `/internal/fault` URLs |
 | `TOXIPROXY_URL` | Toxiproxy HTTP API URL (for `order_payment` network fault cases) |
+
+## Reviewed History
+
+`datasets/matched/history.json` holds 14 past incidents, all taken from the dev split and written before any run. Every case project receives them, and only the `agent_memory` strategy can read them. A dev case never receives its own entry. The history covers the same kinds of failure as the evaluated cases, so `agent_memory` measures the benefit of having seen that kind of failure before. The other strategies measure diagnosis without it.
 
 ## Freeze, Budget, and Resume Guarantees
 
