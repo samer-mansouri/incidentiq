@@ -151,7 +151,7 @@ export function RunPanel({
 
   const steps = useResource<InvestigationStep[]>(
     `steps:${run.id}:${run.status}`,
-    () => apiClient.getInvestigationSteps(run.id).catch(() => []),
+    () => apiClient.getInvestigationSteps(run.id),
     { pollMs: active ? 2000 : null }
   );
   const stepItems = steps.data ?? [];
@@ -267,6 +267,11 @@ export function RunPanel({
             { label: "Evidence to", value: <Time value={run.input_window?.end} /> },
           ]}
         />
+        {steps.error && (
+          <Notice tone="warning" title="Step history could not be loaded">
+            The result below is complete. Reload the page to try the history again.
+          </Notice>
+        )}
         {stepItems.length > 0 && (
           <details className="rounded border border-line bg-sunken/40 px-3 py-2" open={active}>
             <summary className="text-xs font-semibold text-ink">

@@ -22,8 +22,8 @@ export function TraceDrawer({
   onClose: () => void;
 }) {
   const trace = useResource(`${projectId}:${traceId}`, async () => {
-    const spansRes = await apiClient.getTraceSpans(projectId, traceId).catch(() => null);
-    if (spansRes && spansRes.spans.length > 0) {
+    const spansRes = await apiClient.getTraceSpans(projectId, traceId);
+    if (spansRes.spans.length > 0) {
       return { mode: "spans" as const, spans: spansRes.spans };
     }
     const logTrace = await apiClient.getTrace(projectId, traceId);
