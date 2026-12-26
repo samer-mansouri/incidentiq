@@ -13,6 +13,7 @@ investigation, whose reported cost is printed.
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import re
@@ -22,6 +23,7 @@ import tempfile
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -85,6 +87,33 @@ class Demo:
             if value or time.monotonic() > deadline:
                 return value
             time.sleep(every)
+
+    def traffic(self, request: Callable[[], int], per_second: float, seconds: float) -> str:
+        """Sends requests until the demonstration ends, and says what was sent in the first seconds."""
+        stop, lock, answers = threading.Event(), threading.Lock(), []
+
+        def one() -> None:
+            try:
+                code = request()
+            except OSError:
+                code = 0
+            with lock:
+                answers.append(code)
+
+        def send() -> None:
+            # Requests overlap, as they do from real users: a slow answer must not reduce the load.
+            with ThreadPoolExecutor(max_workers=16) as pool:
+                while not stop.wait(1 / per_second):
+                    pool.submit(one)
+
+        thread = threading.Thread(target=send, daemon=True)
+        thread.start()
+        self.cleanup.append(lambda: (stop.set(), thread.join(30)))
+        time.sleep(seconds)
+        with lock:
+            good = sum(200 <= c < 300 for c in answers)
+            self.need(answers and good >= 0.95 * len(answers), f"only {good} of {len(answers)} requests succeeded before the fault")
+            return f"{len(answers)} requests in {seconds:.0f} seconds before the fault, {good} succeeded"
 
     # -- the shared path from telemetry to report --------------------------------
     def investigate(self, project: str, before: set[str], services: set[str], expected: tuple[str, set[str]], clear: Callable[[], str]) -> None:
@@ -205,8 +234,8 @@ class Demo:
         self.need(status == 201, f"the traffic run was refused: {status} {run}")
         run_url = f"{self.controller}/demo/runs/{run['id']}"
         self.cleanup.append(lambda: http_json("POST", f"{run_url}/stop", {}, headers=operator))
-        time.sleep(45)
-        self.ok("4 requests per second for 45 seconds before the fault")
+        turn = itertools.count()
+        self.ok(self.traffic(lambda: checkout() if next(turn) % 2 else http_request("GET", f"{self.gateway}/products", timeout=20)[0], 4, 45))
 
         revision = f"1.8.{int(time.time()) % 1000}"
         if release:
@@ -284,19 +313,7 @@ class Demo:
         codes = [purchase() for _ in range(3)]
         self.need(all(c < 300 for c in codes), f"purchases returned {codes}")
         self.ok("3 of 3 purchases succeeded")
-        stop = threading.Event()
-
-        def traffic() -> None:
-            while not stop.wait(0.25):
-                try:
-                    purchase()
-                except OSError:
-                    pass
-
-        threading.Thread(target=traffic, daemon=True).start()
-        self.cleanup.append(stop.set)
-        time.sleep(45)
-        self.ok("4 purchases per second for 45 seconds before the fault")
+        self.ok(self.traffic(purchase, 4, 45))
         switch.touch()
         time.sleep(2)
         codes = [purchase() for _ in range(5)]
