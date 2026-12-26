@@ -31,7 +31,8 @@ echo "3/4 Rolling back '${RELEASE}' to revision 1..."
 "${H[@]}" rollback "$RELEASE" 1 --wait --timeout 90s
 
 echo "4/4 Reading Helm release history..."
-HISTORY_JSON="$("${H[@]}" history "$RELEASE" -o json)"
+# `helm history` does not repeat the release name, so it is added here.
+HISTORY_JSON="$("${H[@]}" history "$RELEASE" -o json | jq --arg name "$RELEASE" --arg ns "$NAMESPACE" 'map(. + {name: $name, namespace: $ns})')"
 printf '%s\n' "$HISTORY_JSON"
 
 if [ -n "${COLLECTOR_INBOUND_TOKEN:-}" ]; then

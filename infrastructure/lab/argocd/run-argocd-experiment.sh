@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Runs an Argo CD lab experiment against an in-cluster git:// repository in namespace lab-argocd:
-#   1. Starts an in-cluster alpine/git:v2.47.2 daemon serving /srv/git/lab-repo.git
+#   1. Starts an in-cluster git daemon serving /srv/git/lab-repo.git
 #   2. Creates the Application and triggers a healthy sync
 #   3. Applies live drift (ConfigMap edit) and observes OutOfSync
 #   4. Commits an invalid manifest (triggers failed sync) and reverts (recovery)
@@ -55,11 +55,13 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: git-daemon
-          image: alpine/git:v2.47.2
+          # This image has a complete git. alpine/git comes without `git daemon`.
+          image: quay.io/argoproj/argocd:v2.13.3
           command:
             - sh
             - -ec
             - |
+              export HOME=/srv/git
               mkdir -p /srv/git/work/app
               cat > /srv/git/work/app/configmap.yaml <<'YAML'
               apiVersion: v1
@@ -84,6 +86,9 @@ spec:
           ports:
             - name: git
               containerPort: 9418
+          volumeMounts:
+            - name: repositories
+              mountPath: /srv/git
           resources:
             requests:
               cpu: 25m
@@ -93,6 +98,9 @@ spec:
               memory: 64Mi
           securityContext:
             allowPrivilegeEscalation: false
+      volumes:
+        - name: repositories
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
@@ -128,6 +136,7 @@ post_app_status
 
 echo "4/5 Pushing invalid manifest commit into lab-repo.git to induce failed sync..."
 "${K[@]}" -n lab-argocd exec deploy/lab-git -- sh -ec '
+  export HOME=/srv/git
   cd /srv/git/work
   cat > app/configmap.yaml <<YAML
 apiVersion: v1
@@ -153,6 +162,7 @@ post_app_status
 
 echo "5/5 Reverting invalid commit and recovering..."
 "${K[@]}" -n lab-argocd exec deploy/lab-git -- sh -ec '
+  export HOME=/srv/git
   cd /srv/git/work
   git revert --no-edit HEAD
   git clone --bare /srv/git/work /srv/git/lab-repo-ok.git

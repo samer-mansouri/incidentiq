@@ -4,9 +4,9 @@ set -euo pipefail
 # Unified CLI for the optional IncidentIQ observability profile and infrastructure lab.
 # Usage: infrastructure/lab/lab.sh <preflight|up|run|verify|down> <profile|experiment>
 #
-# Profiles:    observability | lab | k8s | helm | argocd | terraform | ansible
+# Profiles:    observability | lab | control-plane | k8s | helm | argocd | terraform | ansible
 # Experiments: k8s-bad-image | k8s-bad-readiness | k8s-crashloop | k8s-oom |
-#              helm | argocd | terraform | terraform-fail | ansible | ansible-fail |
+#              control-plane | control-plane-argocd | helm | argocd | terraform | terraform-fail | ansible | ansible-fail |
 #              nginx | linux | pg-slow-query | pg-lock | pg-deadlock | redis-outage |
 #              toxiproxy-latency | toxiproxy-timeout | toxiproxy-limit-data | toxiproxy-slow-close
 #
@@ -127,6 +127,11 @@ preflight() {
       check_tool kind "kind version" || missing=1
       check_tool kubectl "kubectl version --client" || missing=1
       ;;
+    control-plane)
+      check_tool kubectl "kubectl version --client" || missing=1
+      check_tool helm "helm version --short" || missing=1
+      check_tool openssl "openssl version" || missing=1
+      ;;
     helm)
       check_tool kind "kind version" || missing=1
       check_tool kubectl "kubectl version --client" || missing=1
@@ -203,6 +208,9 @@ up_profile() {
       kubectl --kubeconfig "$LAB_KUBECONFIG" apply -f "${SCRIPT_DIR}/kubernetes/workloads.yaml"
       "${SCRIPT_DIR}/kubernetes/mint-collector-creds.sh"
       ;;
+    control-plane)
+      "${SCRIPT_DIR}/kubernetes/control-plane.sh" up
+      ;;
     argocd)
       ensure_kind_cluster
       "${SCRIPT_DIR}/argocd/install.sh"
@@ -228,6 +236,8 @@ run_experiment() {
     k8s-oom)             "${SCRIPT_DIR}/kubernetes/run-k8s-experiment.sh" apply oom ;;
     k8s-observe)         "${SCRIPT_DIR}/kubernetes/run-k8s-experiment.sh" observe bad-readiness ;;
     k8s-restore)         "${SCRIPT_DIR}/kubernetes/run-k8s-experiment.sh" restore bad-readiness ;;
+    control-plane)       "${SCRIPT_DIR}/kubernetes/control-plane.sh" run ;;
+    control-plane-argocd) "${SCRIPT_DIR}/kubernetes/control-plane.sh" argocd ;;
     helm)                "${SCRIPT_DIR}/helm/run-helm-experiment.sh" ;;
     argocd)              "${SCRIPT_DIR}/argocd/run-argocd-experiment.sh" ;;
     terraform)           "${SCRIPT_DIR}/terraform/run-terraform-experiment.sh" apply ;;
@@ -301,6 +311,9 @@ down_profile() {
       fi
       docker network rm incidentiq-lab-kind >/dev/null 2>&1 || true
       rm -rf "${STATE_DIR}/kubeconfig" "${STATE_DIR}/k8s" "${STATE_DIR}/argocd"
+      ;;
+    control-plane)
+      "${SCRIPT_DIR}/kubernetes/control-plane.sh" down
       ;;
     terraform)
       "${SCRIPT_DIR}/terraform/run-terraform-experiment.sh" destroy

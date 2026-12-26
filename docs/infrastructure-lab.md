@@ -28,7 +28,7 @@ This guide describes the optional observability stack (`infrastructure/compose/o
 | Reference app runtime | `node:22.12.0-alpine` |
 | kind node | `kindest/node:v1.32.0` |
 | Argo CD core | `v2.13.3` |
-| In-cluster Git daemon | `alpine/git:v2.47.2` |
+| Git daemon for Argo CD | the git inside the Argo CD image |
 | Terraform Docker provider | `kreuzwerker/docker` `3.0.2` (Terraform `>= 1.9.0, < 2.0.0`) |
 | Ansible collections | `community.docker` (e.g. `3.13.0`), `ansible.posix` (e.g. `1.6.2`) |
 
@@ -65,7 +65,8 @@ Configured container limits total `1344m` (under 1.4 GB). `otel-collector` keeps
 ### `k8s`, `helm`, `argocd`, `terraform`, `ansible`
 
 - `k8s` / `helm`: Single-node kind cluster `incidentiq-lab` (API server bound to `127.0.0.1:64430`), namespaces `lab` and `lab-argocd`, read-only `ServiceAccount` + `Role` (`get`/`list`/`watch` on `pods`, `events`, `deployments`, `replicasets`), and the `storefront` + `ledger` reference workload (`infrastructure/lab/images/Dockerfile.reference-app`).
-- `argocd`: Headless Argo CD core (`v2.13.3`) restricted by `AppProject/incidentiq-lab` strictly to namespace `lab-argocd`, syncing from an in-cluster `git://` daemon (`alpine/git:v2.47.2`).
+- `control-plane`: The real etcd, API server, scheduler and controller manager of Kubernetes 1.32 as unprivileged containers without a node (API server on `127.0.0.1:64431`). Use it when kind cannot start, for example because the host has no inotify instances left. `run control-plane` produces an unschedulable deployment, a rollout past its deadline, a quota rejection, a failed Helm upgrade and a Helm rollback. `run control-plane-argocd` adds Argo CD's own controller and produces drift, a rejected sync and a recovery. No container is ever started by this cluster, so image pull errors, failing probes, crash loops and OOM kills need `k8s`.
+- `argocd`: Headless Argo CD core (`v2.13.3`) restricted by `AppProject/incidentiq-lab` strictly to namespace `lab-argocd`, syncing from an in-cluster `git://` daemon.
 - `terraform`: Creates and destroys one `incidentiq.lab=true` Docker network and container using pinned `kreuzwerker/docker` `3.0.2`. State lives in git-ignored `infrastructure/lab/state/terraform/` and is never posted to the collector.
 - `ansible`: Manages one disposable Debian container (`incidentiq-lab-ansible`) via `community.docker.docker` (no SSH daemon) and posts `ansible.posix.json` callback output to `/v1/ansible`.
 
@@ -122,8 +123,12 @@ The collector ignores containers with the label `incidentiq.monitored=false`. Th
 ./infrastructure/lab/lab.sh up lab
 ./infrastructure/lab/lab.sh verify lab
 
-./infrastructure/lab/lab.sh up k8s
+./infrastructure/lab/lab.sh up k8s                 # needs free inotify instances, see preflight
 ./infrastructure/lab/lab.sh verify k8s
+
+./infrastructure/lab/lab.sh up control-plane       # Kubernetes without a node
+./infrastructure/lab/lab.sh run control-plane
+./infrastructure/lab/lab.sh run control-plane-argocd
 
 # Run experiments
 ./infrastructure/lab/lab.sh run k8s-bad-image      # or k8s-bad-readiness | k8s-crashloop | k8s-oom
@@ -154,13 +159,14 @@ Each `down` target stops/removes only its own labelled containers, the named `in
 ./infrastructure/lab/lab.sh down lab
 ./infrastructure/lab/lab.sh down observability
 ./infrastructure/lab/lab.sh down k8s
+./infrastructure/lab/lab.sh down control-plane
 ./infrastructure/lab/lab.sh down terraform
 ./infrastructure/lab/lab.sh down ansible
 ```
 
 ## What Is Genuine vs Out of Scope
 
-- **Genuine**: Real Prometheus/Loki/Tempo/cAdvisor/exporters scraping with `iq_project` label isolation; real `docker-socket-proxy` read-only filtering; real single-node kind cluster running Deployments, probes, OOMKill (exit 137), `CrashLoopBackOff`, `ErrImagePull`, Helm upgrade failure and rollback, Argo CD core drift/failed sync/recovery, Terraform Docker provider plans/applies/failures, Ansible `community.docker` playbook runs including `no_log: true`, Nginx JSON access and `connect() failed` error logs, PostgreSQL lock waits/slow query/SQLSTATE `40P01` deadlock in the `simulation` schema, separate Redis outage, and Toxiproxy `latency`/`timeout`/`limit_data`/`slow_close` toxics.
+- **Genuine**: Real Prometheus/Loki/Tempo/cAdvisor/exporters scraping with `iq_project` label isolation; real `docker-socket-proxy` read-only filtering; a real Kubernetes control plane with scheduling, rollout and quota failures, Helm upgrade failure and rollback, Argo CD drift, rejected sync and recovery; a kind cluster for probes, OOM kills, `CrashLoopBackOff` and `ErrImagePull`; Terraform Docker provider plans/applies/failures, Ansible `community.docker` playbook runs including `no_log: true`, Nginx JSON access and `connect() failed` error logs, PostgreSQL lock waits/slow query/SQLSTATE `40P01` deadlock in the `simulation` schema, separate Redis outage, and Toxiproxy `latency`/`timeout`/`limit_data`/`slow_close` toxics.
 - **Simulated or limited**:
   - `incidentiq-lab-linux` uses a small bash supervisor writing journald-shaped JSON lines; it is **not** `systemd` or `journald`.
   - Toxiproxy does **not** simulate packet loss; only `latency`, `limit_data`, `timeout`, and `slow_close` are configured.
@@ -170,11 +176,13 @@ Each `down` target stops/removes only its own labelled containers, the named `in
 
 ## Measured Resource Usage
 
-*(Not yet measured. Record observed RSS/CPU per profile on the target host after running.)*
+Working memory reported by `docker stats` on a host with 32 GB of memory. One reading per profile after its experiments, not a peak.
 
-| Profile | Peak Host RAM (MiB) | Idle Host RAM (MiB) | Notes |
-|---|---:|---:|---|
-| `observability` | *(pending)* | *(pending)* | |
-| `lab` | *(pending)* | *(pending)* | |
-| `k8s` | *(pending)* | *(pending)* | |
-| `argocd` | *(pending)* | *(pending)* | |
+| Profile | Containers | Memory in use (MiB) | Sum of limits (MiB) |
+|---|---:|---:|---:|
+| `lab` | 4 | 23 | 256 |
+| `control-plane` | 4 | 552 | 1408 |
+| `control-plane-argocd` (in addition) | 4 | 154 | 1024 |
+| `k8s`, `helm`, `argocd` with kind | | not measured | |
+
+The kind profiles were not run on that host: its 128 inotify instances per user were all taken by other software, and kind's node stops with "too many open files". Their manifests are checked, but image pull errors, failing probes, crash loops and OOM kills are therefore unverified.
