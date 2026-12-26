@@ -57,6 +57,10 @@ function labelsMatchFilter(
   labels: Record<string, unknown>,
   filter?: Record<string, string>,
 ): boolean {
+  // The monitoring stack shares the Compose project of what it watches, but it is not part of the application.
+  if (labels['incidentiq.monitored'] === 'false') {
+    return false;
+  }
   if (!filter || Object.keys(filter).length === 0) {
     return true;
   }

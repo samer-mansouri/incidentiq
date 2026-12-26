@@ -99,6 +99,10 @@ Configured container limits total `1344m` (under 1.4 GB). `otel-collector` keeps
    ansible-galaxy collection install community.docker:==3.13.0 ansible.posix:==1.6.2
    ```
 
+## Containers That Are Not Monitored
+
+The collector ignores containers with the label `incidentiq.monitored=false`. The observability containers carry it, so that a busy Prometheus does not open an incident in the project it observes. Watch those containers with `docker stats` instead.
+
 ## Commands
 
 ```bash

@@ -189,6 +189,8 @@ describe('infra-collector adapters and contract validation', () => {
       time: 1766724728,
     });
 
+    assert.equal(normalizeDocker(makeEvt('prometheus', { 'incidentiq.monitored': 'false' }), mapCtx).length, 0);
+
     // 1. SERVICE_MAP beats compose and k8s labels
     const mapped = normalizeDocker(
       makeEvt('billing-worker-1', {
