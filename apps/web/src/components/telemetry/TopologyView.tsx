@@ -10,6 +10,8 @@ import { Facts, Panel } from "@/components/ui/Panel";
 import { Table, Td, Th } from "@/components/ui/Table";
 import { cx } from "@/components/ui/cx";
 
+/** Height of the free lane that a link takes when it passes a column. */
+const LANE = 16;
 const NODE = { width: 172, height: 68, gapX: 100, gapY: 28, pad: 20 };
 
 function computeRanks(topology: Topology): Map<string, number> {
@@ -43,21 +45,29 @@ function edgeTone(edge: TopologyEdge): { stroke: string; marker: string; label: 
   if (share > 0) {
     return { stroke: "var(--chart-warning)", marker: "warn", label: `~ ${formatPercent(share, 0)}`, severity: "warn" };
   }
-  return { stroke: "rgb(var(--ink-2))", marker: "ok", label: "ok", severity: "ok" };
+  return { stroke: "rgb(var(--ink-2))", marker: "ok", label: formatNumber(edge.calls), severity: "ok" };
 }
 
-function edgePath(from: { x: number; y: number }, to: { x: number; y: number }): {
-  d: string;
-  midX: number;
-  midY: number;
-} {
-  const sx = from.x + NODE.width;
-  const sy = from.y + NODE.height / 2;
-  const ex = to.x - 4;
-  const ey = to.y + NODE.height / 2;
-  const bend = Math.max(32, Math.abs(ex - sx) / 2);
-  const d = `M${sx} ${sy}C${sx + bend} ${sy} ${ex - bend} ${ey} ${ex} ${ey}`;
-  return { d, midX: (sx + ex) / 2, midY: (sy + ey) / 2 };
+type Point = { x: number; y: number };
+
+/** A link through its lanes. The label sits on the first part, where links to one target are still apart. */
+function edgePath(from: Point, to: Point, lanes: Point[]): { d: string; midX: number; midY: number } {
+  let at = { x: from.x + NODE.width, y: from.y + NODE.height / 2 };
+  let d = `M${at.x} ${at.y}`;
+  let label: Point | null = null;
+  const curveTo = (x: number, y: number) => {
+    const bend = Math.max(32, Math.abs(x - at.x) / 2);
+    d += `C${at.x + bend} ${at.y} ${x - bend} ${y} ${x} ${y}`;
+    label ??= { x: (at.x + x) / 2, y: (at.y + y) / 2 };
+  };
+  for (const lane of lanes) {
+    curveTo(lane.x, lane.y);
+    at = { x: lane.x + NODE.width, y: lane.y };
+    d += `L${at.x} ${at.y}`;
+  }
+  curveTo(to.x - 4, to.y + NODE.height / 2);
+  const mid = label ?? at;
+  return { d, midX: mid.x, midY: mid.y };
 }
 
 function EdgeCue({ edge }: { edge: TopologyEdge }) {
@@ -108,20 +118,36 @@ export function TopologyView({ topology }: TopologyViewProps) {
       (columns[rank] ??= []).push(node);
     }
     const filled = columns.filter(Boolean);
-    const tallest = Math.max(1, ...filled.map((c) => c.length));
-    const height = Math.max(160, tallest * (NODE.height + NODE.gapY) - NODE.gapY + NODE.pad * 2);
+    const columnOf = new Map(filled.flatMap((col, c) => col.map((n) => [n.id, c] as const)));
+    // Links to the same target share one lane in every column they pass, so none runs behind a box.
+    const laneTargets = filled.map((_, c) => [
+      ...new Set(
+        topology.edges
+          .filter((e) => (columnOf.get(e.from) ?? c) < c && (columnOf.get(e.to) ?? c) > c)
+          .map((e) => e.to)
+      ),
+    ]);
+    const heights = filled.map(
+      (col, c) =>
+        col.length * (NODE.height + NODE.gapY) + (laneTargets[c]?.length ?? 0) * (LANE + NODE.gapY) - NODE.gapY
+    );
+    const height = Math.max(160, ...heights.map((h) => h + NODE.pad * 2));
     const width = Math.max(320, filled.length * (NODE.width + NODE.gapX) - NODE.gapX + NODE.pad * 2);
-    const positions = new Map<string, { x: number; y: number }>();
+    const positions = new Map<string, Point>();
+    const lanes = new Map<string, Point[]>();
     filled.forEach((col, c) => {
-      const colHeight = col.length * (NODE.height + NODE.gapY) - NODE.gapY;
-      col.forEach((node, r) => {
-        positions.set(node.id, {
-          x: NODE.pad + c * (NODE.width + NODE.gapX),
-          y: (height - colHeight) / 2 + r * (NODE.height + NODE.gapY),
-        });
-      });
+      const x = NODE.pad + c * (NODE.width + NODE.gapX);
+      let y = (height - (heights[c] ?? 0)) / 2;
+      for (const node of col) {
+        positions.set(node.id, { x, y });
+        y += NODE.height + NODE.gapY;
+      }
+      for (const target of laneTargets[c] ?? []) {
+        lanes.set(target, [...(lanes.get(target) ?? []), { x, y: y + LANE / 2 }]);
+        y += LANE + NODE.gapY;
+      }
     });
-    return { positions, width, height };
+    return { positions, lanes, width, height };
   }, [topology]);
 
   const busiest = Math.max(1, ...topology.edges.map((e) => e.calls));
@@ -146,7 +172,7 @@ export function TopologyView({ topology }: TopologyViewProps) {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span className="inline-flex items-center gap-1.5">
             <span aria-hidden="true" className="inline-block h-0.5 w-5 bg-ink-2" />
-            Observed (no errors)
+            Observed calls, no errors
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span aria-hidden="true" className="inline-block h-0.5 w-5" style={{ background: "var(--chart-warning)" }} />
@@ -236,7 +262,11 @@ export function TopologyView({ topology }: TopologyViewProps) {
                 const a = layout.positions.get(edge.from);
                 const b = layout.positions.get(edge.to);
                 if (!a || !b) return null;
-                const { d, midX, midY } = edgePath(a, b);
+                const { d, midX, midY } = edgePath(
+                  a,
+                  b,
+                  (layout.lanes.get(edge.to) ?? []).filter((lane) => lane.x > a.x && lane.x < b.x)
+                );
                 const tone = edgeTone(edge);
                 const key = `${edge.from}>${edge.to}`;
                 const isSelected = selectedEdgeKey === key;
@@ -302,6 +332,10 @@ export function TopologyView({ topology }: TopologyViewProps) {
                 const pos = layout.positions.get(node.id)!;
                 const isSelected = selectedNodeId === node.id;
                 const share = errorShare(node.requests, node.errors);
+                // A store sends no telemetry of its own, so its load is what its callers recorded.
+                const callers = topology.edges.filter((e) => e.to === node.id);
+                const incoming = callers.reduce((sum, e) => sum + e.calls, 0);
+                const incomingErrors = callers.reduce((sum, e) => sum + e.errors, 0);
                 return (
                   <g
                     key={node.id}
@@ -349,8 +383,9 @@ export function TopologyView({ topology }: TopologyViewProps) {
                       className="num text-[11px]"
                       fill={node.errors > 0 ? "var(--chart-critical)" : "rgb(var(--ink-2))"}
                     >
-                      {formatNumber(node.requests)} req
-                      {share !== null ? ` · ${formatPercent(share, 0)} err` : ""}
+                      {node.kind === "service"
+                        ? `${formatNumber(node.requests)} req${share !== null ? ` · ${formatPercent(share, 0)} err` : ""}`
+                        : `${formatNumber(incoming)} calls${incoming > 0 ? ` · ${formatPercent(incomingErrors / incoming, 0)} err` : ""}`}
                     </text>
                   </g>
                 );
