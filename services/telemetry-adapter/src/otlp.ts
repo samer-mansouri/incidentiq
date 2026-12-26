@@ -80,6 +80,81 @@ export interface OtlpExportLogsRequest {
   resourceLogs?: OtlpResourceLogs[];
 }
 
+export type CanonicalSpanKind =
+  | 'internal'
+  | 'server'
+  | 'client'
+  | 'producer'
+  | 'consumer';
+
+export type CanonicalSpanStatus = 'unset' | 'ok' | 'error';
+
+export type CanonicalPeerKind =
+  | 'service'
+  | 'database'
+  | 'cache'
+  | 'queue'
+  | 'external';
+
+export interface CanonicalTraceSpan {
+  trace_id: string;
+  span_id: string;
+  parent_span_id?: string | null;
+  service: string;
+  environment: TelemetryEnvironment;
+  service_version?: string;
+  operation: string;
+  kind: CanonicalSpanKind;
+  start_time: string;
+  duration_ms: number;
+  status: CanonicalSpanStatus;
+  http_status?: number | null;
+  peer_service?: string | null;
+  peer_kind?: CanonicalPeerKind | null;
+  attributes?: Record<string, PrimitiveAttribute>;
+}
+
+export interface CanonicalSpanBatch {
+  schema_version: 1;
+  spans: CanonicalTraceSpan[];
+}
+
+export interface OtlpSpan {
+  traceId?: string;
+  spanId?: string;
+  parentSpanId?: string;
+  name?: string;
+  kind?: number | string;
+  startTimeUnixNano?: string | number;
+  endTimeUnixNano?: string | number;
+  attributes?: OtlpKeyValue[];
+  status?: { code?: number | string; message?: string };
+}
+
+export interface OtlpScopeSpans {
+  scope?: { name?: string; version?: string };
+  spans?: OtlpSpan[];
+}
+
+export interface OtlpResourceSpans {
+  resource?: { attributes?: OtlpKeyValue[] };
+  scopeSpans?: OtlpScopeSpans[];
+}
+
+export interface OtlpExportTracesRequest {
+  resourceSpans?: OtlpResourceSpans[];
+}
+
+export interface NamespacedEvents {
+  namespace: string | null;
+  events: CanonicalTelemetryEvent[];
+}
+
+export interface NamespacedSpans {
+  namespace: string | null;
+  spans: CanonicalTraceSpan[];
+}
+
 const VALID_ENVIRONMENTS = new Set<TelemetryEnvironment>([
   'simulation',
   'staging',
@@ -245,20 +320,32 @@ function formatMessage(body: OtlpAnyValue | undefined): string {
   return redacted.slice(0, 4096);
 }
 
-export function decodeOtlpLogs(
+export function decodeOtlpLogsByNamespace(
   payload: OtlpExportLogsRequest,
   defaultEnv: TelemetryEnvironment = 'simulation',
   now: Date = new Date(),
-): CanonicalTelemetryEvent[] {
+): NamespacedEvents[] {
   if (!payload || !Array.isArray(payload.resourceLogs)) {
     return [];
   }
 
   const nowIso = now.toISOString();
-  const events: CanonicalTelemetryEvent[] = [];
+  const grouped = new Map<string, NamespacedEvents>();
 
   for (const resourceLog of payload.resourceLogs) {
     const resourceAttrs = keyValuesToRecord(resourceLog?.resource?.attributes);
+    const rawNamespace = resourceAttrs['service.namespace'];
+    const namespace =
+      typeof rawNamespace === 'string' && rawNamespace.trim()
+        ? rawNamespace.trim()
+        : null;
+    const groupKey = namespace ?? '__default__';
+    let bucket = grouped.get(groupKey);
+    if (!bucket) {
+      bucket = { namespace, events: [] };
+      grouped.set(groupKey, bucket);
+    }
+
     const service = normalizeServiceSlug(resourceAttrs['service.name']);
     const environment = normalizeEnvironment(
       resourceAttrs['deployment.environment'] ??
@@ -374,12 +461,285 @@ export function decodeOtlpLogs(
           ...(propCount > 0 ? { attributes: limitedAttrs } : {}),
         };
 
-        events.push(event);
+        bucket.events.push(event);
       }
     }
   }
 
-  return events;
+  return [...grouped.values()];
+}
+
+export function decodeOtlpLogs(
+  payload: OtlpExportLogsRequest,
+  defaultEnv: TelemetryEnvironment = 'simulation',
+  now: Date = new Date(),
+): CanonicalTelemetryEvent[] {
+  return decodeOtlpLogsByNamespace(payload, defaultEnv, now).flatMap(
+    (group) => group.events,
+  );
+}
+
+const VALID_PEER_KINDS = new Set<CanonicalPeerKind>([
+  'service',
+  'database',
+  'cache',
+  'queue',
+  'external',
+]);
+
+function normalizeSpanKind(raw: number | string | undefined): CanonicalSpanKind {
+  if (typeof raw === 'number') {
+    if (raw === 2) return 'server';
+    if (raw === 3) return 'client';
+    if (raw === 4) return 'producer';
+    if (raw === 5) return 'consumer';
+    return 'internal';
+  }
+  if (typeof raw === 'string') {
+    const upper = raw.trim().toUpperCase().replace(/^SPAN_KIND_/, '');
+    if (upper === 'SERVER') return 'server';
+    if (upper === 'CLIENT') return 'client';
+    if (upper === 'PRODUCER') return 'producer';
+    if (upper === 'CONSUMER') return 'consumer';
+  }
+  return 'internal';
+}
+
+function normalizeSpanStatus(
+  status: { code?: number | string } | undefined,
+): CanonicalSpanStatus {
+  const code = status?.code;
+  if (code === 1 || code === 'STATUS_CODE_OK' || code === 'OK' || code === 'ok') {
+    return 'ok';
+  }
+  if (
+    code === 2 ||
+    code === 'STATUS_CODE_ERROR' ||
+    code === 'ERROR' ||
+    code === 'error'
+  ) {
+    return 'error';
+  }
+  return 'unset';
+}
+
+function parseNanoBigInt(nano: string | number | undefined): bigint | null {
+  if (nano === undefined || nano === null || nano === '') return null;
+  try {
+    const ns = typeof nano === 'number' ? BigInt(Math.trunc(nano)) : BigInt(nano);
+    return ns > 0n ? ns : null;
+  } catch {
+    return null;
+  }
+}
+
+export function decodeOtlpTracesByNamespace(
+  payload: OtlpExportTracesRequest,
+  defaultEnv: TelemetryEnvironment = 'simulation',
+  now: Date = new Date(),
+): NamespacedSpans[] {
+  if (!payload || !Array.isArray(payload.resourceSpans)) {
+    return [];
+  }
+
+  const nowIso = now.toISOString();
+  const grouped = new Map<string, NamespacedSpans>();
+
+  for (const resourceSpan of payload.resourceSpans) {
+    const resourceAttrs = keyValuesToRecord(resourceSpan?.resource?.attributes);
+    const rawNamespace = resourceAttrs['service.namespace'];
+    const namespace =
+      typeof rawNamespace === 'string' && rawNamespace.trim()
+        ? rawNamespace.trim()
+        : null;
+    const groupKey = namespace ?? '__default__';
+    let bucket = grouped.get(groupKey);
+    if (!bucket) {
+      bucket = { namespace, spans: [] };
+      grouped.set(groupKey, bucket);
+    }
+
+    const service = normalizeServiceSlug(resourceAttrs['service.name']);
+    const environment = normalizeEnvironment(
+      resourceAttrs['deployment.environment'] ??
+        resourceAttrs['deployment.environment.name'] ??
+        resourceAttrs['environment'],
+      defaultEnv,
+    );
+    const rawVersion = resourceAttrs['service.version'];
+    const serviceVersion =
+      typeof rawVersion === 'string' && rawVersion.trim()
+        ? rawVersion.trim().slice(0, 64)
+        : undefined;
+
+    const scopeSpans = Array.isArray(resourceSpan?.scopeSpans)
+      ? resourceSpan.scopeSpans
+      : [];
+
+    for (const scopeSpan of scopeSpans) {
+      const rawSpans = Array.isArray(scopeSpan?.spans) ? scopeSpan.spans : [];
+
+      for (const rawSpan of rawSpans) {
+        if (!rawSpan || typeof rawSpan !== 'object') continue;
+
+        const traceId = decodeHexId(rawSpan.traceId, 16);
+        const spanId = decodeHexId(rawSpan.spanId, 8);
+        if (!traceId || !spanId) continue;
+
+        const parentSpanId = decodeHexId(rawSpan.parentSpanId, 8) ?? null;
+        const spanAttrs = keyValuesToRecord(rawSpan.attributes);
+        const spanEnv = normalizeEnvironment(spanAttrs['environment'], environment);
+
+        const startNs = parseNanoBigInt(rawSpan.startTimeUnixNano);
+        const endNs = parseNanoBigInt(rawSpan.endTimeUnixNano);
+        const startTime = nanoToIso(rawSpan.startTimeUnixNano, nowIso);
+        let durationMs = 0;
+        if (startNs !== null && endNs !== null && endNs >= startNs) {
+          durationMs = Number(endNs - startNs) / 1_000_000;
+        }
+
+        const rawOp =
+          typeof rawSpan.name === 'string' && rawSpan.name.trim()
+            ? redactText(rawSpan.name.trim())
+            : 'unknown';
+        const operation = rawOp.slice(0, 256) || 'unknown';
+
+        const rawHttpStatus =
+          spanAttrs['http.response.status_code'] ?? spanAttrs['http.status_code'];
+        const httpStatusNum =
+          typeof rawHttpStatus === 'number'
+            ? rawHttpStatus
+            : typeof rawHttpStatus === 'string' && /^\d{3}$/.test(rawHttpStatus)
+              ? Number(rawHttpStatus)
+              : null;
+        const httpStatus =
+          httpStatusNum !== null &&
+          Number.isInteger(httpStatusNum) &&
+          httpStatusNum >= 100 &&
+          httpStatusNum <= 599
+            ? httpStatusNum
+            : null;
+
+        const rawPeerService =
+          spanAttrs['peer.service'] ?? spanAttrs['peer_service'];
+        const peerService =
+          typeof rawPeerService === 'string' && rawPeerService.trim()
+            ? redactText(rawPeerService.trim()).slice(0, 64)
+            : null;
+
+        const rawPeerKind = spanAttrs['peer.kind'] ?? spanAttrs['peer_kind'];
+        let peerKind: CanonicalPeerKind | null = null;
+        if (typeof rawPeerKind === 'string') {
+          const lower = rawPeerKind.trim().toLowerCase() as CanonicalPeerKind;
+          if (VALID_PEER_KINDS.has(lower)) {
+            peerKind = lower;
+          }
+        }
+        if (!peerKind) {
+          const dbSys = spanAttrs['db.system'];
+          if (typeof dbSys === 'string' && dbSys.trim()) {
+            const lowerDb = dbSys.trim().toLowerCase();
+            peerKind =
+              lowerDb === 'redis' || lowerDb === 'memcached'
+                ? 'cache'
+                : 'database';
+          } else if (peerService) {
+            peerKind = 'service';
+          }
+        }
+
+        const mergedAttrs: Record<string, PrimitiveAttribute> = {};
+        for (const [k, v] of Object.entries(resourceAttrs)) {
+          if (
+            k === 'service.name' ||
+            k === 'service.version' ||
+            k === 'deployment.environment' ||
+            k === 'deployment.environment.name'
+          ) {
+            continue;
+          }
+          mergedAttrs[k] = v;
+        }
+        for (const [k, v] of Object.entries(spanAttrs)) {
+          mergedAttrs[k] = v;
+        }
+
+        const redactedAttrs = redactAttributes(mergedAttrs);
+        const limitedAttrs: Record<string, PrimitiveAttribute> = {};
+        let propCount = 0;
+        for (const [k, v] of Object.entries(redactedAttrs)) {
+          if (propCount >= 32) break;
+          limitedAttrs[k] = typeof v === 'string' ? v.slice(0, 1024) : v;
+          propCount++;
+        }
+
+        const span: CanonicalTraceSpan = {
+          trace_id: traceId,
+          span_id: spanId,
+          parent_span_id: parentSpanId,
+          service,
+          environment: spanEnv,
+          ...(serviceVersion ? { service_version: serviceVersion } : {}),
+          operation,
+          kind: normalizeSpanKind(rawSpan.kind),
+          start_time: startTime,
+          duration_ms: durationMs,
+          status: normalizeSpanStatus(rawSpan.status),
+          http_status: httpStatus,
+          peer_service: peerService,
+          peer_kind: peerKind,
+          ...(propCount > 0 ? { attributes: limitedAttrs } : {}),
+        };
+
+        bucket.spans.push(span);
+      }
+    }
+  }
+
+  return [...grouped.values()];
+}
+
+export function decodeOtlpTraces(
+  payload: OtlpExportTracesRequest,
+  defaultEnv: TelemetryEnvironment = 'simulation',
+  now: Date = new Date(),
+): CanonicalTraceSpan[] {
+  return decodeOtlpTracesByNamespace(payload, defaultEnv, now).flatMap(
+    (group) => group.spans,
+  );
+}
+
+export function chunkTraceSpans(
+  spans: CanonicalTraceSpan[],
+  maxSpans = 500,
+  maxBytes = 1048576,
+): CanonicalSpanBatch[] {
+  const batches: CanonicalSpanBatch[] = [];
+  let current: CanonicalTraceSpan[] = [];
+
+  for (const span of spans) {
+    const candidate = [...current, span];
+    const candidateBytes = Buffer.byteLength(
+      JSON.stringify({ schema_version: 1, spans: candidate }),
+      'utf8',
+    );
+
+    if (
+      current.length > 0 &&
+      (candidate.length > maxSpans || candidateBytes > maxBytes)
+    ) {
+      batches.push({ schema_version: 1, spans: current });
+      current = [span];
+    } else {
+      current = candidate;
+    }
+  }
+
+  if (current.length > 0) {
+    batches.push({ schema_version: 1, spans: current });
+  }
+
+  return batches;
 }
 
 export function chunkTelemetryEvents(

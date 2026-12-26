@@ -1,9 +1,36 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import type { Pool as PgPool, PoolClient, QueryResult, QueryResultRow } from 'pg';
-import type { ScenarioRunState, WorkloadConfig } from './validation.js';
+import type { AllowedScenarioId, ScenarioRunState, WorkloadConfig } from './validation.js';
 
 const { Pool } = pg;
+
+export interface ScenarioExpectedLabel {
+  expectedIncident: boolean;
+  expectedCauseCategory: string | null;
+  expectedOriginService: string | null;
+}
+
+export const SCENARIO_EXPECTED_LABELS: Record<AllowedScenarioId, ScenarioExpectedLabel> = {
+  S00: { expectedIncident: false, expectedCauseCategory: null, expectedOriginService: null },
+  S01: { expectedIncident: true, expectedCauseCategory: 'dependency_outage', expectedOriginService: 'payment' },
+  S02: { expectedIncident: true, expectedCauseCategory: 'latency_degradation', expectedOriginService: 'inventory' },
+  S03: { expectedIncident: true, expectedCauseCategory: 'database_connectivity', expectedOriginService: null },
+  S04: { expectedIncident: true, expectedCauseCategory: 'pool_contention', expectedOriginService: null },
+  S05: { expectedIncident: true, expectedCauseCategory: 'cache_failure', expectedOriginService: 'auth' },
+  S06: { expectedIncident: true, expectedCauseCategory: 'slow_query', expectedOriginService: 'inventory' },
+  S07: { expectedIncident: true, expectedCauseCategory: 'database_deadlock', expectedOriginService: 'inventory' },
+  S08: { expectedIncident: true, expectedCauseCategory: 'retry_storm', expectedOriginService: 'order' },
+  S09: { expectedIncident: false, expectedCauseCategory: 'transient_fault', expectedOriginService: null },
+  S10: { expectedIncident: false, expectedCauseCategory: null, expectedOriginService: null },
+  S11: { expectedIncident: true, expectedCauseCategory: 'bad_release', expectedOriginService: 'order' },
+  S12: { expectedIncident: true, expectedCauseCategory: 'config_regression', expectedOriginService: 'inventory' },
+  S13: { expectedIncident: true, expectedCauseCategory: 'cpu_pressure', expectedOriginService: 'payment' },
+  S14: { expectedIncident: true, expectedCauseCategory: 'memory_pressure', expectedOriginService: 'payment' },
+  S15: { expectedIncident: true, expectedCauseCategory: 'transient_error_rate', expectedOriginService: 'payment' },
+  S16: { expectedIncident: true, expectedCauseCategory: 'simultaneous_failures', expectedOriginService: null },
+  S17: { expectedIncident: true, expectedCauseCategory: 'compound_timeout', expectedOriginService: 'inventory' }
+};
 
 export interface ScenarioRunRecord {
   id: string;

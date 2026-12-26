@@ -70,6 +70,20 @@ export class EvaluationsService {
     return { items };
   }
 
+  /** Strategy comparisons on identical incidents, as the scorer wrote them to results/matched. */
+  async comparisons(): Promise<{ items: Array<Record<string, unknown>> }> {
+    const root = findResultsDir();
+    const dir = root && path.join(root, 'matched');
+    if (!dir || !existsSync(dir)) return { items: [] };
+    const items: Array<Record<string, unknown>> = [];
+    for (const name of (await fs.readdir(dir)).filter((n) => n.endsWith('.summary.json'))) {
+      const summary = await this.readJson<Record<string, unknown>>(path.join(dir, name));
+      if (summary && Array.isArray(summary.strategies)) items.push({ id: name.replace(/\.summary\.json$/, ''), ...summary });
+    }
+    items.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    return { items };
+  }
+
   private async readJson<T>(file: string): Promise<T | null> {
     try {
       return JSON.parse(await fs.readFile(file, 'utf8')) as T;

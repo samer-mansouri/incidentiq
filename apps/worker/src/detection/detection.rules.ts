@@ -20,9 +20,19 @@ export const DEPENDENCY_RULE_VERSION = '1.0.0';
 export const DEPENDENCY_FAILURE_THRESHOLD = 5;
 
 export const LATENCY_RULE_ID = 'latency_degradation';
-export const LATENCY_RULE_VERSION = '1.0.0';
+export const LATENCY_RULE_VERSION = '1.1.0';
 export const LATENCY_P95_THRESHOLD_MS = 1000;
+/** A service that normally answers in 20 ms is in trouble long before one second. */
+export const LATENCY_BASELINE_FACTOR = 5;
+export const LATENCY_RELATIVE_FLOOR_MS = 250;
+export const LATENCY_BASELINE_MIN_WINDOWS = 3;
 export const LATENCY_CONSECUTIVE_WINDOWS = 2;
+
+export const INFRASTRUCTURE_RULE_ID = 'infrastructure_failure';
+export const INFRASTRUCTURE_RULE_VERSION = '1.0.0';
+
+export const SILENCE_RULE_ID = 'telemetry_silence';
+export const SILENCE_RULE_VERSION = '1.0.0';
 
 export const RECOVERY_ERROR_RATIO_THRESHOLD = 0.03;
 export const RECOVERY_CONSECUTIVE_WINDOWS = 3;
@@ -138,7 +148,12 @@ export function extractDependencyName(
   if (typeof raw === 'string' && raw.trim().length > 0) {
     return raw.trim();
   }
-  return null;
+  // Cache clients often log only the lookup result, because a fallback still answered the request.
+  return isCacheFailure(attributes) ? 'cache' : null;
+}
+
+function isCacheFailure(attributes: Record<string, string | number | boolean | null>): boolean {
+  return attributes.cache_status === 'unavailable' || attributes.cache_status === 'error';
 }
 
 export function isDependencyFailureEvent(event: TelemetryEventRecord): boolean {
@@ -153,6 +168,7 @@ export function isDependencyFailureEvent(event: TelemetryEventRecord): boolean {
   if (
     event.attributes.dependency_status === 'unavailable' ||
     event.attributes.error === true ||
+    isCacheFailure(event.attributes) ||
     typeof event.attributes.error_code === 'string'
   ) {
     return true;
@@ -262,6 +278,18 @@ export function evaluateDependencyWindow(params: {
   };
 }
 
+/** The fixed limit, or a lower one when enough earlier healthy windows show what is normal for this service. */
+export function latencyThreshold(healthyWindows: DetectorWindowRecord[]): number {
+  const values = healthyWindows
+    .filter((w) => w.result === 'healthy' && w.metrics.request_count >= MIN_REQUEST_VOLUME)
+    .map((w) => w.metrics.p95_latency_ms)
+    .filter((v): v is number => v !== null)
+    .sort((a, b) => a - b);
+  if (values.length < LATENCY_BASELINE_MIN_WINDOWS) return LATENCY_P95_THRESHOLD_MS;
+  const median = values[Math.floor(values.length / 2)]!;
+  return Math.min(LATENCY_P95_THRESHOLD_MS, Math.max(LATENCY_RELATIVE_FLOOR_MS, median * LATENCY_BASELINE_FACTOR));
+}
+
 export function evaluateLatencyWindow(params: {
   projectId: string;
   environment: string;
@@ -270,7 +298,9 @@ export function evaluateLatencyWindow(params: {
   windowEndIso: string;
   events: TelemetryEventRecord[];
   previousWindow: DetectorWindowRecord | null;
+  thresholdMs?: number;
 }): DetectorWindowRecord {
+  const threshold = params.thresholdMs ?? LATENCY_P95_THRESHOLD_MS;
   const requestEvents = params.events.filter(isCompletedRequestEvent);
   const requestCount = requestEvents.length;
   const errorCount = requestEvents.filter(is5xxErrorEvent).length;
@@ -284,11 +314,11 @@ export function evaluateLatencyWindow(params: {
   let result: WindowResult = 'healthy';
   if (requestCount < MIN_REQUEST_VOLUME) {
     result = 'insufficient_sample';
-  } else if (p95LatencyMs !== null && p95LatencyMs >= LATENCY_P95_THRESHOLD_MS) {
+  } else if (p95LatencyMs !== null && p95LatencyMs >= threshold) {
     const prevQualified =
       params.previousWindow !== null &&
       params.previousWindow.metrics.request_count >= MIN_REQUEST_VOLUME &&
-      (params.previousWindow.metrics.p95_latency_ms ?? 0) >= LATENCY_P95_THRESHOLD_MS;
+      (params.previousWindow.metrics.p95_latency_ms ?? 0) >= threshold;
 
     result = prevQualified ? 'breached' : 'healthy';
   }
@@ -339,6 +369,7 @@ export function isRecoveryObserved(consecutiveWindowsNewestFirst: DetectorWindow
 }
 
 export function deriveAlertSeverity(window: DetectorWindowRecord): IncidentSeverity {
+  if (window.rule_id === INFRASTRUCTURE_RULE_ID) return 'high';
   if (window.rule_id === DEPENDENCY_RULE_ID) {
     const failures = window.metrics.dependency_failures ?? window.metrics.error_count;
     return failures >= 15 ? 'critical' : 'high';

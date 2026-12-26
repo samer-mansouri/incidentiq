@@ -449,6 +449,35 @@ class InMemoryDetectionDb implements DetectionDb, DetectionDbClient {
       return { rows: [], rowCount: inc ? 1 : 0 };
     }
 
+    if (sql.startsWith('SELECT 1 FROM platform.detector_windows')) {
+      const [projectId, service, since] = params as [string, string, string];
+      const rows = this.detectorWindows.filter(
+        (w) =>
+          w.project_id === projectId &&
+          w.result === 'breached' &&
+          Date.parse(w.window_start) >= Date.parse(since) &&
+          w.scope_key.split(':').slice(1).includes(service),
+      );
+      return { rows: rows as unknown as T[], rowCount: rows.length };
+    }
+
+    if (sql.startsWith('SELECT 1 FROM platform.audit_events')) {
+      const [projectId, incidentId, since] = params as [string, string, string];
+      const rows = this.auditEvents.filter(
+        (a) =>
+          a.project_id === projectId &&
+          a.resource_id === incidentId &&
+          a.action === 'incident.recovery_observed' &&
+          Date.parse(String(a.metadata.window_end)) >= Date.parse(since),
+      );
+      return { rows: rows as unknown as T[], rowCount: rows.length };
+    }
+
+    // Grouping, infrastructure events and silence need real joins; test/database covers them on PostgreSQL.
+    if (/holds_alert|FROM platform\.infra_events|^SELECT environment, service_slug FROM platform\.telemetry_events/.test(sql)) {
+      return { rows: [], rowCount: 0 };
+    }
+
     throw new Error(`Unhandled SQL in InMemoryDetectionDb: ${sql}`);
   }
 }

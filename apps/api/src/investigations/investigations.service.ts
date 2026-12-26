@@ -490,6 +490,26 @@ export class InvestigationsService {
     };
   }
 
+  /** What the investigation did, in order: stages, tool calls, model calls and decisions. */
+  async listSteps(investigationId: string, projectId: string) {
+    const res = await this.db.query<Record<string, unknown> & { created_at: Date; cost_usd: string | null }>(
+      `SELECT seq, kind, stage, name, status, input, summary, evidence_ids, duration_ms,
+              input_tokens, output_tokens, cost_usd, created_at
+       FROM platform.investigation_steps
+       WHERE investigation_id = $1 AND project_id = $2
+       ORDER BY seq
+       LIMIT 300`,
+      [investigationId, projectId],
+    );
+    return {
+      items: res.rows.map((row) => ({
+        ...row,
+        cost_usd: row.cost_usd === null ? null : Number(row.cost_usd),
+        created_at: new Date(row.created_at).toISOString(),
+      })),
+    };
+  }
+
   async getInvestigation(
     investigationId: string,
     projectId: string,

@@ -1,4 +1,5 @@
 import type { Writable } from 'node:stream';
+import { TelemetryBuffer } from './export.js';
 import type { TraceContext } from './trace.js';
 
 export type LogSeverity = 'TRACE' | 'DEBUG' | 'INFO' | 'WARN' | 'ERROR' | 'FATAL';
@@ -7,6 +8,7 @@ export type LogAttributeValue = string | number | boolean | null;
 export interface StructuredLogEntry {
   schema_version: 1;
   service: string;
+  service_version: string;
   environment: string;
   severity: LogSeverity;
   message: string;
@@ -83,11 +85,28 @@ export interface Logger {
   ): void;
 }
 
+const logBuffers = new Set<TelemetryBuffer<object>>();
+
+export async function flushLogs(): Promise<void> {
+  await Promise.all([...logBuffers].map((b) => b.flush()));
+}
+
 export function createLogger(
   service: string,
-  options?: { environment?: string; stream?: Pick<Writable, 'write'> }
+  options?: {
+    environment?: string;
+    serviceVersion?: string;
+    serviceNamespace?: string;
+    stream?: Pick<Writable, 'write'>;
+  }
 ): Logger {
-  const environment = options?.environment ?? 'simulation';
+  const environment =
+    options?.environment ??
+    process.env.DEPLOYMENT_ENVIRONMENT ??
+    process.env.APP_ENV ??
+    'simulation';
+  const serviceVersion = options?.serviceVersion ?? process.env.SERVICE_VERSION ?? '0.1.0';
+  const serviceNamespace = options?.serviceNamespace ?? process.env.SERVICE_NAMESPACE;
   const stream = options?.stream ?? process.stdout;
   const otlpRaw =
     !options?.stream
@@ -101,10 +120,31 @@ export function createLogger(
       : `${otlpRaw.replace(/\/+$/, '')}/v1/logs`
     : '';
 
+  const resourceAttrs = [
+    { key: 'service.name', value: { stringValue: service } },
+    { key: 'deployment.environment', value: { stringValue: environment } },
+    { key: 'service.version', value: { stringValue: serviceVersion } },
+    ...(serviceNamespace?.trim()
+      ? [{ key: 'service.namespace', value: { stringValue: serviceNamespace.trim() } }]
+      : [])
+  ];
+  const buffer = otlpUrl
+    ? new TelemetryBuffer<object>(otlpUrl, (logRecords) => ({
+        resourceLogs: [
+          {
+            resource: { attributes: resourceAttrs },
+            scopeLogs: [{ scope: { name: 'incidentiq-sim-logger', version: serviceVersion }, logRecords }]
+          }
+        ]
+      }))
+    : null;
+  if (buffer) logBuffers.add(buffer);
+
   const log: Logger['log'] = (severity, message, ctx, attributes) => {
     const entry: StructuredLogEntry = {
       schema_version: 1,
       service,
+      service_version: serviceVersion,
       environment,
       severity,
       message: sanitizeLogString(message),
@@ -116,9 +156,11 @@ export function createLogger(
     };
     stream.write(`${JSON.stringify(entry)}\n`);
 
-    if (otlpUrl) {
-      const timeUnixNano = `${BigInt(Date.now()) * 1_000_000n}`;
-      const attrList = Object.entries(entry.attributes).map(([key, val]) => {
+    buffer?.add({
+      timeUnixNano: `${BigInt(Date.now()) * 1_000_000n}`,
+      severityText: entry.severity,
+      body: { stringValue: entry.message },
+      attributes: Object.entries(entry.attributes).map(([key, val]) => {
         if (typeof val === 'number') {
           return Number.isInteger(val)
             ? { key, value: { intValue: String(val) } }
@@ -128,41 +170,10 @@ export function createLogger(
           return { key, value: { boolValue: val } };
         }
         return { key, value: { stringValue: val === null ? 'null' : String(val) } };
-      });
-      const otlpPayload = {
-        resourceLogs: [
-          {
-            resource: {
-              attributes: [
-                { key: 'service.name', value: { stringValue: entry.service } },
-                { key: 'deployment.environment', value: { stringValue: entry.environment } }
-              ]
-            },
-            scopeLogs: [
-              {
-                scope: { name: 'incidentiq-sim-logger', version: '1.0.0' },
-                logRecords: [
-                  {
-                    timeUnixNano,
-                    severityText: entry.severity,
-                    body: { stringValue: entry.message },
-                    attributes: attrList,
-                    traceId: entry.trace_id,
-                    spanId: entry.span_id
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      };
-      void fetch(otlpUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(otlpPayload),
-        signal: AbortSignal.timeout(2000)
-      }).catch(() => {});
-    }
+      }),
+      traceId: entry.trace_id,
+      spanId: entry.span_id
+    });
   };
 
   return {

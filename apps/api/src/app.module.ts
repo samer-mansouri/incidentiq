@@ -2,6 +2,7 @@ import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { AuditModule } from './audit/audit.module';
 import { AuthModule } from './auth/auth.module';
 import { CorrelationMiddleware } from './common/correlation.middleware';
+import { ConversationsModule } from './conversations/conversations.module';
 import { DatabaseModule } from './database/database.module';
 import { EvaluationsModule } from './evaluations/evaluations.module';
 import { HealthController } from './health/health.controller';
@@ -32,6 +33,7 @@ import { TelemetryModule } from './telemetry/telemetry.module';
     InternalModule,
     InfrastructureModule,
     InvestigationToolsModule,
+    ConversationsModule,
     MemoryModule,
     NotificationsModule,
     PostmortemsModule,
