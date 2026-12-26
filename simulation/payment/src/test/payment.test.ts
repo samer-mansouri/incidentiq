@@ -74,6 +74,64 @@ describe('sim-payment HTTP service', () => {
     assert.equal(recovered.data.authorized, true);
 
     const allLogs = logLines.join('\n');
-    assert.ok(!allLogs.includes('S01') && !allLogs.includes('benchmark'));
+    assert.ok(!allLogs.includes('S01') && !allLogs.includes('benchmark') && !/simulated/i.test(allLogs));
+  });
+
+  it('supports deterministic error_rate, memory_pressure, and cpu_pressure modes', async () => {
+    // Deterministic seeded error_rate
+    await httpJson(`${baseUrl}/internal/fault`, {
+      method: 'POST',
+      body: { mode: 'error_rate', error_rate: 0.5, seed: 1234, duration_seconds: 30 }
+    });
+    const run1: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      const r = await httpJson(`${baseUrl}/payments/authorize`, {
+        method: 'POST',
+        body: { order_ref: `ord-er1-${i}`, amount_cents: 100 }
+      });
+      run1.push(r.status);
+    }
+    assert.ok(run1.includes(200) && run1.includes(503));
+
+    // Re-seeding with identical seed produces exact same sequence
+    await httpJson(`${baseUrl}/internal/fault`, {
+      method: 'POST',
+      body: { mode: 'error_rate', error_rate: 0.5, seed: 1234, duration_seconds: 30 }
+    });
+    const run2: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      const r = await httpJson(`${baseUrl}/payments/authorize`, {
+        method: 'POST',
+        body: { order_ref: `ord-er2-${i}`, amount_cents: 100 }
+      });
+      run2.push(r.status);
+    }
+    assert.deepEqual(run2, run1);
+
+    // Bounded memory_pressure
+    await httpJson(`${baseUrl}/internal/fault`, {
+      method: 'POST',
+      body: { mode: 'memory_pressure', memory_mb: 2, hold_ms: 20, duration_seconds: 30 }
+    });
+    const memResp = await httpJson<{ authorized: boolean }>(`${baseUrl}/payments/authorize`, {
+      method: 'POST',
+      body: { order_ref: 'ord-mem-1', amount_cents: 100 }
+    });
+    assert.equal(memResp.status, 200);
+    assert.equal(memResp.data.authorized, true);
+
+    // Bounded cpu_pressure
+    await httpJson(`${baseUrl}/internal/fault`, {
+      method: 'POST',
+      body: { mode: 'cpu_pressure', cpu_iterations: 2000, duration_seconds: 30 }
+    });
+    const cpuResp = await httpJson<{ authorized: boolean }>(`${baseUrl}/payments/authorize`, {
+      method: 'POST',
+      body: { order_ref: 'ord-cpu-1', amount_cents: 100 }
+    });
+    assert.equal(cpuResp.status, 200);
+    assert.equal(cpuResp.data.authorized, true);
+
+    await httpJson(`${baseUrl}/internal/fault`, { method: 'DELETE' });
   });
 });

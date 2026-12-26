@@ -15,8 +15,18 @@ export type AllowedScenarioId =
   | 'S03'
   | 'S04'
   | 'S05'
+  | 'S06'
+  | 'S07'
+  | 'S08'
   | 'S09'
-  | 'S10';
+  | 'S10'
+  | 'S11'
+  | 'S12'
+  | 'S13'
+  | 'S14'
+  | 'S15'
+  | 'S16'
+  | 'S17';
 
 export type FaultServiceName =
   | 'gateway'
@@ -53,7 +63,26 @@ export interface FaultRequestInput {
   parameters?: Record<string, string | number | boolean>;
 }
 
-const ALLOWED_SCENARIOS = new Set<string>(['S00', 'S01', 'S02', 'S03', 'S04', 'S05', 'S09', 'S10']);
+const ALLOWED_SCENARIOS = new Set<string>([
+  'S00',
+  'S01',
+  'S02',
+  'S03',
+  'S04',
+  'S05',
+  'S06',
+  'S07',
+  'S08',
+  'S09',
+  'S10',
+  'S11',
+  'S12',
+  'S13',
+  'S14',
+  'S15',
+  'S16',
+  'S17'
+]);
 const ALLOWED_SERVICES = new Set<string>([
   'gateway',
   'auth',
@@ -203,7 +232,7 @@ export function validateFaultRequestInput(
     throw new HttpError(
       400,
       'invalid_scenario',
-      'scenario_id must be one of the allowlisted scenarios: S00, S01, S02, S03, S04, S05, S09, S10'
+      'scenario_id must be one of the allowlisted scenarios: S00-S17'
     );
   }
 

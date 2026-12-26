@@ -44,10 +44,10 @@ describe('sim-controller HTTP service', () => {
     }
   });
 
-  let activeFault: { mode: string; status_code: number } = { mode: 'none', status_code: 503 };
-  let inventoryFault: { mode: string; latency_ms?: number; status_code?: number } = { mode: 'none' };
-  let orderFault: { mode: string; status_code?: number } = { mode: 'none' };
-  let authFault: { mode: string; fallback_latency_ms?: number } = { mode: 'none' };
+  let activeFault: Record<string, unknown> = { mode: 'none', status_code: 503 };
+  let inventoryFault: Record<string, unknown> = { mode: 'none' };
+  let orderFault: Record<string, unknown> = { mode: 'none' };
+  let authFault: Record<string, unknown> = { mode: 'none' };
   const telemetryDropEvents: Array<{ active: boolean; drop_rate?: number }> = [];
 
   const paymentServer = createServiceServer({
@@ -55,12 +55,13 @@ describe('sim-controller HTTP service', () => {
     logger: paymentLogger,
     handler: async ({ req, res, url, traceCtx }) => {
       if (req.method === 'POST' && url.pathname === '/internal/fault') {
-        const body = await readJsonBody<{ mode?: string; status_code?: number }>(req);
+        const body = await readJsonBody<Record<string, unknown>>(req);
         activeFault = {
-          mode: body.mode ?? 'error_503',
-          status_code: body.status_code ?? 503
+          status_code: 503,
+          ...body,
+          mode: body.mode ?? 'error_503'
         };
-        sendJson(res, 200, { active: activeFault.mode !== 'none', mode: activeFault.mode }, traceCtx);
+        sendJson(res, 200, { active: activeFault.mode !== 'none', ...activeFault }, traceCtx);
         return;
       }
       if (req.method === 'DELETE' && url.pathname === '/internal/fault') {
@@ -70,7 +71,12 @@ describe('sim-controller HTTP service', () => {
       }
       if (req.method === 'POST' && url.pathname === '/payments/authorize') {
         if (activeFault.mode === 'error_503') {
-          sendJson(res, activeFault.status_code, { error: 'payment_provider_unavailable' }, traceCtx);
+          sendJson(
+            res,
+            Number(activeFault.status_code ?? 503),
+            { error: 'payment_provider_unavailable' },
+            traceCtx
+          );
           return;
         }
         sendJson(res, 200, { authorized: true, payment_ref: 'pay_sim_test' }, traceCtx);
@@ -83,12 +89,8 @@ describe('sim-controller HTTP service', () => {
     logger: paymentLogger,
     handler: async ({ req, res, url, traceCtx }) => {
       if (req.method === 'POST' && url.pathname === '/internal/fault') {
-        const body = await readJsonBody<{ mode?: string; latency_ms?: number; status_code?: number }>(req);
-        inventoryFault = {
-          mode: body.mode ?? 'latency',
-          latency_ms: body.latency_ms,
-          status_code: body.status_code
-        };
+        const body = await readJsonBody<Record<string, unknown>>(req);
+        inventoryFault = { ...body, mode: body.mode ?? 'latency' };
         sendJson(res, 200, { active: inventoryFault.mode !== 'none', ...inventoryFault }, traceCtx);
         return;
       }
@@ -104,8 +106,8 @@ describe('sim-controller HTTP service', () => {
     logger: paymentLogger,
     handler: async ({ req, res, url, traceCtx }) => {
       if (req.method === 'POST' && url.pathname === '/internal/fault') {
-        const body = await readJsonBody<{ mode?: string; status_code?: number }>(req);
-        orderFault = { mode: body.mode ?? 'db_error', status_code: body.status_code };
+        const body = await readJsonBody<Record<string, unknown>>(req);
+        orderFault = { ...body, mode: body.mode ?? 'db_error' };
         sendJson(res, 200, { active: orderFault.mode !== 'none', ...orderFault }, traceCtx);
         return;
       }
@@ -121,11 +123,8 @@ describe('sim-controller HTTP service', () => {
     logger: paymentLogger,
     handler: async ({ req, res, url, traceCtx }) => {
       if (req.method === 'POST' && url.pathname === '/internal/fault') {
-        const body = await readJsonBody<{ mode?: string; fallback_latency_ms?: number }>(req);
-        authFault = {
-          mode: body.mode ?? 'cache_unavailable',
-          fallback_latency_ms: body.fallback_latency_ms
-        };
+        const body = await readJsonBody<Record<string, unknown>>(req);
+        authFault = { ...body, mode: body.mode ?? 'cache_unavailable' };
         sendJson(res, 200, { active: authFault.mode !== 'none', ...authFault }, traceCtx);
         return;
       }
@@ -620,6 +619,188 @@ describe('sim-controller HTTP service', () => {
     });
   });
 
+  it('activates and clears extended scenarios S06, S07, S08, S11, S12, S13, S14, S15, S16, and S17', async () => {
+    const cases: Array<{
+      scenario_id: string;
+      service: string;
+      expectedCategory: string;
+      expectedOrigin: string;
+      parameters?: Record<string, string | number | boolean>;
+      verify: () => void;
+      verifyCleared: () => void;
+    }> = [
+      {
+        scenario_id: 'S06',
+        service: 'inventory',
+        expectedCategory: 'slow_query',
+        expectedOrigin: 'inventory',
+        parameters: { query_delay_seconds: 1.5 },
+        verify: () => {
+          assert.equal(inventoryFault.mode, 'slow_query');
+          assert.equal(inventoryFault.query_delay_seconds, 1.5);
+        },
+        verifyCleared: () => assert.equal(inventoryFault.mode, 'none')
+      },
+      {
+        scenario_id: 'S07',
+        service: 'inventory',
+        expectedCategory: 'database_deadlock',
+        expectedOrigin: 'inventory',
+        verify: () => assert.equal(inventoryFault.mode, 'deadlock'),
+        verifyCleared: () => assert.equal(inventoryFault.mode, 'none')
+      },
+      {
+        scenario_id: 'S08',
+        service: 'order',
+        expectedCategory: 'retry_storm',
+        expectedOrigin: 'order',
+        parameters: { max_retries: 4 },
+        verify: () => {
+          assert.equal(orderFault.mode, 'retry_storm');
+          assert.equal(orderFault.max_retries, 4);
+          assert.equal(activeFault.mode, 'error_503');
+        },
+        verifyCleared: () => {
+          assert.equal(orderFault.mode, 'none');
+          assert.equal(activeFault.mode, 'none');
+        }
+      },
+      {
+        scenario_id: 'S11',
+        service: 'order',
+        expectedCategory: 'bad_release',
+        expectedOrigin: 'order',
+        verify: () => assert.equal(orderFault.mode, 'bad_release'),
+        verifyCleared: () => assert.equal(orderFault.mode, 'none')
+      },
+      {
+        scenario_id: 'S12',
+        service: 'inventory',
+        expectedCategory: 'config_regression',
+        expectedOrigin: 'inventory',
+        verify: () => {
+          assert.equal(inventoryFault.mode, 'pool_contention');
+          assert.equal(inventoryFault.max_concurrent, 1);
+        },
+        verifyCleared: () => assert.equal(inventoryFault.mode, 'none')
+      },
+      {
+        scenario_id: 'S13',
+        service: 'payment',
+        expectedCategory: 'cpu_pressure',
+        expectedOrigin: 'payment',
+        parameters: { cpu_iterations: 25_000 },
+        verify: () => {
+          assert.equal(activeFault.mode, 'cpu_pressure');
+          assert.equal(activeFault.cpu_iterations, 25_000);
+        },
+        verifyCleared: () => assert.equal(activeFault.mode, 'none')
+      },
+      {
+        scenario_id: 'S14',
+        service: 'payment',
+        expectedCategory: 'memory_pressure',
+        expectedOrigin: 'payment',
+        parameters: { memory_mb: 16 },
+        verify: () => {
+          assert.equal(activeFault.mode, 'memory_pressure');
+          assert.equal(activeFault.memory_mb, 16);
+        },
+        verifyCleared: () => assert.equal(activeFault.mode, 'none')
+      },
+      {
+        scenario_id: 'S15',
+        service: 'payment',
+        expectedCategory: 'transient_error_rate',
+        expectedOrigin: 'payment',
+        parameters: { error_rate: 0.18, seed: 7 },
+        verify: () => {
+          assert.equal(activeFault.mode, 'error_rate');
+          assert.equal(activeFault.error_rate, 0.18);
+          assert.equal(activeFault.seed, 7);
+        },
+        verifyCleared: () => assert.equal(activeFault.mode, 'none')
+      },
+      {
+        scenario_id: 'S16',
+        service: 'payment',
+        expectedCategory: 'simultaneous_failures',
+        expectedOrigin: 'payment',
+        parameters: { error_rate: 0.25, fallback_latency_ms: 200 },
+        verify: () => {
+          assert.equal(activeFault.mode, 'error_rate');
+          assert.equal(authFault.mode, 'cache_unavailable');
+        },
+        verifyCleared: () => {
+          assert.equal(activeFault.mode, 'none');
+          assert.equal(authFault.mode, 'none');
+        }
+      },
+      {
+        scenario_id: 'S17',
+        service: 'inventory',
+        expectedCategory: 'compound_timeout',
+        expectedOrigin: 'inventory',
+        parameters: { query_delay_seconds: 2.5, inventory_timeout_ms: 400 },
+        verify: () => {
+          assert.equal(inventoryFault.mode, 'slow_query');
+          assert.equal(orderFault.mode, 'upstream_timeout');
+          assert.equal(orderFault.inventory_timeout_ms, 400);
+        },
+        verifyCleared: () => {
+          assert.equal(inventoryFault.mode, 'none');
+          assert.equal(orderFault.mode, 'none');
+        }
+      }
+    ];
+
+    for (const tc of cases) {
+      const run = await httpJson<{ id: string }>(`${controllerUrl}/demo/runs`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${operatorToken}` },
+        body: { demo_project_id: DEMO_PROJECT_ID, seed: 200, workload_config: DEFAULT_WORKLOAD }
+      });
+      assert.equal(run.status, 201);
+
+      const fault = await httpJson<{ fault_id: string }>(
+        `${controllerUrl}/demo/runs/${run.data.id}/faults`,
+        {
+          method: 'POST',
+          headers: { authorization: `Bearer ${operatorToken}` },
+          body: {
+            scenario_id: tc.scenario_id,
+            service: tc.service,
+            duration_seconds: 30,
+            ...(tc.parameters ? { parameters: tc.parameters } : {})
+          }
+        }
+      );
+      assert.equal(fault.status, 201, `Expected 201 for ${tc.scenario_id}`);
+      tc.verify();
+
+      const label = store.labels.get(fault.data.fault_id);
+      assert.ok(label);
+      assert.equal(label.expected_cause_category, tc.expectedCategory);
+      assert.equal(label.expected_origin_service, tc.expectedOrigin);
+      assert.equal(label.expected_incident, true);
+
+      const del = await httpJson(
+        `${controllerUrl}/demo/runs/${run.data.id}/faults/${fault.data.fault_id}`,
+        {
+          method: 'DELETE',
+          headers: { authorization: `Bearer ${operatorToken}` }
+        }
+      );
+      assert.equal(del.status, 200);
+      tc.verifyCleared();
+
+      await httpJson(`${controllerUrl}/demo/runs/${run.data.id}/stop`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${operatorToken}` }
+      });
+    }
+  });
+
   it('isolates benchmark ground truth from application logs and non-benchmark schemas', async () => {
     const allLogs = logLines.join('\n');
     for (const forbidden of [
@@ -629,13 +810,33 @@ describe('sim-controller HTTP service', () => {
       'S03',
       'S04',
       'S05',
+      'S06',
+      'S07',
+      'S08',
       'S09',
       'S10',
+      'S11',
+      'S12',
+      'S13',
+      'S14',
+      'S15',
+      'S16',
+      'S17',
       'dependency_outage',
       'latency_degradation',
       'database_connectivity',
       'pool_contention',
       'cache_failure',
+      'slow_query',
+      'database_deadlock',
+      'retry_storm',
+      'bad_release',
+      'config_regression',
+      'cpu_pressure',
+      'memory_pressure',
+      'transient_error_rate',
+      'simultaneous_failures',
+      'compound_timeout',
       'transient_fault',
       'expected_incident',
       'benchmark_labels'

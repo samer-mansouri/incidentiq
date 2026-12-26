@@ -3,12 +3,17 @@ import type http from 'node:http';
 import {
   checkDbReady,
   createServiceServer,
+  generateSpanId,
   HttpError,
   readJsonBody,
   sendJson,
+  withClientSpan,
   type Logger,
-  type SimDb
+  type SimDb,
+  type SpanRecorder,
+  type TraceContext
 } from '@incidentiq/sim-shared';
+import { createRespSessionCache, type SessionCacheClient } from './redis-cache.js';
 
 export interface DemoUserRow {
   id: string;
@@ -68,11 +73,27 @@ function clampInt(val: unknown, fallback: number, min: number, max: number): num
   return Math.min(Math.max(Math.trunc(val), min), max);
 }
 
-export function createAuthServer(options: { db: SimDb; logger: Logger }): http.Server {
-  const { db, logger } = options;
+function extractErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err && typeof err.code === 'string') {
+    return err.code;
+  }
+  return 'CACHE_ERROR';
+}
+
+export function createAuthServer(options: {
+  db: SimDb;
+  logger: Logger;
+  cache?: SessionCacheClient;
+  sessionCacheUrl?: string;
+  spanRecorder?: SpanRecorder;
+}): http.Server {
+  const { db, logger, spanRecorder } = options;
+  const redisCache =
+    options.cache ??
+    (options.sessionCacheUrl ? createRespSessionCache(options.sessionCacheUrl, 500) : undefined);
 
   let faultState: AuthFaultState = { ...DEFAULT_AUTH_FAULT };
-  const sessionCache = new Map<string, CachedSessionEntry>();
+  const memoryCache = new Map<string, CachedSessionEntry>();
 
   function getActiveFault(): AuthFaultState {
     if (
@@ -92,23 +113,125 @@ export function createAuthServer(options: { db: SimDb; logger: Logger }): http.S
       status_code: state.statusCode,
       fallback_latency_ms: state.fallbackLatencyMs,
       fail_requests: state.failRequests,
+      cache_backend: redisCache ? 'redis' : 'memory',
       expires_at: state.expiresAtMs ? new Date(state.expiresAtMs).toISOString() : null
     };
   }
 
-  function setCacheEntry(tokenHash: string, entry: CachedSessionEntry): void {
-    if (sessionCache.size >= 1000) {
-      const oldestKey = sessionCache.keys().next().value;
+  function setMemoryCacheEntry(tokenHash: string, entry: CachedSessionEntry): void {
+    if (memoryCache.size >= 1000) {
+      const oldestKey = memoryCache.keys().next().value;
       if (oldestKey !== undefined) {
-        sessionCache.delete(oldestKey);
+        memoryCache.delete(oldestKey);
       }
     }
-    sessionCache.set(tokenHash, entry);
+    memoryCache.set(tokenHash, entry);
+  }
+
+  async function cacheGet(
+    tokenHash: string,
+    traceCtx: TraceContext
+  ): Promise<{ hit: CachedSessionEntry | null; unavailable: boolean; errorCode?: string }> {
+    const cacheKey = `session:${tokenHash}`;
+    if (redisCache) {
+      try {
+        const raw = await withClientSpan(
+          {
+            name: 'CACHE GET',
+            peerService: 'session-cache',
+            peerKind: 'cache',
+            spanId: generateSpanId(),
+            traceCtx,
+            recorder: spanRecorder,
+            attributes: { 'db.system': 'redis', 'db.operation': 'GET' }
+          },
+          () => redisCache.get(cacheKey)
+        );
+        if (!raw) return { hit: null, unavailable: false };
+        const parsed = JSON.parse(raw) as CachedSessionEntry;
+        if (parsed.expiresAtMs > Date.now()) {
+          return { hit: parsed, unavailable: false };
+        }
+        return { hit: null, unavailable: false };
+      } catch (err) {
+        return { hit: null, unavailable: true, errorCode: extractErrorCode(err) };
+      }
+    }
+
+    const hit = await withClientSpan(
+      {
+        name: 'CACHE GET',
+        peerService: 'session-cache',
+        peerKind: 'cache',
+        spanId: generateSpanId(),
+        traceCtx,
+        recorder: spanRecorder,
+        attributes: { 'db.system': 'redis', 'db.operation': 'GET' }
+      },
+      async () => {
+        const cached = memoryCache.get(tokenHash);
+        if (cached && cached.expiresAtMs > Date.now()) {
+          return cached;
+        }
+        memoryCache.delete(tokenHash);
+        return null;
+      }
+    );
+    return { hit, unavailable: false };
+  }
+
+  async function cacheSet(
+    tokenHash: string,
+    entry: CachedSessionEntry,
+    traceCtx: TraceContext
+  ): Promise<void> {
+    const ttlSeconds = Math.max(1, Math.floor((entry.expiresAtMs - Date.now()) / 1000));
+    const cacheKey = `session:${tokenHash}`;
+    if (redisCache) {
+      try {
+        await withClientSpan(
+          {
+            name: 'CACHE SET',
+            peerService: 'session-cache',
+            peerKind: 'cache',
+            spanId: generateSpanId(),
+            traceCtx,
+            recorder: spanRecorder,
+            attributes: { 'db.system': 'redis', 'db.operation': 'SET' }
+          },
+          () => redisCache.set(cacheKey, JSON.stringify(entry), ttlSeconds)
+        );
+      } catch (err) {
+        logger.warn('Session cache write failed', traceCtx, {
+          cache_status: 'unavailable',
+          dependency: 'session-cache',
+          dependency_status: 'unavailable',
+          error_code: extractErrorCode(err)
+        });
+      }
+      return;
+    }
+
+    await withClientSpan(
+      {
+        name: 'CACHE SET',
+        peerService: 'session-cache',
+        peerKind: 'cache',
+        spanId: generateSpanId(),
+        traceCtx,
+        recorder: spanRecorder,
+        attributes: { 'db.system': 'redis', 'db.operation': 'SET' }
+      },
+      async () => {
+        setMemoryCacheEntry(tokenHash, entry);
+      }
+    );
   }
 
   return createServiceServer({
     serviceName: 'sim-auth',
     logger,
+    spanRecorder,
     readinessCheck: () => checkDbReady(db),
     handler: async ({ req, res, url, traceCtx }) => {
       if (req.method === 'GET' && url.pathname === '/internal/fault') {
@@ -149,10 +272,10 @@ export function createAuthServer(options: { db: SimDb; logger: Logger }): http.S
               };
 
         if (faultState.mode === 'cache_unavailable') {
-          sessionCache.clear();
+          memoryCache.clear();
         }
 
-        logger.info('Auth simulation policy updated', traceCtx, {
+        logger.info('Auth service configuration updated', traceCtx, {
           active: faultState.mode !== 'none'
         });
 
@@ -162,7 +285,7 @@ export function createAuthServer(options: { db: SimDb; logger: Logger }): http.S
 
       if (req.method === 'DELETE' && url.pathname === '/internal/fault') {
         faultState = { ...DEFAULT_AUTH_FAULT };
-        logger.info('Auth simulation policy cleared', traceCtx, { active: false });
+        logger.info('Auth service configuration reset', traceCtx, { active: false });
         sendJson(res, 200, { active: false, mode: 'none' }, traceCtx);
         return;
       }
@@ -194,11 +317,15 @@ export function createAuthServer(options: { db: SimDb; logger: Logger }): http.S
         );
 
         if (getActiveFault().mode === 'none') {
-          setCacheEntry(tokenHash, {
-            user,
-            expiresAtIso: expiresAt.toISOString(),
-            expiresAtMs: expiresAt.getTime()
-          });
+          await cacheSet(
+            tokenHash,
+            {
+              user,
+              expiresAtIso: expiresAt.toISOString(),
+              expiresAtMs: expiresAt.getTime()
+            },
+            traceCtx
+          );
         }
 
         logger.info('Demo session created', traceCtx, { user_id: user.id });
@@ -224,9 +351,31 @@ export function createAuthServer(options: { db: SimDb; logger: Logger }): http.S
         const activeFault = getActiveFault();
 
         if (activeFault.mode === 'cache_unavailable') {
-          logger.warn('Auth session cache unavailable; using fallback store', traceCtx, {
+          await withClientSpan(
+            {
+              name: 'CACHE GET',
+              peerService: 'session-cache',
+              peerKind: 'cache',
+              spanId: generateSpanId(),
+              traceCtx,
+              recorder: spanRecorder,
+              attributes: { 'db.system': 'redis', 'db.operation': 'GET' }
+            },
+            async () => {
+              const err = Object.assign(new Error('Session cache connection refused'), {
+                code: 'ECONNREFUSED'
+              });
+              throw err;
+            }
+          ).catch(() => {
+            // Recorded as error span above; handle fallback below
+          });
+
+          logger.warn('Session cache connection refused; using fallback store', traceCtx, {
             cache_status: 'unavailable',
-            fallback_latency_ms: activeFault.fallbackLatencyMs
+            dependency: 'session-cache',
+            dependency_status: 'unavailable',
+            error_code: 'ECONNREFUSED'
           });
           if (activeFault.fallbackLatencyMs > 0) {
             await sleep(activeFault.fallbackLatencyMs);
@@ -235,25 +384,31 @@ export function createAuthServer(options: { db: SimDb; logger: Logger }): http.S
             throw new HttpError(
               activeFault.statusCode,
               'cache_unavailable',
-              'Simulated auth session cache failure'
+              'Session cache connection refused'
             );
           }
         } else {
-          const cached = sessionCache.get(tokenHash);
-          if (cached && cached.expiresAtMs > Date.now()) {
+          const cached = await cacheGet(tokenHash, traceCtx);
+          if (cached.unavailable) {
+            logger.warn('Session cache connection refused; using fallback store', traceCtx, {
+              cache_status: 'unavailable',
+              dependency: 'session-cache',
+              dependency_status: 'unavailable',
+              error_code: cached.errorCode ?? 'ECONNREFUSED'
+            });
+          } else if (cached.hit) {
             sendJson(
               res,
               200,
               {
                 valid: true,
-                user: cached.user,
-                expires_at: cached.expiresAtIso
+                user: cached.hit.user,
+                expires_at: cached.hit.expiresAtIso
               },
               traceCtx
             );
             return;
           }
-          sessionCache.delete(tokenHash);
         }
 
         const sessionRes = await db.query<SessionUserRow>(
@@ -277,11 +432,15 @@ export function createAuthServer(options: { db: SimDb; logger: Logger }): http.S
         };
 
         if (activeFault.mode === 'none') {
-          setCacheEntry(tokenHash, {
-            user,
-            expiresAtIso: expiresAt,
-            expiresAtMs: new Date(expiresAt).getTime()
-          });
+          await cacheSet(
+            tokenHash,
+            {
+              user,
+              expiresAtIso: expiresAt,
+              expiresAtMs: new Date(expiresAt).getTime()
+            },
+            traceCtx
+          );
         }
 
         sendJson(
