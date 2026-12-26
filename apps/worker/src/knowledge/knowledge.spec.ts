@@ -86,6 +86,13 @@ class InMemoryWorkerDb implements DbExecutorLike {
       return { rows: [{ id } as unknown as T] };
     }
 
+    if (normalized.startsWith('SELECT id, path, line_start, text_hash FROM platform.chunks')) {
+      const [projectId, revisionId] = params as [string, string];
+      return {
+        rows: [...this.chunks.values()].filter((c) => c.project_id === projectId && c.revision_id === revisionId) as unknown as T[],
+      };
+    }
+
     if (normalized.startsWith('INSERT INTO platform.chunks')) {
       const [
         id,
@@ -367,7 +374,7 @@ describe('Knowledge Worker Ingestion', () => {
     });
 
     const hitsA = qdrant.search(
-      'knowledge_chunks',
+      'knowledge_chunks__fixture_fixture_hash_dim64',
       computeFixtureEmbedding('payment timeout'),
       { project_id: projA, revision_ids: [rev2.revisionId] },
     );
@@ -376,7 +383,7 @@ describe('Knowledge Worker Ingestion', () => {
     expect(hitsA[0]!.payload.revision_id).toBe(rev2.revisionId);
 
     const hitsB = qdrant.search(
-      'knowledge_chunks',
+      'knowledge_chunks__fixture_fixture_hash_dim64',
       computeFixtureEmbedding('payment processor'),
       { project_id: projB, revision_ids: [revB.revisionId] },
     );

@@ -108,7 +108,7 @@ export interface InvestigationExecuteJobPayload {
 
 export interface EvidenceRegistryEntry {
   local_id: string;
-  kind: 'log_event' | 'trace' | 'error_group' | 'knowledge_chunk' | 'deployment' | 'detector_window';
+  kind: string;
   source_ref: string;
   source_revision?: string | null;
   excerpt: string;
@@ -134,6 +134,7 @@ export interface InvestigationResponse {
   }>;
   recommended_actions: Array<{ action: string; requires_review: true }>;
   limitations: string[];
+  execution?: { strategy: string; embedding_tokens?: number; estimated_cost_usd?: number | null };
   model: {
     id: string;
     prompt_version: string;

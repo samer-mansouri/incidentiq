@@ -22,13 +22,8 @@ const ALLOWED_AUDIENCES = new Set([
 ]);
 
 const REQUIRED_SCOPES = new Set([
-  'context:read',
-  'chunks:search',
-  'internal:read',
-  'investigations:execute',
   'investigations:context:read',
   'knowledge:search',
-  '*',
 ]);
 
 export interface InternalServiceIdentity {
@@ -103,41 +98,17 @@ export class InternalJwtGuard implements CanActivate {
       );
     }
 
-    if (claims.aud !== undefined) {
-      const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-      if (!audiences.some((a) => ALLOWED_AUDIENCES.has(a))) {
-        throw new ApiException(
-          HttpStatus.FORBIDDEN,
-          'FORBIDDEN',
-          'Token audience is not permitted for internal API',
-        );
-      }
+    // A missing claim is refused like a wrong one: a token that names no audience was not issued for this API.
+    const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+    if (!audiences.some((a) => a !== undefined && ALLOWED_AUDIENCES.has(a))) {
+      throw this.forbidden('Token audience is not permitted for internal API');
     }
-
-    const role = claims['role'];
-    if (role !== undefined && (typeof role !== 'string' || !ALLOWED_ROLES.has(role))) {
-      throw new ApiException(
-        HttpStatus.FORBIDDEN,
-        'FORBIDDEN',
-        'Token role is not permitted for internal API',
-      );
+    if (typeof claims.role !== 'string' || !ALLOWED_ROLES.has(claims.role)) {
+      throw this.forbidden('Token role is not permitted for internal API');
     }
-
-    const scope = claims['scope'];
-    if (scope !== undefined) {
-      const scopes =
-        typeof scope === 'string'
-          ? scope.split(/\s+/)
-          : Array.isArray(scope)
-            ? scope.map(String)
-            : [];
-      if (!scopes.some((s) => REQUIRED_SCOPES.has(s))) {
-        throw new ApiException(
-          HttpStatus.FORBIDDEN,
-          'FORBIDDEN',
-          'Token lacks required internal read scope',
-        );
-      }
+    const scopes = typeof claims.scope === 'string' ? claims.scope.split(/\s+/) : [];
+    if (!scopes.some((s) => REQUIRED_SCOPES.has(s))) {
+      throw this.forbidden('Token lacks required internal read scope');
     }
 
     req.internalService = {
@@ -147,5 +118,9 @@ export class InternalJwtGuard implements CanActivate {
     };
 
     return true;
+  }
+
+  private forbidden(message: string) {
+    return new ApiException(HttpStatus.FORBIDDEN, 'FORBIDDEN', message);
   }
 }

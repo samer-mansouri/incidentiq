@@ -4,6 +4,7 @@ import {
   executeAiEngineWithRetry,
   InvestigationCancelledError,
 } from '../investigations/investigation-runner';
+import { investigationLimits } from './investigation.limits';
 import { DetectionContractValidators } from './detection.contracts';
 import { DetectionRepository } from './detection.repository';
 import type {
@@ -247,7 +248,7 @@ export class InvestigationHandler {
     const providerMode = pinnedProviderMode;
     const aiEngineUrl = (process.env.AI_ENGINE_URL ?? 'http://127.0.0.1:5000').replace(/\/+$/, '');
     const jwtSecret = process.env.INTERNAL_SERVICE_JWT_SECRET ?? '';
-    const deadlineMs = Number(process.env.INVESTIGATION_DEADLINE_MS ?? 60_000);
+    const deadlineMs = Number(process.env.INVESTIGATION_DEADLINE_MS ?? 90_000);
 
     const requestBody = {
       schema_version: 1 as const,
@@ -260,9 +261,7 @@ export class InvestigationHandler {
       config: {
         provider_mode: providerMode,
         ...(pinnedModelId ? { model_id: pinnedModelId } : {}),
-        max_query_rewrites: 1,
-        max_input_tokens: 4096,
-        max_output_tokens: 1024,
+        ...investigationLimits(),
       },
       deadline_ms: Number.isFinite(deadlineMs) && deadlineMs >= 1000 ? deadlineMs : 45_000,
     };
@@ -284,6 +283,8 @@ export class InvestigationHandler {
         body: JSON.stringify(requestBody),
         deadlineMs: requestBody.deadline_ms,
         maxRetries: 2,
+        // A lost answer may already have been paid for, so only an explicit refusal is retried.
+        retryLostAnswers: providerMode !== 'openai',
         baseDelayMs: 250,
         isCancelled: () => this.isInvestigationCancelled(job.investigation_id),
       });
@@ -334,6 +335,8 @@ export class InvestigationHandler {
         let estimatedCostUsd: number | null = null;
         if (headerProviderMode === 'fixture') {
           estimatedCostUsd = 0;
+        } else if (typeof data.execution?.estimated_cost_usd === 'number') {
+          estimatedCostUsd = data.execution.estimated_cost_usd;
         } else if (headerProviderMode === 'openai' && headerModelId) {
           if (headerModelId.includes('gpt-4o-mini')) {
             estimatedCostUsd = Number(((inTok * 0.15 + outTok * 0.6) / 1_000_000).toFixed(8));
@@ -352,7 +355,7 @@ export class InvestigationHandler {
           source: headerUsageSource ?? (headerProviderMode === 'fixture' ? 'estimated' : 'unknown'),
           model_id: headerModelId,
           model_calls: headerModelCalls,
-          embedding_usage: null,
+          embedding_usage: data.execution?.embedding_tokens ? { estimated_tokens: data.execution.embedding_tokens } : null,
           latency_ms: latencyMs,
           estimated_cost_usd: estimatedCostUsd,
         };

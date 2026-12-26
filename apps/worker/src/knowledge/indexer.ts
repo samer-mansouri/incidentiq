@@ -4,11 +4,7 @@ import {
   type KnowledgeChunk,
   type KnowledgeSourceType,
 } from './chunker';
-import {
-  computeFixtureEmbedding,
-  FIXTURE_EMBEDDING_MODEL,
-  resolveEmbeddingDim,
-} from './embeddings';
+import { createEmbedder, type Embedder } from './embedder';
 import type { QdrantClient, QdrantPoint } from './qdrant';
 
 export interface DbClientLike {
@@ -35,7 +31,6 @@ export interface IndexSourceInput {
   revision: string;
   files: SourceFileInput[];
   collectionName?: string;
-  embeddingDim?: number;
 }
 
 export interface IndexSourceResult {
@@ -44,10 +39,17 @@ export interface IndexSourceResult {
   chunkCount: number;
   embeddingModel: string;
   embeddingDim: number;
+  embeddingTokens: number;
   status: 'active';
 }
 
-export const DEFAULT_QDRANT_COLLECTION = 'knowledge_chunks';
+/** The same chunk of the same revision always gets the same id, so indexing again never duplicates vectors. */
+function stableChunkId(chunk: KnowledgeChunk): string {
+  const h = createHash('sha256')
+    .update(JSON.stringify([chunk.revision_id, chunk.path, chunk.line_start, chunk.text_hash]))
+    .digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
 
 export function computeBundleContentHash(files: SourceFileInput[]): string {
   const hash = createHash('sha256');
@@ -65,11 +67,12 @@ export class KnowledgeIndexer {
   constructor(
     private readonly db: DbExecutorLike,
     private readonly qdrant: QdrantClient,
+    private readonly embedder: Embedder = createEmbedder(),
   ) {}
 
   async indexSource(input: IndexSourceInput): Promise<IndexSourceResult> {
-    const embeddingDim = resolveEmbeddingDim(input.embeddingDim);
-    const collectionName = input.collectionName ?? DEFAULT_QDRANT_COLLECTION;
+    const { model: embeddingModel, dim: embeddingDim } = this.embedder;
+    const collectionName = input.collectionName ?? this.embedder.collection;
     const contentHash = computeBundleContentHash(input.files);
     const revisionId = randomUUID();
 
@@ -87,7 +90,7 @@ export class KnowledgeIndexer {
         input.sourceId,
         input.revision,
         contentHash,
-        FIXTURE_EMBEDDING_MODEL,
+        embeddingModel,
         embeddingDim,
       ],
     );
@@ -106,14 +109,24 @@ export class KnowledgeIndexer {
           content: file.content,
           serviceSlug: file.service_slug ?? null,
         });
-        chunks.push(...fileChunks);
+        for (const chunk of fileChunks) chunks.push({ ...chunk, id: stableChunkId({ ...chunk, revision_id: effectiveRevisionId }) });
+      }
+      // A revision indexed before ids were stable keeps the ids that stored evidence already refers to.
+      const known = await this.db.query<{ id: string; path: string; line_start: number | null; text_hash: string }>(
+        `SELECT id, path, line_start, text_hash FROM platform.chunks WHERE project_id = $1 AND revision_id = $2`,
+        [input.projectId, effectiveRevisionId],
+      );
+      const knownIds = new Map(known.rows.map((r) => [JSON.stringify([r.path, r.line_start, r.text_hash]), r.id]));
+      for (const chunk of chunks) {
+        chunk.id = knownIds.get(JSON.stringify([chunk.path, chunk.line_start, chunk.text_hash])) ?? chunk.id;
       }
 
-      // 3. Generate deterministic fixture embeddings and upsert into Qdrant
+      // 3. Embed with the model that retrieval queries, and upsert into Qdrant
+      const { vectors, tokens: embeddingTokens } = await this.embedder.embed(chunks.map((c) => c.text));
       await this.qdrant.ensureCollection(collectionName, embeddingDim);
-      const points: QdrantPoint[] = chunks.map((chunk) => ({
+      const points: QdrantPoint[] = chunks.map((chunk, i) => ({
         id: chunk.id,
-        vector: computeFixtureEmbedding(chunk.text, embeddingDim),
+        vector: vectors[i]!,
         payload: {
           project_id: chunk.project_id,
           source_id: chunk.source_id,
@@ -175,7 +188,7 @@ export class KnowledgeIndexer {
            WHERE id = $4 AND project_id = $5`,
           [
             chunks.length,
-            FIXTURE_EMBEDDING_MODEL,
+            embeddingModel,
             embeddingDim,
             effectiveRevisionId,
             input.projectId,
@@ -194,8 +207,9 @@ export class KnowledgeIndexer {
         revisionId: effectiveRevisionId,
         contentHash,
         chunkCount: chunks.length,
-        embeddingModel: FIXTURE_EMBEDDING_MODEL,
+        embeddingModel,
         embeddingDim,
+        embeddingTokens,
         status: 'active',
       };
     } catch (err) {

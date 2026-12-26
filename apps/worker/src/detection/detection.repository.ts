@@ -1,6 +1,8 @@
 import * as crypto from 'node:crypto';
 import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 import { Pool, PoolClient, QueryResultRow } from 'pg';
+import { LATENCY_RELATIVE_FLOOR_MS } from './detection.rules';
+import { investigationLimits } from './investigation.limits';
 import type {
   AlertRecord,
   DetectionDb,
@@ -248,6 +250,125 @@ export class DetectionRepository implements OnModuleDestroy {
     return { incident, isNew: is_new };
   }
 
+  /**
+   * One failure raises alerts on every service it reaches. An alert joins an active incident when that incident
+   * already holds the same alert, or opened recently and is connected to it by failing or slow calls.
+   */
+  async joinRelatedIncident(
+    client: DetectionDbClient,
+    params: { projectId: string; fingerprint: string; affectedServices: string[]; windowStartIso: string; windowEndIso: string },
+  ): Promise<IncidentRecord | null> {
+    const active = await client.query<IncidentRecord & { holds_alert: boolean; is_recent: boolean }>(
+      `SELECT i.id, i.fingerprint, i.affected_services,
+              EXISTS (SELECT 1 FROM platform.incident_alerts ia
+                      JOIN platform.alerts a ON a.id = ia.alert_id AND a.project_id = ia.project_id
+                      WHERE ia.incident_id = i.id AND ia.project_id = i.project_id AND a.fingerprint = $2) AS holds_alert,
+              i.opened_at BETWEEN $3::timestamptz - interval '5 minutes' AND $3::timestamptz + interval '1 minute' AS is_recent
+       FROM platform.incidents i
+       WHERE i.project_id = $1 AND i.state NOT IN ('RESOLVED', 'DISMISSED') AND i.origin = 'detector'
+       ORDER BY i.opened_at`,
+      [params.projectId, params.fingerprint, params.windowEndIso],
+    );
+    if (active.rows.length === 0 || active.rows.some((i) => i.fingerprint === params.fingerprint)) return null;
+    let match = active.rows.find((i) => i.holds_alert);
+    const recent = active.rows.filter((i) => i.is_recent);
+    if (!match && recent.length > 0) {
+      const reach = await this.connectedServices(client, params);
+      match = recent.find((i) => i.affected_services.some((s) => reach.has(s)));
+    }
+    if (!match) return null;
+    const res = await client.query<IncidentRecord>(
+      `UPDATE platform.incidents
+       SET affected_services = (SELECT array_agg(DISTINCT s ORDER BY s) FROM unnest(affected_services || $3::text[]) AS s),
+           occurrence_count = occurrence_count + 1, version = version + 1,
+           last_seen_at = GREATEST(last_seen_at, $4::timestamptz)
+       WHERE id = $1 AND project_id = $2 RETURNING *`,
+      [match.id, params.projectId, params.affectedServices, params.windowEndIso],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  private async connectedServices(
+    client: DetectionDbClient,
+    params: { projectId: string; affectedServices: string[]; windowStartIso: string; windowEndIso: string },
+  ): Promise<Set<string>> {
+    const edges = await client.query<{ a: string; b: string }>(
+      `SELECT p.service_slug AS a, c.service_slug AS b
+       FROM platform.trace_spans c
+       JOIN platform.trace_spans p ON p.project_id = c.project_id AND p.trace_id = c.trace_id AND p.span_id = c.parent_span_id
+       WHERE c.project_id = $1 AND c.start_time >= $2::timestamptz - interval '1 minute' AND c.start_time < $3::timestamptz
+         AND c.service_slug <> p.service_slug
+       GROUP BY 1, 2
+       HAVING count(*) FILTER (WHERE c.status = 'error' OR p.status = 'error') >= greatest(2, count(*) * 0.05)
+           OR percentile_cont(0.95) WITHIN GROUP (ORDER BY p.duration_ms) >= $4`,
+      [params.projectId, params.windowStartIso, params.windowEndIso, LATENCY_RELATIVE_FLOOR_MS],
+    );
+    // "database" or "cache" names a kind of dependency, not one shared system, so it does not connect two services.
+    const generic = new Set(['database', 'cache']);
+    const reach = new Set(params.affectedServices.filter((s) => !generic.has(s)));
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const { a, b } of edges.rows) {
+        if (reach.has(a) !== reach.has(b)) {
+          reach.add(a).add(b);
+          grew = true;
+        }
+      }
+    }
+    return reach;
+  }
+
+  /** Errors, slowness or dependency failures of the service since the given time, by any rule. */
+  async hasBreachSince(projectId: string, serviceSlug: string, sinceIso: string): Promise<boolean> {
+    const res = await this.db.query(
+      `SELECT 1 FROM platform.detector_windows
+       WHERE project_id = $1 AND window_start >= $3::timestamptz AND result = 'breached'
+         AND $2 IN (split_part(scope_key, ':', 2), split_part(scope_key, ':', 3)) LIMIT 1`,
+      [projectId, serviceSlug, sinceIso],
+    );
+    return res.rows.length > 0;
+  }
+
+  async hasRecoveryRecorded(incident: IncidentRecord): Promise<boolean> {
+    const res = await this.db.query(
+      `SELECT 1 FROM platform.audit_events
+       WHERE project_id = $1 AND resource_id = $2 AND action = 'incident.recovery_observed'
+         AND (metadata->>'window_end')::timestamptz >= $3::timestamptz LIMIT 1`,
+      [incident.project_id, incident.id, incident.last_seen_at],
+    );
+    return res.rows.length > 0;
+  }
+
+  async infrastructureFailures(
+    projectId: string,
+    startIso: string,
+    endIso: string,
+  ): Promise<Array<{ environment: string; target: string; source_type: string; operation: string; message: string; events: number }>> {
+    const res = await this.db.query<{ environment: string; target: string; source_type: string; operation: string; message: string; events: number }>(
+      `SELECT environment, COALESCE(service_slug, workload, resource_name, host, source_instance) AS target, source_type,
+              (array_agg(operation ORDER BY event_time))[1] AS operation, (array_agg(message ORDER BY event_time))[1] AS message, count(*)::int AS events
+       FROM platform.infra_events
+       WHERE project_id = $1 AND severity IN ('error', 'critical')
+         AND category IN ('lifecycle', 'health', 'resource', 'scheduling', 'deployment', 'provisioning', 'automation')
+         AND ((event_time >= $2::timestamptz AND event_time < $3::timestamptz) OR (last_seen_at >= $2::timestamptz AND last_seen_at < $3::timestamptz))
+       GROUP BY 1, 2, 3`,
+      [projectId, startIso, endIso],
+    );
+    return res.rows;
+  }
+
+  /** Services that had steady traffic just before this window and sent nothing in it. */
+  async silentServices(projectId: string, startIso: string, endIso: string): Promise<Array<{ environment: string; service_slug: string }>> {
+    const res = await this.db.query<{ environment: string; service_slug: string }>(
+      `SELECT environment, service_slug FROM platform.telemetry_events
+       WHERE project_id = $1 AND event_time >= $2::timestamptz - interval '5 minutes' AND event_time < $3::timestamptz
+       GROUP BY 1, 2
+       HAVING count(*) FILTER (WHERE event_time < $2::timestamptz) >= 40 AND count(*) FILTER (WHERE event_time >= $2::timestamptz) = 0`,
+      [projectId, startIso, endIso],
+    );
+    return res.rows;
+  }
+
   async linkIncidentAlert(
     client: DetectionDbClient,
     projectId: string,
@@ -294,12 +415,7 @@ export class DetectionRepository implements OnModuleDestroy {
     const configHash = crypto
       .createHash('sha256')
       .update(
-        JSON.stringify({
-          provider_mode: params.providerMode,
-          max_query_rewrites: 1,
-          max_input_tokens: 4096,
-          max_output_tokens: 1024,
-        }),
+        JSON.stringify({ provider_mode: params.providerMode, ...investigationLimits() }),
       )
       .digest('hex');
 
