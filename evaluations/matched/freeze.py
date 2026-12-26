@@ -15,6 +15,15 @@ DEFAULT_MANIFEST_PATH = (
 )
 DEFAULT_ENGINE_DIR = REPO_ROOT / "services" / "ai-engine" / "app"
 DEFAULT_PROMPTS_DIR = REPO_ROOT / "simulation" / "fixtures" / "knowledge"
+# Detection, evidence queries and the simulator shape the result as much as the engine does. The runner is included too,
+# because it decides which traffic and telemetry a case sees.
+SYSTEM_SOURCES = (
+    "apps/api/src/investigation-tools/**/*.ts",
+    "apps/api/src/topology/**/*.ts",
+    "apps/worker/src/detection/**/*.ts",
+    "simulation/*/src/*.ts",
+    "evaluations/matched/*.py",
+)
 DEFAULT_PAID_LOCK_PATH = (
     REPO_ROOT / "evaluations" / "results" / "matched" / ".independent_paid_runs.json"
 )
@@ -34,6 +43,7 @@ def collect_manifest_files(
     engine_dir: Path = DEFAULT_ENGINE_DIR,
     prompts_dir: Path | None = DEFAULT_PROMPTS_DIR,
     extra_files: list[Path] | None = None,
+    root: Path = REPO_ROOT,
 ) -> list[Path]:
     files: list[Path] = []
     if dataset_path.is_file():
@@ -45,6 +55,8 @@ def collect_manifest_files(
         files.extend(sorted(p.resolve() for p in engine_dir.rglob("*.py") if p.is_file()))
     if prompts_dir is not None and prompts_dir.is_dir():
         files.extend(sorted(p.resolve() for p in prompts_dir.rglob("*.md") if p.is_file()))
+    for pattern in SYSTEM_SOURCES:
+        files.extend(sorted(p.resolve() for p in root.glob(pattern) if p.is_file() and "test" not in p.relative_to(root).parts))
     for extra in extra_files or []:
         if extra.is_file():
             files.append(extra.resolve())
@@ -75,6 +87,7 @@ def build_manifest(
         engine_dir=engine_dir,
         prompts_dir=prompts_dir,
         extra_files=extra_files,
+        root=root,
     ):
         entries[_rel_or_abs(file_path, root)] = sha256_file(file_path)
 

@@ -386,3 +386,10 @@ def test_routing_returns_to_its_project_even_after_a_failed_run(tmp_path: Path) 
             raise RuntimeError("stopped")
     assert key.read_text(encoding="utf-8") == "original"
     assert key.stat().st_mode & 0o777 == 0o600
+
+
+def test_the_freeze_covers_the_whole_measured_system(tmp_path: Path) -> None:
+    files = write_manifest(tmp_path / "manifest.json")["files"]
+    for part in ("services/ai-engine/app/", "apps/api/src/investigation-tools/", "apps/api/src/topology/", "apps/worker/src/detection/", "simulation/order/src/", "evaluations/matched/"):
+        assert any(name.startswith(part) for name in files), part
+    assert not any("node_modules" in name or "/test/" in name for name in files)
