@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
-import { createLogger, exportPauseMs, flushLogs, postTelemetry } from '../index.js';
+import { createLogger, createServiceServer, exportPauseMs, flushLogs, postTelemetry } from '../index.js';
 
 describe('telemetry export', () => {
   const bodies: Array<{ resourceLogs: Array<{ scopeLogs: Array<{ logRecords: unknown[] }> }> }> = [];
@@ -63,4 +63,42 @@ describe('telemetry export', () => {
     assert.ok(exportPauseMs(url) > 10_000);
     assert.equal(exportPauseMs(base), 0);
   });
+});
+
+it('control requests are printed but never exported', async () => {
+  const exported: string[] = [];
+  const collector = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      exported.push(body);
+      res.end('{}');
+    });
+  });
+  await new Promise<void>((r) => collector.listen(0, '127.0.0.1', r));
+  const { port } = collector.address() as AddressInfo;
+  process.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT = `http://127.0.0.1:${port}/v1/logs`;
+  const logger = createLogger('svc-under-test');
+  delete process.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT;
+  const service = createServiceServer({
+    serviceName: 'svc-under-test',
+    logger,
+    handler: async ({ res, url, traceCtx }) => {
+      logger.info(`handled ${url.pathname}`, traceCtx);
+      res.end('{}');
+    }
+  });
+  await new Promise<void>((r) => service.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(service.address() as AddressInfo).port}`;
+  try {
+    await fetch(`${base}/internal/fault`, { method: 'POST' });
+    await fetch(`${base}/orders`);
+    await flushLogs();
+    const sent = exported.join('\n');
+    assert.match(sent, /handled \/orders/);
+    assert.doesNotMatch(sent, /internal/);
+  } finally {
+    await new Promise((r) => service.close(r));
+    await new Promise((r) => collector.close(r));
+  }
 });

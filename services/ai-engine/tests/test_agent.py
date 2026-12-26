@@ -300,3 +300,13 @@ def test_throttled_container_is_cpu_pressure_not_a_failed_container() -> None:
     }
     categories = {(c["service"], c["category"]) for c in analyse(facts)["candidates"]}
     assert categories == {("billing", "cpu_pressure")}
+
+
+def test_measured_cpu_time_and_memory_growth_point_to_the_resource() -> None:
+    facts = Facts(onset="2026-12-26T10:00:00+00:00")
+    facts.logs["l1"] = {"id": "E1", "service": "billing", "severity": "WARN", "message": "Slow request completed", "count": 40, "cpu_share": 0.93}
+    facts.logs["l2"] = {"id": "E2", "service": "orders", "severity": "WARN", "message": "Slow request completed", "count": 40, "cpu_share": 0.04}
+    facts.metrics["m1"] = {"id": "E3", "service": "search", "metric": "container_memory_limit_ratio", "points": [[0, 0.25], [15, 0.31], [30, 0.62]]}
+    facts.metrics["m2"] = {"id": "E4", "service": "orders", "metric": "container_memory_limit_ratio", "points": [[0, 0.25], [15, 0.28]]}
+    categories = {(c["service"], c["category"]) for c in analyse(facts)["candidates"]}
+    assert categories == {("billing", "cpu_pressure"), ("search", "memory_pressure")}

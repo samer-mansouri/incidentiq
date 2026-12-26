@@ -195,6 +195,8 @@ def analyse(facts: Facts) -> dict[str, Any]:
                 matched = True
                 candidate(service, category).add(points * weight(service), note, log["id"])
                 break
+        if (log.get("cpu_share") or 0) >= 0.7:
+            candidate(service, "cpu_pressure").add(2.5 * weight(service), f"Slow requests of {service} spent {log['cpu_share']:.0%} of their time computing", log["id"])
         if kinds.get(dependency) == "cache" or "cache" in dependency or log.get("cache_status") in {"unavailable", "error"}:
             candidate(service, "cache_failure").add(3.0 * weight(service), note, log["id"])
         elif not matched and _REFUSED.search(text) and (kinds.get(dependency) == "database" or "database" in f"{dependency} {text}".lower()):
@@ -210,6 +212,8 @@ def analyse(facts: Facts) -> dict[str, Any]:
         service, name = metric.get("service"), str(metric.get("metric") or "")
         if service and points and "throttl" in name and max(points) >= 0.2:
             candidate(service, "cpu_pressure").add(2.0, f"{service} was CPU-throttled up to {max(points):.0%}", metric["id"])
+        if service and points and "memory_limit_ratio" in name and (max(points) >= 0.85 or max(points) - min(points) >= 0.25):
+            candidate(service, "memory_pressure").add(2.0, f"{service} memory went from {min(points):.0%} to {max(points):.0%} of its limit", metric["id"])
 
     for event in facts.infra.values():
         service = event.get("service")

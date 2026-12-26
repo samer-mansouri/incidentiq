@@ -444,10 +444,6 @@ export function createInventoryServer(options: {
 
               if (activeFault.mode === 'lock_wait') {
                 const holdSec = activeFault.lockHoldMs / 1000;
-                logger.warn('Holding inventory row lock during reservation', traceCtx, {
-                  product_id: product.id,
-                  lock_hold_ms: activeFault.lockHoldMs
-                });
                 await client.query('SELECT pg_sleep($1)', [holdSec]);
               }
 
