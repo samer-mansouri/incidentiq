@@ -128,8 +128,10 @@ class Demo:
         self.need(evidence, "the investigation kept no evidence")
         self.ok(f"{len(evidence)} pieces")
 
-        findings = done["findings"] or {}
-        hypotheses = findings.get("hypotheses") or []
+        findings = (done["findings"] or {}).get("structured_output")
+        self.need(findings and "hypotheses" in findings, "the investigation stored no structured findings")
+        # Without causal checks a hypothesis carries no state, so only an explicit rejection is left out.
+        hypotheses = [h for h in findings["hypotheses"] if h.get("state") != "rejected"]
         known = {e["local_id"] for e in evidence}
         cited = {ref for h in hypotheses for ref in h.get("supporting_evidence") or []}
         self.need(cited <= known, f"cited evidence that does not exist: {sorted(cited - known)}")
