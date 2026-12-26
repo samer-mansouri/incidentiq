@@ -157,6 +157,7 @@ def analyse(facts: Facts) -> dict[str, Any]:
         return candidates.setdefault((service, category), _Candidate(service, category))
 
     explained: dict[str, set[str]] = {}
+    unanswered: set[str] = set()
     gave_up: dict[str, list[tuple[str, str, str]]] = {}
     for (src, dst), edge in traced.items():
         src_stat = (facts.stats.get(src) or {}).get("during") or {}
@@ -184,6 +185,8 @@ def analyse(facts: Facts) -> dict[str, Any]:
             gave_up.setdefault(src, []).append((note, edge["id"], facts.stats[dst]["id"]))
         elif carries_errors or carries_delay:
             explained.setdefault(src, set()).add(dst)
+            if carries_errors:
+                unanswered.add(dst)
             # The called service is healthy, so the problem belongs to the caller and its link.
             candidate(src, "network_degradation").add(1.5, f"{what}, while {dst} itself answered normally", edge["id"], facts.stats[dst]["id"])
 
@@ -264,6 +267,9 @@ def analyse(facts: Facts) -> dict[str, Any]:
         # calls explains nothing by itself.
         if (service, category) in reported:
             points = 0.25 if service in related else 0.0
+        elif service in unanswered and event.get("severity") != "warning":
+            # Requests can wait in a stopped process and succeed later, so its own numbers look normal.
+            points = 2.5
         else:
             points = 2.0 if service in impaired else 1.0 if service in related or not impaired else 0.5
         reported.add((service, category))

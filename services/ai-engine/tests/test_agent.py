@@ -164,6 +164,16 @@ def test_a_caller_that_gives_up_early_is_not_a_network_problem() -> None:
     assert top(stat("order", 100, 70, 2100), stat("payment", 60, 0, 4), edge("order", "payment", 60, 55, 2000)) == ("order", "network_degradation")
 
 
+def test_a_stopped_container_explains_unanswered_calls() -> None:
+    items = [stat("order", 335, 174, 5020), stat("payment", 186, 0, 1), edge("order", "payment", 187, 174, 5001)]
+    paused = {"kind": "infra_event", "source_ref": "infra:1", "service": "payment", "time": ONSET, "excerpt": "error docker pause: Container payment paused",
+              "data": {"severity": "error", "operation": "pause", "source_type": "docker", "resource": "container/payment"}}
+    assert top(*items) == ("order", "network_degradation")
+    assert top(*items, paused) == ("payment", "infrastructure_failure")
+    # The same event on a service whose callers are fine does not take over.
+    assert top(*items, {**paused, "service": "catalog"}) == ("order", "network_degradation")
+
+
 def test_a_few_slow_requests_before_the_incident_do_not_hide_a_slow_service() -> None:
     payment = stat("payment", 50, 0, 230, before_p95=315)
     payment["data"]["during"]["p50"], payment["data"]["before"]["p50"] = 218, 1
