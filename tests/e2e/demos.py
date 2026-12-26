@@ -177,6 +177,9 @@ class Demo:
             "demo": self.name, "incident": incident_id, "investigation": run["id"], "provider": done["provider_mode"], "model": done["model_id"],
             "verdict": verdict, "tool_calls": len(tools), "latency_ms": done["latency_ms"], "cost_usd": usage.get("estimated_cost_usd"),
         }
+        # Every step can work while the diagnosis is still wrong or missing. That is not a successful demonstration.
+        if verdict != "matches":
+            raise AssertionError(f"diagnosis: every step completed, but the engine's answer {'was an abstention' if verdict == 'abstained' else 'does not match the fault'}")
 
     # -- simulated services ------------------------------------------------------
     def simulated(self, scenario: str, service: str, parameters: dict[str, Any] | None, expected: tuple[str, set[str]], release: bool = False) -> None:
