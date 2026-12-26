@@ -7,6 +7,7 @@ the same incident and input window so strategy differences remain strictly match
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import json
 import os
 import threading
@@ -55,6 +56,7 @@ from evaluations.matched.store import (
     insert_running_investigation,
     list_validated_memories,
     load_history,
+    preserved_routing,
     route_infrastructure,
     seed_history,
     VectorCopier,
@@ -706,6 +708,10 @@ def run_matched_eval(
             _collect_future(pending_futures.pop(0))
 
     last_cleared: datetime | None = None
+    routing = contextlib.ExitStack()
+    routing.enter_context(
+        preserved_routing(ingestion_key_file=cfg.ingestion_key_file, metrics_dir=cfg.metrics_dir, source_keys_file=cfg.source_keys_file)
+    )
     try:
         for idx, case in enumerate(selected_cases):
             pending_strategies = [s for s in cfg.strategies if (case.case_id, s) not in done_pairs]
@@ -909,6 +915,7 @@ def run_matched_eval(
         _drain_pending()
     finally:
         engine_pool.shutdown(wait=True)
+        routing.close()
 
     return {
         "split": dataset.split,

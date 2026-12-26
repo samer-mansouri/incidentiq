@@ -15,7 +15,7 @@ from evaluations.matched.freeze import check_and_record_paid_run, verify_manifes
 from evaluations.matched.injectors import ChangeRecordInjector, CompositeInjector, FaultWatchdog
 from evaluations.matched.runner import DEFAULT_HISTORY_PATH, RunnerConfig, _SeededTrafficDriver, load_existing_results, run_matched_eval
 from evaluations.matched.schema import validate_matched_dataset
-from evaluations.matched.store import VectorCopier, create_case_project, ProjectContext, load_history, route_infrastructure, seed_history
+from evaluations.matched.store import VectorCopier, create_case_project, preserved_routing, ProjectContext, load_history, route_infrastructure, seed_history
 
 
 class _FakeDb:
@@ -374,3 +374,17 @@ def test_traffic_overlaps_and_uses_the_sessions_it_creates() -> None:
     verified = [auth for name, auth in calls if name == "verify"]
     assert verified and set(verified) == {"Bearer session-1"}
     assert driver.errors == 0
+
+
+def test_routing_returns_to_its_project_even_after_a_failed_run(tmp_path: Path) -> None:
+    key, added = tmp_path / "ingestion-key", tmp_path / "source-keys.json"
+    key.write_text("original", encoding="utf-8")
+    key.chmod(0o600)
+    with pytest.raises(RuntimeError):
+        with preserved_routing(ingestion_key_file=str(key), source_keys_file=str(added)):
+            key.write_text("case", encoding="utf-8")
+            added.write_text("{}", encoding="utf-8")
+            raise RuntimeError("stopped")
+    assert key.read_text(encoding="utf-8") == "original"
+    assert key.stat().st_mode & 0o777 == 0o600
+    assert not added.exists()
