@@ -28,11 +28,13 @@ export function createSimPool(connectionString = process.env.DATABASE_URL_SIMULA
     connectionString,
     max: 20,
     idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 15_000
+    connectionTimeoutMillis: 10_000,
+    statement_timeout: 10_000,
+    idle_in_transaction_session_timeout: 10_000
   });
 
   pool.on('connect', (client: PoolClient) => {
-    void client.query('SET search_path TO simulation');
+    void client.query("SET search_path TO simulation; SET lock_timeout = '5s'");
   });
 
   pool.on('error', () => {
