@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://incidentiq.local/schemas/span-batch.schema.json",
+  "title": "SpanBatch",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "spans"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "spans": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": {
+        "$ref": "trace-span.schema.json"
+      }
+    }
+  }
+}

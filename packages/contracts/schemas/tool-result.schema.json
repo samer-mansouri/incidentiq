@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://incidentiq.local/schemas/tool-result.schema.json",
+  "title": "InvestigationToolResult",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "tool",
+    "status",
+    "summary",
+    "truncated",
+    "items"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "tool": {
+      "type": "string",
+      "enum": [
+        "search_logs",
+        "get_log_event",
+        "get_trace",
+        "search_traces",
+        "get_service_metrics",
+        "query_metric_range",
+        "get_detector_windows",
+        "get_service_dependencies",
+        "get_affected_services",
+        "get_recent_deployments",
+        "get_container_events",
+        "get_container_metrics",
+        "get_kubernetes_events",
+        "get_workload_health",
+        "get_pod_restart_history",
+        "inspect_deployment_revision",
+        "get_terraform_diagnostics",
+        "get_ansible_task_results",
+        "get_helm_release_events",
+        "get_argocd_sync_events",
+        "get_system_logs",
+        "get_database_metrics",
+        "query_infrastructure_metrics",
+        "find_related_configuration_changes",
+        "search_source_code",
+        "inspect_code_revision",
+        "search_runbooks",
+        "search_configuration_history",
+        "find_similar_incidents",
+        "retrieve_validated_findings",
+        "inspect_evidence"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "empty",
+        "unavailable"
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 1000
+    },
+    "truncated": {
+      "type": "boolean"
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "source_ref",
+          "excerpt"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "log_event",
+              "trace",
+              "error_group",
+              "knowledge_chunk",
+              "deployment",
+              "detector_window",
+              "metric_series",
+              "infra_event",
+              "config_change",
+              "service_dependency",
+              "causal_analysis",
+              "similar_incident"
+            ]
+          },
+          "source_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "source_revision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
+          },
+          "excerpt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64
+          },
+          "data": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  }
+}

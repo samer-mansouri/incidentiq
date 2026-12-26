@@ -16,24 +16,47 @@
     "model"
   ],
   "properties": {
-    "schema_version": { "const": 1 },
-    "incident_id": { "type": "string", "minLength": 1 },
-    "run_id": { "type": "string", "minLength": 1 },
+    "schema_version": {
+      "const": 1
+    },
+    "incident_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
     "status": {
       "type": "string",
-      "enum": ["review_required", "insufficient_evidence", "partial", "failed", "cancelled"]
+      "enum": [
+        "review_required",
+        "insufficient_evidence",
+        "partial",
+        "failed",
+        "cancelled"
+      ]
     },
     "observations": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["statement", "evidence_ids"],
+        "required": [
+          "statement",
+          "evidence_ids"
+        ],
         "properties": {
-          "statement": { "type": "string", "minLength": 1 },
+          "statement": {
+            "type": "string",
+            "minLength": 1
+          },
           "evidence_ids": {
             "type": "array",
-            "items": { "type": "string", "pattern": "^E[0-9]+$" }
+            "items": {
+              "type": "string",
+              "pattern": "^E[0-9]+$"
+            }
           }
         }
       }
@@ -55,23 +78,114 @@
           "verification_steps"
         ],
         "properties": {
-          "rank": { "type": "integer", "minimum": 1, "maximum": 10 },
-          "cause_category": { "type": "string", "minLength": 1 },
-          "affected_service": { "type": "string", "minLength": 1 },
-          "summary": { "type": "string", "minLength": 1 },
+          "rank": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
+          "cause_category": {
+            "type": "string",
+            "minLength": 1
+          },
+          "affected_service": {
+            "type": "string",
+            "minLength": 1
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1
+          },
           "supporting_evidence": {
             "type": "array",
-            "items": { "type": "string", "pattern": "^E[0-9]+$" }
+            "items": {
+              "type": "string",
+              "pattern": "^E[0-9]+$"
+            }
           },
           "contradicting_evidence": {
             "type": "array",
-            "items": { "type": "string", "pattern": "^E[0-9]+$" }
+            "items": {
+              "type": "string",
+              "pattern": "^E[0-9]+$"
+            }
           },
-          "confidence": { "type": "string", "enum": ["low", "medium", "high"] },
-          "limitations": { "type": "string" },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "limitations": {
+            "type": "string"
+          },
           "verification_steps": {
             "type": "array",
-            "items": { "type": "string", "minLength": 1 }
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "leading",
+              "alternative",
+              "rejected"
+            ]
+          },
+          "missing_evidence": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          },
+          "uncertainties": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          },
+          "support_checks": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "check",
+                "result"
+              ],
+              "properties": {
+                "check": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                },
+                "result": {
+                  "type": "string",
+                  "enum": [
+                    "supported",
+                    "contradicted",
+                    "not_tested"
+                  ]
+                },
+                "evidence_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^E[0-9]+$"
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -81,31 +195,264 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["action", "requires_review"],
+        "required": [
+          "action",
+          "requires_review"
+        ],
         "properties": {
-          "action": { "type": "string", "minLength": 1 },
-          "requires_review": { "const": true }
+          "action": {
+            "type": "string",
+            "minLength": 1
+          },
+          "requires_review": {
+            "const": true
+          },
+          "kind": {
+            "type": "string",
+            "maxLength": 600
+          },
+          "rationale": {
+            "type": "string",
+            "maxLength": 600
+          },
+          "risk": {
+            "type": "string",
+            "maxLength": 600
+          },
+          "prerequisites": {
+            "type": "string",
+            "maxLength": 600
+          },
+          "rollback": {
+            "type": "string",
+            "maxLength": 600
+          },
+          "expected_effect": {
+            "type": "string",
+            "maxLength": 600
+          },
+          "evidence_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^E[0-9]+$"
+            }
+          }
         }
       }
     },
     "limitations": {
       "type": "array",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      }
     },
     "model": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "prompt_version"],
+      "required": [
+        "id",
+        "prompt_version"
+      ],
       "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "prompt_version": { "type": "string", "minLength": 1 },
-        "provider_mode": { "type": "string", "enum": ["fixture", "openai"] },
-        "langfuse_trace_id": { "type": ["string", "null"] }
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prompt_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "provider_mode": {
+          "type": "string",
+          "enum": [
+            "fixture",
+            "openai"
+          ]
+        },
+        "langfuse_trace_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
       }
     },
     "evidence_registry": {
       "type": "array",
-      "items": { "$ref": "evidence-registry-entry.schema.json" }
+      "items": {
+        "$ref": "evidence-registry-entry.schema.json"
+      }
+    },
+    "causal_graph": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nodes",
+        "edges"
+      ],
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "maxItems": 60,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "kind",
+              "role"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "service",
+                  "database",
+                  "cache",
+                  "queue",
+                  "external",
+                  "infrastructure"
+                ]
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "origin",
+                  "upstream_symptom",
+                  "downstream_failure",
+                  "secondary",
+                  "unrelated"
+                ]
+              },
+              "score": {
+                "type": "number"
+              },
+              "reasons": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                }
+              }
+            }
+          }
+        },
+        "edges": {
+          "type": "array",
+          "maxItems": 120,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "to",
+              "basis"
+            ],
+            "properties": {
+              "from": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "to": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "basis": {
+                "type": "string",
+                "enum": [
+                  "trace",
+                  "declared"
+                ]
+              },
+              "calls": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "errors": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "p95_ms": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "strategy",
+        "stages",
+        "tool_calls",
+        "generations",
+        "stop_reason"
+      ],
+      "properties": {
+        "strategy": {
+          "type": "string",
+          "enum": [
+            "rules",
+            "causal",
+            "llm_basic",
+            "llm_rag",
+            "llm_causal",
+            "agent",
+            "agent_memory"
+          ]
+        },
+        "stages": {
+          "type": "array",
+          "maxItems": 60,
+          "items": {
+            "type": "object"
+          }
+        },
+        "tool_calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "generations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "embedding_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "retrieval_rounds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "estimated_cost_usd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "stop_reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      }
     }
   }
 }

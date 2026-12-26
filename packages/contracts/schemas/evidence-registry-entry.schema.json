@@ -4,16 +4,52 @@
   "title": "EvidenceRegistryEntry",
   "type": "object",
   "additionalProperties": false,
-  "required": ["local_id", "kind", "source_ref", "excerpt", "content_hash"],
+  "required": [
+    "local_id",
+    "kind",
+    "source_ref",
+    "excerpt",
+    "content_hash"
+  ],
   "properties": {
-    "local_id": { "type": "string", "pattern": "^E[0-9]+$" },
+    "local_id": {
+      "type": "string",
+      "pattern": "^E[0-9]+$"
+    },
     "kind": {
       "type": "string",
-      "enum": ["log_event", "trace", "error_group", "knowledge_chunk", "deployment", "detector_window"]
+      "enum": [
+        "log_event",
+        "trace",
+        "error_group",
+        "knowledge_chunk",
+        "deployment",
+        "detector_window",
+        "metric_series",
+        "infra_event",
+        "config_change",
+        "service_dependency",
+        "causal_analysis",
+        "similar_incident"
+      ]
     },
-    "source_ref": { "type": "string", "minLength": 1 },
-    "source_revision": { "type": ["string", "null"] },
-    "excerpt": { "type": "string", "maxLength": 4096 },
-    "content_hash": { "type": "string", "minLength": 8 }
+    "source_ref": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_revision": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "excerpt": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "content_hash": {
+      "type": "string",
+      "minLength": 8
+    }
   }
 }

@@ -74,7 +74,10 @@
         "state": "OPEN",
         "severity": "high",
         "origin": "detector",
-        "affected_services": ["order", "payment"],
+        "affected_services": [
+          "order",
+          "payment"
+        ],
         "occurrence_count": 3,
         "version": 1,
         "opened_at": "2026-12-18T14:33:00Z",
@@ -94,7 +97,9 @@
         "state": "AUTO_FIXED",
         "severity": "high",
         "origin": "detector",
-        "affected_services": ["payment"],
+        "affected_services": [
+          "payment"
+        ],
         "occurrence_count": 1,
         "version": 1,
         "opened_at": "2026-12-18T14:33:00Z",
@@ -115,7 +120,9 @@
           "start": "2026-12-18T14:30:00Z",
           "end": "2026-12-18T14:35:00Z"
         },
-        "pinned_revisions": ["rev_01"],
+        "pinned_revisions": [
+          "rev_01"
+        ],
         "config": {
           "provider_mode": "fixture",
           "model_id": "fixture-v1",
@@ -138,7 +145,12 @@
         "run_id": "run_01",
         "status": "review_required",
         "observations": [
-          { "statement": "Checkout requests returned 503", "evidence_ids": ["E1"] }
+          {
+            "statement": "Checkout requests returned 503",
+            "evidence_ids": [
+              "E1"
+            ]
+          }
         ],
         "hypotheses": [
           {
@@ -146,15 +158,23 @@
             "cause_category": "dependency_unavailable",
             "affected_service": "payment",
             "summary": "The payment dependency appears unavailable",
-            "supporting_evidence": ["E1", "E2"],
+            "supporting_evidence": [
+              "E1",
+              "E2"
+            ],
             "contradicting_evidence": [],
             "confidence": "medium",
             "limitations": "No external provider telemetry available",
-            "verification_steps": ["Verify payment service health in demo environment"]
+            "verification_steps": [
+              "Verify payment service health in demo environment"
+            ]
           }
         ],
         "recommended_actions": [
-          { "action": "Inspect payment dependency status", "requires_review": true }
+          {
+            "action": "Inspect payment dependency status",
+            "requires_review": true
+          }
         ],
         "limitations": [],
         "model": {
@@ -187,10 +207,16 @@
         "observations": [],
         "hypotheses": [],
         "recommended_actions": [
-          { "action": "Auto restart production service", "requires_review": false }
+          {
+            "action": "Auto restart production service",
+            "requires_review": false
+          }
         ],
         "limitations": [],
-        "model": { "id": "fixture-v1", "prompt_version": "v1" }
+        "model": {
+          "id": "fixture-v1",
+          "prompt_version": "v1"
+        }
       }
     },
     {
@@ -205,10 +231,19 @@
         "observations": [],
         "hypotheses": [],
         "recommended_actions": [
-          { "action": "Verify telemetry collector health and gather missing logs", "requires_review": true }
+          {
+            "action": "Verify telemetry collector health and gather missing logs",
+            "requires_review": true
+          }
         ],
-        "limitations": ["No telemetry events were returned for the selected window."],
-        "model": { "id": "fixture-v1", "prompt_version": "v1", "provider_mode": "fixture" }
+        "limitations": [
+          "No telemetry events were returned for the selected window."
+        ],
+        "model": {
+          "id": "fixture-v1",
+          "prompt_version": "v1",
+          "provider_mode": "fixture"
+        }
       }
     },
     {
@@ -225,7 +260,10 @@
         "causation_id": "inc_01",
         "producer": "apps/api",
         "payload_ref": null,
-        "payload": { "investigation_id": "run_01", "incident_id": "inc_01" }
+        "payload": {
+          "investigation_id": "run_01",
+          "incident_id": "inc_01"
+        }
       }
     },
     {
@@ -246,7 +284,9 @@
         "scenario_id": "S01",
         "service": "payment",
         "duration_seconds": 60,
-        "parameters": { "error_rate": 1.0 }
+        "parameters": {
+          "error_rate": 1.0
+        }
       }
     },
     {
@@ -267,6 +307,185 @@
         "code": "CONFLICT_STALE_VERSION",
         "message": "Incident version mismatch; reload and retry.",
         "correlation_id": "corr_01"
+      }
+    },
+    {
+      "name": "valid_span_batch",
+      "schema_id": "https://incidentiq.local/schemas/span-batch.schema.json",
+      "expect_valid": true,
+      "payload": {
+        "schema_version": 1,
+        "spans": [
+          {
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+            "span_id": "00f067aa0ba902b7",
+            "parent_span_id": null,
+            "service": "order",
+            "environment": "simulation",
+            "operation": "POST /orders",
+            "kind": "server",
+            "start_time": "2026-12-18T14:32:08.157Z",
+            "duration_ms": 42.5,
+            "status": "ok",
+            "http_status": 201
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid_span_negative_duration",
+      "schema_id": "https://incidentiq.local/schemas/trace-span.schema.json",
+      "expect_valid": false,
+      "payload": {
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "span_id": "00f067aa0ba902b7",
+        "parent_span_id": null,
+        "service": "order",
+        "environment": "simulation",
+        "operation": "POST /orders",
+        "kind": "server",
+        "start_time": "2026-12-18T14:32:08.157Z",
+        "duration_ms": -1,
+        "status": "ok",
+        "http_status": 201
+      }
+    },
+    {
+      "name": "valid_infra_event_batch",
+      "schema_id": "https://incidentiq.local/schemas/infra-event-batch.schema.json",
+      "expect_valid": true,
+      "payload": {
+        "schema_version": 1,
+        "events": [
+          {
+            "schema_version": 1,
+            "event_key": "pod/shop/api-1:BackOff",
+            "source_type": "kubernetes",
+            "environment": "test",
+            "cluster": "lab",
+            "namespace": "shop",
+            "service": "api",
+            "resource_kind": "Pod",
+            "resource_name": "api-1",
+            "event_time": "2026-12-18T14:32:08.157Z",
+            "observed_time": "2026-12-18T14:32:08.157Z",
+            "severity": "warning",
+            "category": "lifecycle",
+            "operation": "BackOff",
+            "message": "Back-off restarting failed container"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid_infra_event_unknown_field",
+      "schema_id": "https://incidentiq.local/schemas/infra-event.schema.json",
+      "expect_valid": false,
+      "payload": {
+        "schema_version": 1,
+        "event_key": "pod/shop/api-1:BackOff",
+        "source_type": "kubernetes",
+        "environment": "test",
+        "cluster": "lab",
+        "namespace": "shop",
+        "service": "api",
+        "resource_kind": "Pod",
+        "resource_name": "api-1",
+        "event_time": "2026-12-18T14:32:08.157Z",
+        "observed_time": "2026-12-18T14:32:08.157Z",
+        "severity": "warning",
+        "category": "lifecycle",
+        "operation": "BackOff",
+        "message": "Back-off restarting failed container",
+        "raw_state": "x"
+      }
+    },
+    {
+      "name": "valid_deployment_record",
+      "schema_id": "https://incidentiq.local/schemas/deployment-record.schema.json",
+      "expect_valid": true,
+      "payload": {
+        "schema_version": 1,
+        "external_key": "rel-12",
+        "service": "order",
+        "environment": "simulation",
+        "kind": "deploy",
+        "revision": "r12",
+        "previous_revision": "r11",
+        "status": "succeeded",
+        "config_changes": [
+          {
+            "key": "POOL_MAX",
+            "before": "10",
+            "after": "1"
+          }
+        ],
+        "started_at": "2026-12-18T14:32:08.157Z"
+      }
+    },
+    {
+      "name": "invalid_deployment_record_kind",
+      "schema_id": "https://incidentiq.local/schemas/deployment-record.schema.json",
+      "expect_valid": false,
+      "payload": {
+        "schema_version": 1,
+        "external_key": "rel-12",
+        "service": "order",
+        "environment": "simulation",
+        "kind": "hotfix",
+        "revision": "r12",
+        "previous_revision": "r11",
+        "status": "succeeded",
+        "config_changes": [
+          {
+            "key": "POOL_MAX",
+            "before": "10",
+            "after": "1"
+          }
+        ],
+        "started_at": "2026-12-18T14:32:08.157Z"
+      }
+    },
+    {
+      "name": "valid_tool_result",
+      "schema_id": "https://incidentiq.local/schemas/tool-result.schema.json",
+      "expect_valid": true,
+      "payload": {
+        "schema_version": 1,
+        "tool": "search_logs",
+        "status": "ok",
+        "summary": "1 event",
+        "truncated": false,
+        "items": [
+          {
+            "kind": "log_event",
+            "source_ref": "evt_1",
+            "excerpt": "ERROR order: failed",
+            "time": "2026-12-18T14:32:08.157Z",
+            "service": "order"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid_tool_result_unlisted_tool",
+      "schema_id": "https://incidentiq.local/schemas/tool-result.schema.json",
+      "expect_valid": false,
+      "payload": {
+        "schema_version": 1,
+        "tool": "run_shell",
+        "status": "ok",
+        "summary": "1 event",
+        "truncated": false,
+        "items": [
+          {
+            "kind": "log_event",
+            "source_ref": "evt_1",
+            "excerpt": "ERROR order: failed",
+            "time": "2026-12-18T14:32:08.157Z",
+            "service": "order"
+          }
+        ]
       }
     }
   ]
