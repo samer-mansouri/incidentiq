@@ -13,7 +13,7 @@ import pytest
 from evaluations.matched.budget import BudgetExhausted, BudgetLedger
 from evaluations.matched.freeze import check_and_record_paid_run, verify_manifest, write_manifest
 from evaluations.matched.injectors import ChangeRecordInjector, CompositeInjector, FaultWatchdog
-from evaluations.matched.runner import DEFAULT_HISTORY_PATH, RunnerConfig, load_existing_results, run_matched_eval
+from evaluations.matched.runner import DEFAULT_HISTORY_PATH, RunnerConfig, _SeededTrafficDriver, load_existing_results, run_matched_eval
 from evaluations.matched.schema import validate_matched_dataset
 from evaluations.matched.store import VectorCopier, create_case_project, ProjectContext, load_history, route_infrastructure, seed_history
 
@@ -348,3 +348,29 @@ def test_overlap_caps_engine_concurrency_at_two(tmp_path: Path) -> None:
     )
     assert summary["written_records"] == 6
     assert max_seen <= 2
+
+
+def test_traffic_overlaps_and_uses_the_sessions_it_creates() -> None:
+    lock = threading.Lock()
+    running = peak = 0
+    calls: list[tuple[str, str | None]] = []
+
+    def slow(url: str, **kwargs: Any) -> tuple[int, dict[str, Any]]:
+        nonlocal running, peak
+        with lock:
+            running += 1
+            peak = max(peak, running)
+            calls.append((url.rsplit("/", 1)[-1], (kwargs.get("headers") or {}).get("Authorization")))
+        time.sleep(0.2)
+        with lock:
+            running -= 1
+        return 200, {"token": "session-1"}
+
+    driver = _SeededTrafficDriver("http://gateway", {"target_rps": 20, "mix": {"browse": 0.2, "auth": 0.8, "checkout": 0.0, "order_lookup": 0.0}}, 7, slow)
+    driver.start()
+    time.sleep(1.0)
+    driver.stop()
+    assert peak >= 3
+    verified = [auth for name, auth in calls if name == "verify"]
+    assert verified and set(verified) == {"Bearer session-1"}
+    assert driver.errors == 0

@@ -90,8 +90,22 @@ def _pick_operation(r: float, mix: dict[str, float]) -> str:
     return "order_lookup"
 
 
+_USERS = ("alex.demo@example.invalid", "sam.demo@example.invalid", "jordan.demo@example.invalid")
+_PRODUCTS = (
+    "22222222-2222-4222-8222-222222222201",
+    "22222222-2222-4222-8222-222222222202",
+    "22222222-2222-4222-8222-222222222203",
+)
+
+
 class _SeededTrafficDriver:
-    """Background seeded HTTP traffic driver targeting sim-gateway."""
+    """Background seeded HTTP traffic driver targeting sim-gateway.
+
+    Requests start on a fixed schedule and may overlap, as they do from real users: a driver that waits for each
+    answer never fills a connection pool and slows down together with the service it should be measuring.
+    """
+
+    MAX_IN_FLIGHT = 24
 
     def __init__(
         self,
@@ -106,6 +120,9 @@ class _SeededTrafficDriver:
         self.http_fn = http_fn
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+        self._slots = threading.Semaphore(self.MAX_IN_FLIGHT)
+        self._recent_refs: list[str] = []
         self.requests_sent = 0
         self.errors = 0
 
@@ -123,53 +140,65 @@ class _SeededTrafficDriver:
         rps = max(1.0, min(30.0, float(self.workload.get("target_rps", 6))))
         interval = 1.0 / rps
         mix = self.workload["mix"]
-        users = ("alex.demo@example.invalid", "sam.demo@example.invalid", "jordan.demo@example.invalid")
-        products = (
-            "22222222-2222-4222-8222-222222222201",
-            "22222222-2222-4222-8222-222222222202",
-            "22222222-2222-4222-8222-222222222203",
-        )
-        recent_refs: list[str] = []
         idx = 0
-        while not self._stop.is_set():
-            started = time.monotonic()
-            op = _pick_operation(rand(), mix)
-            user = users[int(rand() * len(users)) % len(users)]
-            product = products[int(rand() * len(products)) % len(products)]
-            idx += 1
-            try:
-                if op == "browse":
-                    self.http_fn(f"{self.gateway_url}/products", method="GET", timeout_seconds=8.0)
-                elif op == "auth":
+        due = time.monotonic()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=self.MAX_IN_FLIGHT) as pool:
+            while not self._stop.is_set():
+                op = _pick_operation(rand(), mix)
+                user = _USERS[int(rand() * len(_USERS)) % len(_USERS)]
+                product = _PRODUCTS[int(rand() * len(_PRODUCTS)) % len(_PRODUCTS)]
+                idx += 1
+                if self._slots.acquire(blocking=False):
+                    pool.submit(self._send, op, user, product, idx)
+                else:
+                    self._count(errors=1)
+                due += interval
+                self._stop.wait(max(0.0, due - time.monotonic()))
+
+    def _count(self, *, sent: int = 0, errors: int = 0) -> None:
+        with self._lock:
+            self.requests_sent += sent
+            self.errors += errors
+
+    def _send(self, op: str, user: str, product: str, idx: int) -> None:
+        try:
+            if op == "browse":
+                self.http_fn(f"{self.gateway_url}/products", method="GET", timeout_seconds=8.0)
+            elif op == "auth":
+                _, session = self.http_fn(
+                    f"{self.gateway_url}/auth/login", method="POST", payload={"email": user}, timeout_seconds=8.0
+                )
+                # A session is used after it is created, which is what reads the session cache.
+                if isinstance(session, dict) and isinstance(session.get("token"), str):
                     self.http_fn(
-                        f"{self.gateway_url}/auth/login",
-                        method="POST",
-                        payload={"email": user},
+                        f"{self.gateway_url}/auth/verify",
+                        method="GET",
+                        headers={"Authorization": f"Bearer {session['token']}"},
                         timeout_seconds=8.0,
                     )
-                elif op == "checkout":
-                    st, body = self.http_fn(
-                        f"{self.gateway_url}/checkout",
-                        method="POST",
-                        payload={
-                            "user_email": user,
-                            "items": [{"product_id": product, "quantity": 1 + (idx % 2)}],
-                        },
-                        timeout_seconds=10.0,
-                    )
-                    if st in (201, 502) and isinstance(body.get("order_ref"), str):
-                        recent_refs.append(body["order_ref"])
-                        if len(recent_refs) > 40:
-                            recent_refs.pop(0)
+            elif op == "checkout":
+                st, body = self.http_fn(
+                    f"{self.gateway_url}/checkout",
+                    method="POST",
+                    payload={"user_email": user, "items": [{"product_id": product, "quantity": 1 + (idx % 2)}]},
+                    timeout_seconds=10.0,
+                )
+                if st in (201, 502) and isinstance(body.get("order_ref"), str):
+                    with self._lock:
+                        self._recent_refs = [*self._recent_refs[-39:], body["order_ref"]]
+            else:
+                with self._lock:
+                    refs = self._recent_refs
+                    ref = refs[idx % len(refs)] if refs else None
+                if ref is None:
+                    self.http_fn(f"{self.gateway_url}/products", method="GET", timeout_seconds=8.0)
                 else:
-                    ref = recent_refs[idx % len(recent_refs)] if recent_refs else "ord-missing-ref"
                     self.http_fn(f"{self.gateway_url}/orders/{ref}", method="GET", timeout_seconds=8.0)
-                self.requests_sent += 1
-            except Exception:
-                self.errors += 1
-            remaining = interval - (time.monotonic() - started)
-            if remaining > 0:
-                self._stop.wait(remaining)
+            self._count(sent=1)
+        except Exception:
+            self._count(errors=1)
+        finally:
+            self._slots.release()
 
 
 def _utc_now() -> datetime:
