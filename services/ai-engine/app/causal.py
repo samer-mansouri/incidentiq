@@ -125,6 +125,10 @@ def _is_slow(stat: dict[str, Any]) -> bool:
     return p95 >= 1000
 
 
+def _received(stat: dict[str, Any], edge: dict[str, Any]) -> bool:
+    return ((stat.get("during") or {}).get("requests") or 0) >= 0.8 * edge["calls"]
+
+
 def analyse(facts: Facts) -> dict[str, Any]:
     """Rank origins by following failing and slow calls to the deepest service that explains them."""
     traced = {k: e for k, e in facts.edges.items() if e.get("basis") == "trace" and e.get("calls")}
@@ -153,6 +157,7 @@ def analyse(facts: Facts) -> dict[str, Any]:
         return candidates.setdefault((service, category), _Candidate(service, category))
 
     explained: dict[str, set[str]] = {}
+    gave_up: dict[str, list[tuple[str, str, str]]] = {}
     for (src, dst), edge in traced.items():
         src_stat = (facts.stats.get(src) or {}).get("during") or {}
         carries_errors = bad_edge(edge) and edge["errors"] >= 0.5 * max(1, src_stat.get("errors") or 0)
@@ -173,6 +178,10 @@ def analyse(facts: Facts) -> dict[str, Any]:
                 explained.setdefault(src, set()).add(dst)
             if dst not in facts.stats:
                 candidate(dst, "dependency_outage").add(1.5, f"{what}, and {dst} recorded no request", edge["id"])
+        elif carries_errors and not carries_delay and (edge.get("p95_ms") or 0) < 100 and _received(facts.stats[dst], edge):
+            # The called service got the calls and answered in time. A caller that fails them quickly gave up by itself.
+            note = f"{what} within {max(1, round(edge.get('p95_ms') or 0))} ms, although {dst} received them and answered normally, so {src} itself gave up"
+            gave_up.setdefault(src, []).append((note, edge["id"], facts.stats[dst]["id"]))
         elif carries_errors or carries_delay:
             explained.setdefault(src, set()).add(dst)
             # The called service is healthy, so the problem belongs to the caller and its link.
@@ -188,6 +197,8 @@ def analyse(facts: Facts) -> dict[str, Any]:
             own_failure[name] = candidate(name, category)
             callers = [e["id"] for (_, to), e in traced.items() if to == name and bad_edge(e)]
             own_failure[name].add(1.0 + rate, f"{name} failed {rate:.0%} of its requests and no failing downstream service explains it", stat["id"], *callers[:2])
+            for note, *ids in gave_up.get(name, []):
+                own_failure[name].add(0.3, note, *ids)
         elif name in slow:
             candidate(name, "latency_degradation").add(1.5, f"{name} became slow and no slow downstream service explains it", stat["id"])
         else:

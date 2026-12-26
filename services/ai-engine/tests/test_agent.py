@@ -153,6 +153,17 @@ def test_an_unfamiliar_error_of_the_failing_service_supports_the_finding() -> No
     assert set(best["evidence"]) == {"E2", "E3", "E4"}
 
 
+def test_a_caller_that_gives_up_early_is_not_a_network_problem() -> None:
+    items = [stat("order", 100, 70, 8), stat("payment", 60, 0, 4), edge("order", "payment", 60, 55, 3), log("order", "Payment authorization request timed out", error_code="ABORT_ERR")]
+    best = analyse(facts(*items))["candidates"][0]
+    assert (best["service"], best["category"]) == ("order", "dependency_outage")
+    assert any("order itself gave up" in reason for reason in best["reasons"])
+    assert top(*items, change("order", "2026-05-01T09:55:00Z")) == ("order", "bad_release")
+    # Calls that never reached the service, or that waited long, still point at the link.
+    assert top(stat("order", 100, 70, 8), stat("payment", 5, 0, 4), edge("order", "payment", 60, 55, 3)) == ("order", "network_degradation")
+    assert top(stat("order", 100, 70, 2100), stat("payment", 60, 0, 4), edge("order", "payment", 60, 55, 2000)) == ("order", "network_degradation")
+
+
 def test_a_few_slow_requests_before_the_incident_do_not_hide_a_slow_service() -> None:
     payment = stat("payment", 50, 0, 230, before_p95=315)
     payment["data"]["during"]["p50"], payment["data"]["before"]["p50"] = 218, 1

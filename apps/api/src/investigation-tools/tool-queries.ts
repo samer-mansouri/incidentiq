@@ -47,6 +47,7 @@ export async function groupedLogs(
             max(CASE WHEN attributes->>'duration_ms' ~ '^[0-9.]+$' THEN (attributes->>'duration_ms')::float8 END) AS max_ms,
             sum((attributes->>'process_cpu_ms')::float8) FILTER (WHERE attributes->>'process_cpu_ms' ~ '^[0-9.]+$')
               / NULLIF(sum((attributes->>'duration_ms')::float8) FILTER (WHERE attributes->>'process_cpu_ms' ~ '^[0-9.]+$' AND attributes->>'duration_ms' ~ '^[0-9.]+$'), 0) AS cpu_share,
+            max(CASE WHEN attributes->>'timeout_ms' ~ '^[0-9.]+$' THEN (attributes->>'timeout_ms')::float8 END) AS timeout_ms,
             max(CASE WHEN attributes->>'process_rss_mb' ~ '^[0-9.]+$' THEN (attributes->>'process_rss_mb')::float8 END) AS rss_mb
      FROM platform.telemetry_events
      WHERE project_id = $1 AND event_time >= $2::timestamptz AND event_time <= $3::timestamptz
@@ -68,7 +69,7 @@ export async function groupedLogs(
     const details = [
       r.path && `path=${r.path}`, r.status_code && `status=${r.status_code}`, r.error_code && `error_code=${r.error_code}`,
       r.dependency && `dependency=${r.dependency}`, r.cache_status && `cache_status=${r.cache_status}`,
-      r.max_ms !== null && `max_duration=${ms(r.max_ms)}`, cpuShare !== null && `time_on_cpu=${Math.round(cpuShare * 100)}%`,
+      r.timeout_ms !== null && `configured_timeout=${r.timeout_ms}ms`, r.max_ms !== null && `max_duration=${ms(r.max_ms)}`, cpuShare !== null && `time_on_cpu=${Math.round(cpuShare * 100)}%`,
       r.rss_mb !== null && `process_memory=${Math.round(r.rss_mb)}MB`,
     ].filter(Boolean).join(' ');
     return {
