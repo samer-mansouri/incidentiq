@@ -6,8 +6,10 @@ import { DatabaseModule } from './database/database.module';
 import { EvaluationsModule } from './evaluations/evaluations.module';
 import { HealthController } from './health/health.controller';
 import { IncidentsModule } from './incidents/incidents.module';
+import { InfrastructureModule } from './infrastructure/infrastructure.module';
 import { InsightsModule } from './insights/insights.module';
 import { InternalModule } from './internal/internal.module';
+import { InvestigationToolsModule } from './investigation-tools/investigation-tools.module';
 import { InvestigationsModule } from './investigations/investigations.module';
 import { KnowledgeModule } from './knowledge/knowledge.module';
 import { ProjectsModule } from './projects/projects.module';
@@ -24,6 +26,8 @@ import { TelemetryModule } from './telemetry/telemetry.module';
     IncidentsModule,
     InvestigationsModule,
     InternalModule,
+    InfrastructureModule,
+    InvestigationToolsModule,
     ReportsModule,
     TelemetryModule,
     KnowledgeModule,
