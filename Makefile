@@ -2,7 +2,7 @@ COMPOSE_PROJECT_NAME ?= incidentiq
 COMPOSE := docker compose -p $(COMPOSE_PROJECT_NAME) -f compose.yaml
 PYTHON := $(shell if [ -x .venv/bin/python ]; then echo .venv/bin/python; else echo python3; fi)
 
-.PHONY: help bootstrap up up-full down ps logs seed demo eval traffic test-e2e test-perf test-contracts test-migrations check-hygiene verify-setup test
+.PHONY: help bootstrap up up-full down ps logs seed demo demo-dependency demo-release demo-external eval traffic test-e2e test-perf test-contracts test-migrations check-hygiene verify-setup test
 
 help:
 	@echo "IncidentIQ commands:"
@@ -15,6 +15,7 @@ help:
 	@echo "  make logs             - Tail container logs"
 	@echo "  make seed             - Idempotently seed simulation and platform demo fixtures"
 	@echo "  make demo             - Run seeded traffic and S01 fault/recovery demo"
+	@echo "  make demo-dependency  - Full incident: payment outage, investigation, review, recovery (also demo-release, demo-external)"
 	@echo "  make traffic          - Send bounded simulator traffic (RPS, DURATION, SEED)"
 	@echo "  make eval             - Run fixture-mode evaluation harness (dev dataset)"
 	@echo "  make test-e2e         - Run automated fixture-mode end-to-end suite"
@@ -68,6 +69,9 @@ seed:
 
 demo: seed
 	$(PYTHON) tests/e2e/run_e2e.py --demo-only
+
+demo-dependency demo-release demo-external: seed
+	$(PYTHON) tests/e2e/demos.py $(@:demo-%=%)
 
 RPS ?= 10
 DURATION ?= 120

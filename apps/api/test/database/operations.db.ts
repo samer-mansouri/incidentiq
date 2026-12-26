@@ -95,4 +95,33 @@ describe('reliability operations on PostgreSQL', () => {
     }
     await api().get(`/api/v1/projects/${a.project}/notification-deliveries`).set(as(a)).expect(200);
   });
+
+  it('reports a recovery only once the detector has seen it', async () => {
+    const report = async () => (await api().get(`/api/v1/incidents/${a.incident}/report?format=json`).set(as(a)).expect(200)).body;
+    expect((await report()).recovery_observations.notes).toContain('The detector has not observed a recovery.');
+    await db.query(
+      `INSERT INTO platform.audit_events (project_id, actor_type, action, resource_type, resource_id, metadata)
+       VALUES ($1, 'system', 'incident.recovery_observed', 'incident', $2, '{"consecutive_healthy_windows": 2}')`,
+      [a.project, a.incident],
+    );
+    const after = await report();
+    expect(after.recovery_observations.notes).toContain('Recovery observed by the detector after 2 healthy windows in a row.');
+    expect(after.timeline.map((e: { event_type: string }) => e.event_type)).toContain('incident.recovery_observed');
+  });
+
+  it('lets only a workspace admin create a project, and only in that workspace', async () => {
+    const body = { name: 'Shop', slug: 'shop', environment: 'test' };
+    const made = (await api().post('/api/v1/projects').set(as(a)).send(body).expect(201)).body;
+    expect(made).toMatchObject({ workspace_id: a.workspace, slug: 'shop', role: 'admin' });
+    await api().post(`/api/v1/projects/${made.id}/services`).set(as(a)).send({ slug: 'web', display_name: 'Web', environment: 'test' }).expect(201);
+    await api().get(`/api/v1/projects/${made.id}/services`).set(as(b)).expect((r) => expect([403, 404]).toContain(r.status));
+    await api().post('/api/v1/projects').set(as(a)).send(body).expect(409);
+    await api().post('/api/v1/projects').set(as(b)).send({ ...body, workspace_id: a.workspace }).expect(403);
+    for (const bad of [{ slug: 'Not Valid' }, { environment: 'production' }, { name: ' ' }, { workspace_id: 'x' }]) {
+      await api().post('/api/v1/projects').set(as(a)).send({ ...body, slug: 'other', ...bad }).expect(400);
+    }
+    await db.query(`UPDATE platform.memberships SET role = 'engineer' WHERE user_id = $1`, [b.user]);
+    await api().post('/api/v1/projects').set(as(b)).send(body).expect(403);
+    await api().post('/api/v1/projects').send(body).expect(401);
+  });
 });

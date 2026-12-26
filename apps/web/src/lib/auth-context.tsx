@@ -15,6 +15,8 @@ export interface AuthContextValue {
   selectedProjectId: string | null;
   selectedProject: Project | null;
   setSelectedProjectId: (projectId: string) => void;
+  /** Adds a project that was just created and switches to it. */
+  addProject: (project: Project) => void;
   login: (credentials: LoginRequest) => Promise<void>;
   logout: () => Promise<void>;
   refreshSession: () => Promise<void>;
@@ -56,6 +58,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     }
   }, []);
+
+  const addProject = useCallback(
+    (project: Project) => {
+      setProjects((current) => [...current.filter((p) => p.id !== project.id), project]);
+      setSelectedProjectId(project.id);
+    },
+    [setSelectedProjectId]
+  );
 
   const loadAuthenticatedContext = useCallback(async () => {
     const me = await apiClient.getMe();
@@ -132,6 +142,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       selectedProjectId,
       selectedProject,
       setSelectedProjectId,
+      addProject,
       login,
       logout,
       refreshSession,
@@ -143,6 +154,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       selectedProjectId,
       selectedProject,
       setSelectedProjectId,
+      addProject,
       login,
       logout,
       refreshSession,

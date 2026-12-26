@@ -131,6 +131,16 @@ Run a reproducible seeded traffic and `S01` payment outage/recovery demo:
 make demo
 ```
 
+Three longer demonstrations follow an incident from healthy traffic to the exported report and check each of the 15 steps in between:
+
+```bash
+make demo-dependency   # a payment outage
+make demo-release      # a release that breaks order handling, then an operator rollback in the simulation
+make demo-external     # a storage failure in the separate application in examples/reference-app
+```
+
+`demo-external` creates its own project through the API and needs the telemetry adapter built once with `pnpm --filter @incidentiq/telemetry-adapter build`.
+
 To drive a scenario from the console instead, sign in as an administrator, open **Simulator**, start a run, and send traffic from a terminal:
 
 ```bash

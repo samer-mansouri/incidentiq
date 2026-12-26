@@ -765,6 +765,10 @@ export class ApiClient {
     return normalizeCursorPage<AuditEvent>(data);
   }
 
+  async createProject(payload: { name: string; slug: string; environment: string; workspace_id?: string }): Promise<Project> {
+    return this.request<Project>("/projects", { method: "POST", body: JSON.stringify(payload) });
+  }
+
   async createProjectService(
     projectId: string,
     payload: { slug: string; display_name: string; environment: string }
