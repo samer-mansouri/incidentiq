@@ -375,8 +375,7 @@ export function createAuthServer(options: {
             cache_status: 'unavailable',
             dependency: 'session-cache',
             dependency_status: 'unavailable',
-            error_code: 'ECONNREFUSED',
-            fallback_latency_ms: activeFault.fallbackLatencyMs
+            error_code: 'ECONNREFUSED'
           });
           if (activeFault.fallbackLatencyMs > 0) {
             await sleep(activeFault.fallbackLatencyMs);
