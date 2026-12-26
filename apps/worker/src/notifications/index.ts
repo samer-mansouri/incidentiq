@@ -13,7 +13,6 @@ export {
   type NotificationPayload,
   type NotificationSender,
 } from './notification-dispatcher';
-export { NotificationsModule } from './notifications.module';
 export {
   DEFAULT_NOTIFICATION_ALLOWED_HOSTS,
   parseAllowedHosts,

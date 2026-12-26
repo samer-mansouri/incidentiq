@@ -138,7 +138,7 @@ export class NotificationDispatcher {
 
   constructor(options: NotificationDispatcherOptions) {
     this.db = options.db;
-    this.batchSize = options.batchSize ?? 50;
+    this.batchSize = options.batchSize ?? 10;
     this.maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
     this.baseDelayMs = options.baseDelayMs ?? DEFAULT_BASE_DELAY_MS;
     this.maxDelayMs = options.maxDelayMs ?? DEFAULT_MAX_DELAY_MS;
@@ -221,6 +221,26 @@ export class NotificationDispatcher {
         [project.id],
       );
       enqueued += invRes.rows.length;
+
+      const recoveredRes = await this.db.query<{ id: string }>(
+        `INSERT INTO platform.notification_deliveries
+           (project_id, channel_id, incident_id, event, state)
+         SELECT DISTINCT c.project_id, c.id, i.id, 'incident.recovery_observed', 'pending'
+         FROM platform.audit_events e
+         JOIN platform.incidents i
+           ON i.id::text = e.resource_id::text AND i.project_id = e.project_id
+         JOIN platform.notification_channels c
+           ON c.project_id = e.project_id
+          AND c.enabled = true
+          AND ${SEVERITY_RANK_SQL('c.min_severity')} <= ${SEVERITY_RANK_SQL('i.severity')}
+         WHERE e.project_id = $1
+           AND e.action = 'incident.recovery_observed'
+           AND e.created_at >= now() - interval '1 hour'
+         ON CONFLICT (channel_id, incident_id, event) DO NOTHING
+         RETURNING id`,
+        [project.id],
+      );
+      enqueued += recoveredRes.rows.length;
     }
 
     return { enqueued };

@@ -184,7 +184,7 @@ export class PostmortemsService {
         `SELECT source_type, category, operation, service_slug, message, event_time
          FROM platform.infra_events
          WHERE project_id = $1
-           AND event_time >= $2::timestamptz
+           AND last_seen_at >= $2::timestamptz
            AND event_time <= $3::timestamptz
          ORDER BY event_time ASC
          LIMIT 50`,
@@ -275,9 +275,9 @@ export class PostmortemsService {
       : [];
     const topHyp = hypotheses[0] ?? null;
 
-    const acceptedReview = reviewsRes.rows.find(
-      (r) => r.decision === 'accept' || r.decision === 'modify',
-    );
+    // Only the newest decision counts: a later rejection withdraws an earlier approval.
+    const acceptedReview =
+      latestReview && latestReview.decision !== 'reject' ? latestReview : undefined;
 
     let rootCause: PostmortemBody['root_cause'];
     if (acceptedReview) {
@@ -286,7 +286,7 @@ export class PostmortemsService {
         acceptedReview.revised_summary &&
         acceptedReview.revised_summary.trim().length > 0
           ? acceptedReview.revised_summary.trim()
-          : topHyp?.summary?.trim() || acceptedReview.reason.trim() || null;
+          : topHyp?.summary?.trim() || null;
       rootCause = {
         text,
         basis: 'reviewed',
@@ -433,13 +433,6 @@ export class PostmortemsService {
         ? `Recovery observed at ${iso(lastRecovery.created_at)}`
         : null;
 
-    const contributingFactors: string[] = [];
-    for (const hyp of hypotheses.slice(1)) {
-      if (hyp.summary && hyp.summary.trim().length > 0) {
-        contributingFactors.push(hyp.summary.trim());
-      }
-    }
-
     const recommendedActions = Array.isArray(
       structuredOutput['recommended_actions'],
     )
@@ -462,7 +455,8 @@ export class PostmortemsService {
       timeline,
       detection,
       root_cause: rootCause,
-      contributing_factors: contributingFactors,
+      // Alternative hypotheses are not contributing factors; a person fills these in.
+      contributing_factors: [],
       mitigation,
       recovery,
       lessons: [],

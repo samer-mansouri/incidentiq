@@ -125,7 +125,7 @@ export class MemoryService {
     projectId: string,
     workspaceId: string,
     actorId: string,
-    body: { resolution?: unknown },
+    body: { resolution?: unknown; cause_category?: unknown; origin_service?: unknown },
     now = new Date(),
   ): Promise<IncidentMemoryRecord> {
     if (
@@ -143,6 +143,17 @@ export class MemoryService {
       typeof body.resolution === 'string' && body.resolution.trim().length > 0
         ? body.resolution.trim()
         : null;
+
+    const correction = (key: 'cause_category' | 'origin_service'): string | null => {
+      const value = body[key];
+      if (value === undefined || value === null || value === '') return null;
+      if (typeof value !== 'string' || !/^[a-z0-9_-]{1,64}$/.test(value)) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', `${key} is invalid`);
+      }
+      return value;
+    };
+    const correctedCategory = correction('cause_category');
+    const correctedOrigin = correction('origin_service');
 
     return this.db.withTransaction(async (client) => {
       const incRes = await client.query<{
@@ -224,20 +235,24 @@ export class MemoryService {
       const trust: MemoryTrust =
         review.decision === 'reject' ? 'rejected' : 'validated';
 
+      // A reviewer who rewrote the finding did not confirm the category the model chose.
+      const modelCategoryStands = review.decision !== 'modify';
       const causeCategory =
-        typeof topHyp?.cause_category === 'string' &&
+        correctedCategory ??
+        (modelCategoryStands && typeof topHyp?.cause_category === 'string' &&
         topHyp.cause_category.trim().length > 0
           ? topHyp.cause_category.trim()
-          : 'unknown';
+          : 'unknown');
 
       const affectedServices = Array.isArray(incident.affected_services)
         ? incident.affected_services
         : [];
       const originService =
-        typeof topHyp?.affected_service === 'string' &&
+        correctedOrigin ??
+        (typeof topHyp?.affected_service === 'string' &&
         topHyp.affected_service.trim().length > 0
           ? topHyp.affected_service.trim()
-          : affectedServices[0] ?? 'unknown';
+          : affectedServices[0] ?? 'unknown');
 
       const summary =
         review.decision === 'modify' &&
