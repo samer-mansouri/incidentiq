@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from typing import Any
 
 from flask import Flask, Response, jsonify, request
 
+from app.agent import build_agent_graph, run_agent
 from app.auth import AuthError, authenticate_internal_request
 from app.config import Settings
 from app.contracts import ContractValidator
@@ -55,14 +57,17 @@ def create_app(
     """Create and configure the Flask AI Engine application."""
     cfg = settings or Settings.from_env()
     validator = ContractValidator(cfg.schemas_dir)
+    exporter = langfuse_exporter or LangfuseExporter(cfg)
     compiled_graph = build_investigation_graph(
         settings=cfg,
         validator=validator,
         evidence_fetcher=evidence_fetcher,
         provider_override=provider_override,
         hybrid_retriever=hybrid_retriever,
-        langfuse_exporter=langfuse_exporter,
+        langfuse_exporter=exporter,
     )
+
+    agent_graph = build_agent_graph(validator)
 
     app = Flask(__name__)
     app.config["SETTINGS"] = cfg
@@ -113,7 +118,29 @@ def create_app(
                 details={"errors": validation_errors},
             )
 
-        result, metadata = execute_investigation_with_metadata(compiled_graph, payload)
+        if payload["config"].get("strategy"):
+            if payload["config"]["provider_mode"] == "openai" and not cfg.openai_api_key:
+                return _api_error(503, "PROVIDER_NOT_CONFIGURED", "The language model is not configured.", correlation_id)
+            run = run_agent(agent_graph, cfg, payload)
+            result = run.response
+            metadata = {
+                "model_id": result["model"]["id"],
+                "prompt_version": result["model"]["prompt_version"],
+                "provider_mode": run.provider_mode,
+                "token_usage": {
+                    "input_tokens": run.model.input_tokens if run.model else 0,
+                    "output_tokens": run.model.output_tokens if run.model else 0,
+                    "total_tokens": run.model.input_tokens + run.model.output_tokens if run.model else 0,
+                    "source": run.model.source if run.model else "estimated",
+                },
+                "model_calls": run.model.generations if run.model else 0,
+                "latency_ms": round((time.monotonic() - run.started) * 1000),
+                # Summaries can hold any character; headers carry only names, outcomes and durations.
+                "stages": [{k: s[k] for k in ("stage", "status", "duration_ms")} for s in run.stages],
+            }
+            metadata["langfuse_trace_id"] = exporter.export_investigation_trace(payload, metadata, result)
+        else:
+            result, metadata = execute_investigation_with_metadata(compiled_graph, payload)
         resp = jsonify(result)
         token_usage = metadata.get("token_usage") or {}
         resp.headers["X-AI-Model-Id"] = str(metadata.get("model_id", ""))
@@ -124,7 +151,7 @@ def create_app(
         resp.headers["X-AI-Total-Tokens"] = str(token_usage.get("total_tokens", 0))
         resp.headers["X-AI-Token-Usage-Source"] = str(token_usage.get("source", "estimated"))
         resp.headers["X-AI-Model-Calls"] = str(
-            sum(1 for s in (metadata.get("stages") or []) if s.get("stage") == "generate_analysis" and s.get("status") == "ok")
+            metadata["model_calls"] if "model_calls" in metadata else sum(1 for s in (metadata.get("stages") or []) if s.get("stage") == "generate_analysis" and s.get("status") == "ok")
         )
         resp.headers["X-AI-Latency-Ms"] = str(metadata.get("latency_ms", 0))
         resp.headers["X-AI-Stage-Metadata"] = json.dumps(metadata.get("stages") or [], separators=(",", ":"))
