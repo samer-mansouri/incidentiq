@@ -1,0 +1,2 @@
+1:M 26 Dec 2026 04:50:00.123 - OOM command not allowed when used memory > 'maxmemory'.
+1:M 26 Dec 2026 04:50:05.456 * Connection reset by peer

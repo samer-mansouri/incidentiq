@@ -1,0 +1,4 @@
+{"timestamp":"2026-12-26 04:50:01.123 UTC","error_severity":"ERROR","state_code":"40P01","dbname":"orders","application_name":"order-service","pid":1234,"message":"deadlock detected","detail":"Process 1234 waits for ShareLock on transaction 999","query":"UPDATE orders SET secret_note = 'PLANTED_PG_SECRET_999', amount = 42 WHERE email = 'alice@example.com'"}
+{"timestamp":"2026-12-26 04:50:02.000 UTC","error_severity":"FATAL","state_code":"53300","dbname":"orders","message":"sorry, too many clients already: too many connections"}
+{"timestamp":"2026-12-26 04:50:03.000 UTC","error_severity":"ERROR","state_code":"57014","dbname":"orders","message":"canceling statement due to statement timeout","query":"SELECT * FROM users WHERE password_hash = 'PLANTED_PG_HASH_888' AND id = 42"}
+2026-12-26 04:50:04.500 UTC [4321] LOG:  duration: 2450.712 ms  execute <unnamed>: SELECT * FROM orders WHERE token = 'PLANTED_PG_SLOW_TOKEN' AND total > 100

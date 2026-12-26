@@ -1,0 +1,27 @@
+{
+  "name": "/order-service-1",
+  "read": "2026-12-26T04:52:08.000Z",
+  "labels": {
+    "com.docker.compose.project": "incidentiq",
+    "com.docker.compose.service": "order"
+  },
+  "memory_stats": {
+    "usage": 510000000,
+    "limit": 536870912,
+    "stats": {
+      "inactive_file": 10000000
+    }
+  },
+  "cpu_stats": {
+    "throttling_data": {
+      "periods": 1000,
+      "throttled_periods": 320
+    }
+  },
+  "precpu_stats": {
+    "throttling_data": {
+      "periods": 800,
+      "throttled_periods": 260
+    }
+  }
+}
