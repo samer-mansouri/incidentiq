@@ -1,0 +1,14 @@
+{
+  "external_key": "rel-payment-20261226-09",
+  "service": "payment",
+  "environment": "staging",
+  "kind": "deploy",
+  "revision": "v2.4.0",
+  "previous_revision": "v2.3.9",
+  "commit_sha": "abcdef1234567890abcdef1234567890abcdef12",
+  "image_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "status": "succeeded",
+  "change_summary": "Rolled out retry backoff fix",
+  "started_at": "2026-12-26T04:45:00Z",
+  "finished_at": "2026-12-26T04:46:30Z"
+}
