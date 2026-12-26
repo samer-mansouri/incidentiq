@@ -290,3 +290,13 @@ def test_registry_is_bounded_and_deduplicated() -> None:
     assert registry.add(log("b", "y" * 600)) is None and registry.dropped == 1
     text = "\n".join(["header", *["noise line"] * 50, "pool acquire timeout is 150 ms", *["noise line"] * 50])
     assert "pool acquire timeout" in compress(text, {"pool", "acquire"}, 120)
+
+
+def test_throttled_container_is_cpu_pressure_not_a_failed_container() -> None:
+    facts = Facts(onset="2026-12-26T10:00:00+00:00")
+    facts.infra["E1"] = {
+        "id": "E1", "service": "billing", "severity": "error", "operation": "cpu_throttled", "source_type": "docker",
+        "resource": "billing-1", "excerpt": "Container billing-1 was CPU throttled 80% of the time",
+    }
+    categories = {(c["service"], c["category"]) for c in analyse(facts)["candidates"]}
+    assert categories == {("billing", "cpu_pressure")}

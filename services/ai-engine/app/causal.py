@@ -216,7 +216,7 @@ def analyse(facts: Facts) -> dict[str, Any]:
         if not service or event.get("severity") not in {"warning", "error", "critical"}:
             continue
         text = f"{event.get('operation')} {event.get('excerpt')}"
-        category = "memory_pressure" if re.search(r"\boom|out.of.memory", text, re.I) else "infrastructure_failure"
+        category = "memory_pressure" if re.search(r"\boom|out.of.memory|memory_high", text, re.I) else "cpu_pressure" if "throttl" in text.lower() else "infrastructure_failure"
         points = 2.0 if service in set(failing) | slow | silent else 1.0
         candidate(service, category).add(points, f"{event.get('source_type')} reported {event.get('operation')} for {event.get('resource')}", event["id"])
 
