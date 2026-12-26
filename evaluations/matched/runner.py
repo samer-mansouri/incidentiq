@@ -551,6 +551,16 @@ def _execute_strategy(
     }
 
 
+def _has_telemetry(db: SqlExecutor, project_id: str, sleep_fn: Callable[[float], None]) -> bool:
+    """A case without any telemetry measures a broken setup, not the detector. Losing one service still leaves the others."""
+    for _ in range(10):
+        rows = db.query("SELECT 1 AS found FROM platform.telemetry_events WHERE project_id = %s LIMIT 1", (project_id,))
+        if rows:
+            return True
+        sleep_fn(2.0)
+    return False
+
+
 def _poll_incidents(
     db: SqlExecutor,
     project_id: str,
@@ -758,6 +768,9 @@ def run_matched_eval(
             left = [k for k, ok in active_injector.watchdog.verify_all_cleared(handles).items() if not ok]
             if left:
                 raise RuntimeError(f"Faults are still active: {', '.join(left)}")
+
+            if poll_incidents_fn is None and not _has_telemetry(db, project.project_id, sleep_fn):
+                raise RuntimeError("No telemetry reached the project of this case. Check the adapter and its key file.")
 
             if poll_incidents_fn is not None:
                 incidents = poll_incidents_fn(project.project_id)
