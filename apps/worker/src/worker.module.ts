@@ -25,6 +25,7 @@ import {
   type SourceFileInput,
 } from './knowledge/indexer';
 import { HttpQdrantClient } from './knowledge/qdrant';
+import { NotificationDispatcher } from './notifications';
 import { OutboxPoller } from './outbox/outbox-poller';
 import type {
   DbPool,
@@ -85,6 +86,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnModuleDestroy {
   private poller: OutboxPoller | null = null;
   private pollTimer: NodeJS.Timeout | null = null;
   private detectionTimer: NodeJS.Timeout | null = null;
+  private notificationTimer: NodeJS.Timeout | null = null;
   private queues = new Map<string, Queue>();
   private workers: Array<{ close(): Promise<void> }> = [];
 
@@ -251,6 +253,22 @@ export class WorkerRuntimeService implements OnModuleInit, OnModuleDestroy {
     }, pollIntervalMs);
 
     const detectionIntervalMs = Number(process.env.DETECTION_INTERVAL_MS ?? 15000);
+    const notifications = new NotificationDispatcher({ db: dbPool });
+    let notifying = false;
+    this.notificationTimer = setInterval(() => {
+      if (notifying) return;
+      notifying = true;
+      void notifications
+        .enqueuePending()
+        .then(() => notifications.dispatchOnce())
+        .catch((err) => {
+          console.error('Notification dispatch error:', err);
+        })
+        .finally(() => {
+          notifying = false;
+        });
+    }, 10_000);
+
     this.detectionTimer = setInterval(() => {
       void this.runDetectionSweep().catch((err) => {
         console.error('Detection sweep error:', err);
@@ -287,6 +305,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     if (this.pollTimer) clearInterval(this.pollTimer);
     if (this.detectionTimer) clearInterval(this.detectionTimer);
+    if (this.notificationTimer) clearInterval(this.notificationTimer);
     for (const w of this.workers) {
       await w.close();
     }

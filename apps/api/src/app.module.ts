@@ -12,9 +12,13 @@ import { InternalModule } from './internal/internal.module';
 import { InvestigationToolsModule } from './investigation-tools/investigation-tools.module';
 import { InvestigationsModule } from './investigations/investigations.module';
 import { KnowledgeModule } from './knowledge/knowledge.module';
+import { MemoryModule } from './memory/memory.module';
+import { NotificationsModule } from './notifications/notifications.module';
+import { PostmortemsModule } from './postmortems/postmortems.module';
 import { ProjectsModule } from './projects/projects.module';
 import { ReportsModule } from './reports/reports.module';
 import { SimulatorModule } from './simulator/simulator.module';
+import { SlosModule } from './slos/slos.module';
 import { TelemetryModule } from './telemetry/telemetry.module';
 
 @Module({
@@ -28,6 +32,10 @@ import { TelemetryModule } from './telemetry/telemetry.module';
     InternalModule,
     InfrastructureModule,
     InvestigationToolsModule,
+    MemoryModule,
+    NotificationsModule,
+    PostmortemsModule,
+    SlosModule,
     ReportsModule,
     TelemetryModule,
     KnowledgeModule,
