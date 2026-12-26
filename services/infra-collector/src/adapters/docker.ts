@@ -5,9 +5,37 @@ import {
   isRecord,
   nowIso,
   resolveService,
+  sanitizeServiceSlug,
   stableEventKey,
+  stripReplicaSuffix,
   toIso,
 } from '../redact.js';
+
+function resolveDockerService(
+  ctx: AdapterContext,
+  containerName: string | null,
+  composeService: string | null,
+  k8sAppName: string | null,
+): string | null {
+  for (const candidate of [containerName, composeService, k8sAppName]) {
+    if (!candidate) {
+      continue;
+    }
+    const mapped = ctx.serviceMap[candidate] ?? ctx.serviceMap[candidate.toLowerCase()];
+    if (mapped) {
+      const slug = sanitizeServiceSlug(mapped);
+      if (slug) {
+        return slug;
+      }
+    }
+  }
+  return resolveService(
+    ctx,
+    composeService,
+    k8sAppName,
+    containerName ? stripReplicaSuffix(containerName) : null,
+  );
+}
 import type { AdapterContext, InfraCategory, InfraEvent, Severity } from '../types.js';
 
 const ALLOWLISTED_ACTIONS = new Set([
@@ -156,7 +184,12 @@ export function normalizeDockerEvent(raw: unknown, ctx: AdapterContext): InfraEv
     }
   }
 
-  const service = resolveService(ctx, containerName, composeService, asString(attrs['app.kubernetes.io/name']));
+  const service = resolveDockerService(
+    ctx,
+    containerName,
+    composeService,
+    asString(attrs['app.kubernetes.io/name']),
+  );
   const resourceName = containerName ?? asString(attrs.name) ?? (actorId ? actorId.slice(0, 12) : null);
 
   return [
@@ -209,7 +242,12 @@ export function normalizeDockerStats(
   }
   const containerName = (containerMeta?.name ?? asString(raw.name) ?? '').replace(/^\/+/, '') || null;
   const composeService = asString(labels['com.docker.compose.service']);
-  const service = resolveService(ctx, containerName, composeService);
+  const service = resolveDockerService(
+    ctx,
+    containerName,
+    composeService,
+    asString(labels['app.kubernetes.io/name']),
+  );
   const observed = nowIso(ctx);
   const eventTime = toIso(raw.read, observed);
   const events: InfraEvent[] = [];
@@ -251,44 +289,48 @@ export function normalizeDockerStats(
     }
   }
 
-  const cpuStats = isRecord(raw.cpu_stats) ? raw.cpu_stats : {};
-  const preCpuStats = isRecord(raw.precpu_stats) ? raw.precpu_stats : {};
-  const throttling = isRecord(cpuStats.throttling_data) ? cpuStats.throttling_data : {};
-  const preThrottling = isRecord(preCpuStats.throttling_data) ? preCpuStats.throttling_data : {};
-  const deltaPeriods = (asNumber(throttling.periods) ?? 0) - (asNumber(preThrottling.periods) ?? 0);
-  const deltaThrottled =
-    (asNumber(throttling.throttled_periods) ?? 0) - (asNumber(preThrottling.throttled_periods) ?? 0);
-  const periods = deltaPeriods > 0 ? deltaPeriods : asNumber(throttling.periods) ?? 0;
-  const throttled = deltaPeriods > 0 ? Math.max(0, deltaThrottled) : asNumber(throttling.throttled_periods) ?? 0;
+  const cpuStats = isRecord(raw.cpu_stats) ? raw.cpu_stats : null;
+  const preCpuStats = isRecord(raw.precpu_stats) ? raw.precpu_stats : null;
+  const throttling = cpuStats && isRecord(cpuStats.throttling_data) ? cpuStats.throttling_data : null;
+  const preThrottling =
+    preCpuStats && isRecord(preCpuStats.throttling_data) ? preCpuStats.throttling_data : null;
+  const curPeriods = throttling ? asNumber(throttling.periods) : null;
+  const prePeriods = preThrottling ? asNumber(preThrottling.periods) : null;
+  const curThrottled = throttling ? asNumber(throttling.throttled_periods) : null;
+  const preThrottled = preThrottling ? asNumber(preThrottling.throttled_periods) : null;
 
-  if (periods > 0) {
-    const ratio = throttled / periods;
-    if (ratio >= 0.25) {
-      const pct = Math.round(ratio * 1000) / 10;
-      events.push(
-        buildEvent(
-          {
-            event_key: stableEventKey(['docker', ctx.host ?? '', containerName ?? 'unknown', 'cpu_throttled']),
-            source_type: 'docker',
-            service,
-            resource_kind: 'container',
-            resource_name: containerName,
-            container: containerName,
-            event_time: eventTime,
-            observed_time: observed,
-            severity: ratio >= 0.5 ? 'error' : 'warning',
-            category: 'resource',
-            operation: 'cpu_throttled',
-            message: `Container ${containerName ?? 'unknown'} CPU throttled ratio at ${pct}%`,
-            attributes: {
-              cpu_periods: periods,
-              cpu_throttled_periods: throttled,
-              cpu_throttled_percent: pct,
+  if (curPeriods !== null && prePeriods !== null && curThrottled !== null && preThrottled !== null) {
+    const periods = curPeriods - prePeriods;
+    const throttled = curThrottled - preThrottled;
+    if (periods > 0 && throttled >= 0) {
+      const ratio = throttled / periods;
+      if (ratio >= 0.25) {
+        const pct = Math.round(ratio * 1000) / 10;
+        events.push(
+          buildEvent(
+            {
+              event_key: stableEventKey(['docker', ctx.host ?? '', containerName ?? 'unknown', 'cpu_throttled']),
+              source_type: 'docker',
+              service,
+              resource_kind: 'container',
+              resource_name: containerName,
+              container: containerName,
+              event_time: eventTime,
+              observed_time: observed,
+              severity: ratio >= 0.5 ? 'error' : 'warning',
+              category: 'resource',
+              operation: 'cpu_throttled',
+              message: `Container ${containerName ?? 'unknown'} CPU throttled ratio at ${pct}%`,
+              attributes: {
+                cpu_periods: periods,
+                cpu_throttled_periods: throttled,
+                cpu_throttled_percent: pct,
+              },
             },
-          },
-          ctx,
-        ),
-      );
+            ctx,
+          ),
+        );
+      }
     }
   }
 

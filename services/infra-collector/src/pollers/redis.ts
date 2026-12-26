@@ -4,10 +4,14 @@ import { URL } from 'node:url';
 import { normalizeRedisInfo } from '../adapters/redis.js';
 import type { AdapterContext, InfraEvent } from '../types.js';
 
+const DEFAULT_TIMEOUT_MS = 10_000;
+
 export interface RedisPollerOptions {
   monitorUrl: string;
   ctx: AdapterContext;
   pollIntervalMs?: number;
+  connectTimeoutMs?: number;
+  readTimeoutMs?: number;
   onEvents: (events: InfraEvent[]) => void;
   onError: (err: unknown) => void;
 }
@@ -21,7 +25,7 @@ function encodeRespCommand(args: string[]): string {
   return parts.join('');
 }
 
-function readRespBulk(socket: Socket, timeoutMs = 5_000): Promise<string> {
+function readRespBulk(socket: Socket, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<string> {
   return new Promise((resolve, reject) => {
     let buffer = Buffer.alloc(0);
     const timer = setTimeout(() => {
@@ -77,7 +81,11 @@ function readRespBulk(socket: Socket, timeoutMs = 5_000): Promise<string> {
   });
 }
 
-export async function fetchRedisInfo(monitorUrl: string): Promise<string> {
+export async function fetchRedisInfo(
+  monitorUrl: string,
+  connectTimeoutMs = DEFAULT_TIMEOUT_MS,
+  readTimeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<string> {
   const parsed = new URL(monitorUrl);
   const useTls = parsed.protocol === 'rediss:';
   const port = Number(parsed.port || (useTls ? 6380 : 6379));
@@ -90,18 +98,39 @@ export async function fetchRedisInfo(monitorUrl: string): Promise<string> {
     : tcpConnect({ host, port });
 
   await new Promise<void>((resolve, reject) => {
-    socket.once('connect', () => resolve());
-    socket.once('error', reject);
+    const timer = setTimeout(() => {
+      cleanup();
+      socket.destroy();
+      reject(new Error(`Redis connect timeout after ${connectTimeoutMs}ms`));
+    }, connectTimeoutMs);
+
+    const onConnect = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = (err: Error) => {
+      cleanup();
+      socket.destroy();
+      reject(err);
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      socket.off(useTls ? 'secureConnect' : 'connect', onConnect);
+      socket.off('error', onError);
+    };
+
+    socket.once(useTls ? 'secureConnect' : 'connect', onConnect);
+    socket.once('error', onError);
   });
 
   try {
     if (password) {
       const authArgs = username ? ['AUTH', username, password] : ['AUTH', password];
       socket.write(encodeRespCommand(authArgs));
-      await readRespBulk(socket);
+      await readRespBulk(socket, readTimeoutMs);
     }
     socket.write(encodeRespCommand(['INFO']));
-    return await readRespBulk(socket);
+    return await readRespBulk(socket, readTimeoutMs);
   } finally {
     socket.end();
     socket.destroy();
@@ -112,14 +141,19 @@ export class RedisPoller {
   private readonly monitorUrl: string;
   private readonly ctx: AdapterContext;
   private readonly pollIntervalMs: number;
+  private readonly connectTimeoutMs: number;
+  private readonly readTimeoutMs: number;
   private readonly onEvents: (events: InfraEvent[]) => void;
   private readonly onError: (err: unknown) => void;
   private timer: NodeJS.Timeout | null = null;
+  private inFlight = false;
 
   constructor(options: RedisPollerOptions) {
     this.monitorUrl = options.monitorUrl;
     this.ctx = options.ctx;
     this.pollIntervalMs = Math.max(5_000, options.pollIntervalMs ?? 30_000);
+    this.connectTimeoutMs = Math.max(100, options.connectTimeoutMs ?? DEFAULT_TIMEOUT_MS);
+    this.readTimeoutMs = Math.max(100, options.readTimeoutMs ?? DEFAULT_TIMEOUT_MS);
     this.onEvents = options.onEvents;
     this.onError = options.onError;
   }
@@ -143,14 +177,20 @@ export class RedisPoller {
   }
 
   async pollOnce(): Promise<void> {
+    if (this.inFlight) {
+      return;
+    }
+    this.inFlight = true;
     try {
-      const info = await fetchRedisInfo(this.monitorUrl);
+      const info = await fetchRedisInfo(this.monitorUrl, this.connectTimeoutMs, this.readTimeoutMs);
       const events = normalizeRedisInfo(info, this.ctx);
       if (events.length > 0) {
         this.onEvents(events);
       }
     } catch (err) {
       this.onError(err);
+    } finally {
+      this.inFlight = false;
     }
   }
 }

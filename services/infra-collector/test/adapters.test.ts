@@ -6,6 +6,10 @@ import { fileURLToPath } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import {
+  ingestNginxChunk,
+  NginxAccessAggregator,
+} from '../src/adapters/nginx.js';
+import {
   normalizeAnsible,
   normalizeArgocd,
   normalizeConfiguration,
@@ -143,8 +147,82 @@ describe('infra-collector adapters and contract validation', () => {
       labels: { 'com.docker.compose.project': 'incidentiq' },
       memory_stats: { usage: 100, limit: 1000 },
       cpu_stats: { throttling_data: { periods: 100, throttled_periods: 5 } },
+      precpu_stats: { throttling_data: { periods: 80, throttled_periods: 4 } },
     };
     assert.equal(normalizeDocker(healthyStats, baseCtx).length, 0);
+
+    // Missing precpu_stats or zero delta must NOT fall back to lifetime totals
+    const noPrecpuStats = {
+      name: '/order-service-1',
+      labels: { 'com.docker.compose.project': 'incidentiq' },
+      cpu_stats: { throttling_data: { periods: 1000, throttled_periods: 900 } },
+    };
+    assert.equal(normalizeDocker(noPrecpuStats, baseCtx).length, 0);
+
+    const zeroDeltaStats = {
+      name: '/order-service-1',
+      labels: { 'com.docker.compose.project': 'incidentiq' },
+      cpu_stats: { throttling_data: { periods: 1000, throttled_periods: 900 } },
+      precpu_stats: { throttling_data: { periods: 1000, throttled_periods: 900 } },
+    };
+    assert.equal(normalizeDocker(zeroDeltaStats, baseCtx).length, 0);
+  });
+
+  it('docker: resolves service by SERVICE_MAP, compose label, k8s label, then container name without replica suffix', () => {
+    const mapCtx: AdapterContext = {
+      environment: 'test',
+      serviceMap: { 'billing-worker-1': 'billing' },
+      labelFilter: { 'com.docker.compose.project': 'incidentiq' },
+      now: () => '2026-12-26T04:55:00.000Z',
+    };
+    const makeEvt = (name: string, labels: Record<string, string>) => ({
+      Type: 'container',
+      Action: 'start',
+      Actor: {
+        ID: 'abc123',
+        Attributes: {
+          name,
+          'com.docker.compose.project': 'incidentiq',
+          ...labels,
+        },
+      },
+      time: 1766724728,
+    });
+
+    // 1. SERVICE_MAP beats compose and k8s labels
+    const mapped = normalizeDocker(
+      makeEvt('billing-worker-1', {
+        'com.docker.compose.service': 'compose-name',
+        'app.kubernetes.io/name': 'k8s-name',
+      }),
+      mapCtx,
+    );
+    assert.equal(mapped[0]!.service, 'billing');
+
+    // 2. compose service beats k8s label and container name
+    const fromCompose = normalizeDocker(
+      makeEvt('raw-name-1', {
+        'com.docker.compose.service': 'compose-svc',
+        'app.kubernetes.io/name': 'k8s-svc',
+      }),
+      mapCtx,
+    );
+    assert.equal(fromCompose[0]!.service, 'compose-svc');
+
+    // 3. app.kubernetes.io/name beats container name
+    const fromK8s = normalizeDocker(
+      makeEvt('raw-name-1', {
+        'app.kubernetes.io/name': 'k8s-svc',
+      }),
+      mapCtx,
+    );
+    assert.equal(fromK8s[0]!.service, 'k8s-svc');
+
+    // 4. raw container name fallback strips trailing replica suffix (-1 / _2)
+    const fromDash = normalizeDocker(makeEvt('worker-api-1', {}), mapCtx);
+    assert.equal(fromDash[0]!.service, 'worker-api');
+    const fromUnderscore = normalizeDocker(makeEvt('worker-api_2', {}), mapCtx);
+    assert.equal(fromUnderscore[0]!.service, 'worker-api');
   });
 
   it('kubernetes: handles events, pods, deployments and ignores Secrets/ConfigMaps', () => {
@@ -248,6 +326,19 @@ describe('infra-collector adapters and contract validation', () => {
     assert.ok(!serialized.includes('topsecret'));
     assert.ok(!serialized.includes('203.0.113.42'));
     assert.ok(!serialized.includes('198.51.100.7'));
+
+    // Shared aggregator across multiple polls emits ONE event for the 30s window
+    const shared = new NginxAccessAggregator();
+    const chunk1 = '{"time_iso8601":"2026-12-26T04:50:05Z","host":"api.example.local","status":200,"request_uri":"/a"}';
+    const chunk2 = '{"time_iso8601":"2026-12-26T04:50:15Z","host":"api.example.local","status":503,"request_uri":"/a"}';
+    const duringWindow = Date.parse('2026-12-26T04:50:20Z');
+    assert.equal(ingestNginxChunk(chunk1, baseCtx, shared, duringWindow).length, 0);
+    assert.equal(ingestNginxChunk(chunk2, baseCtx, shared, duringWindow).length, 0);
+    const afterWindow = Date.parse('2026-12-26T04:50:40Z');
+    const flushed = ingestNginxChunk('', baseCtx, shared, afterWindow);
+    assert.equal(flushed.length, 1);
+    assert.equal(flushed[0]!.attributes?.total_requests, 2);
+    assert.equal(flushed[0]!.attributes?.error_5xx_count, 1);
   });
 
   it('postgresql: handles jsonlog and stderr and replaces SQL literals with ?', () => {

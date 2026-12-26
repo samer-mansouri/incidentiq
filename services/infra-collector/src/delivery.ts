@@ -6,11 +6,14 @@ import {
   type HeartbeatPayload,
   type InfraEvent,
   type InfraEventBatch,
+  type SourceType,
 } from './types.js';
+
+export type SourceKeysMap = Partial<Record<SourceType, string>>;
 
 export interface DeliveryClientOptions {
   apiBaseUrl: string;
-  sourceKey: string;
+  sourceKeys: SourceKeysMap;
   metrics?: CollectorMetrics;
   collectorVersion?: string;
   maxQueueSize?: number;
@@ -20,6 +23,7 @@ export interface DeliveryClientOptions {
   maxDedupEntries?: number;
   heartbeatIntervalMs?: number;
   flushIntervalMs?: number;
+  requestTimeoutMs?: number;
   baseBackoffMs?: number;
   maxBackoffMs?: number;
   maxRetryAfterMs?: number;
@@ -31,10 +35,24 @@ export interface DeliveryClientOptions {
   onLog?: (level: 'info' | 'warn' | 'error', msg: string, meta?: Record<string, unknown>) => void;
 }
 
-interface DedupEntry {
-  firstSeenMs: number;
-  lastSeenMs: number;
-  count: number;
+interface SourceLane {
+  sourceType: SourceType;
+  sourceKey: string;
+  eventQueue: InfraEvent[];
+  deploymentQueue: DeploymentRecord[];
+  dedupMap: Map<string, number>;
+  delivered: number;
+  dropped: number;
+  lastError: string | null;
+  flushing: Promise<void> | null;
+}
+
+export interface LaneSnapshot {
+  source_type: SourceType;
+  queue_depth: number;
+  delivered: number;
+  dropped: number;
+  last_error: string | null;
 }
 
 function defaultSleep(ms: number): Promise<void> {
@@ -67,9 +85,29 @@ function isRetryableStatus(status: number): boolean {
   return status === 429 || status >= 500;
 }
 
+export function routeToSourceType(route: string): SourceType | null {
+  const normalized = route === 'alertmanager' ? 'prometheus' : route;
+  const known: SourceType[] = [
+    'docker',
+    'kubernetes',
+    'terraform',
+    'ansible',
+    'helm',
+    'argocd',
+    'nginx',
+    'postgresql',
+    'redis',
+    'linux',
+    'prometheus',
+    'deployment',
+    'configuration',
+  ];
+  return known.includes(normalized as SourceType) ? (normalized as SourceType) : null;
+}
+
 export class DeliveryClient {
   private readonly apiBaseUrl: string;
-  private readonly sourceKey: string;
+  private readonly lanes = new Map<SourceType, SourceLane>();
   private readonly metrics: CollectorMetrics;
   private readonly collectorVersion: string;
   private readonly maxQueueSize: number;
@@ -79,6 +117,7 @@ export class DeliveryClient {
   private readonly maxDedupEntries: number;
   private readonly heartbeatIntervalMs: number;
   private readonly flushIntervalMs: number;
+  private readonly requestTimeoutMs: number;
   private readonly baseBackoffMs: number;
   private readonly maxBackoffMs: number;
   private readonly maxRetryAfterMs: number;
@@ -93,18 +132,11 @@ export class DeliveryClient {
     meta?: Record<string, unknown>,
   ) => void;
 
-  private readonly eventQueue: InfraEvent[] = [];
-  private readonly deploymentQueue: DeploymentRecord[] = [];
-  private readonly dedupMap = new Map<string, DedupEntry>();
-  private lastError: string | null = null;
   private flushTimer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
-  private flushing: Promise<void> | null = null;
-  private stopped = false;
 
   constructor(options: DeliveryClientOptions) {
     this.apiBaseUrl = options.apiBaseUrl.replace(/\/+$/, '');
-    this.sourceKey = options.sourceKey;
     this.metrics = options.metrics ?? new CollectorMetrics();
     this.collectorVersion = options.collectorVersion ?? COLLECTOR_VERSION;
     this.maxQueueSize = Math.max(1, options.maxQueueSize ?? 2000);
@@ -114,6 +146,7 @@ export class DeliveryClient {
     this.maxDedupEntries = Math.max(100, options.maxDedupEntries ?? 10_000);
     this.heartbeatIntervalMs = Math.max(1000, options.heartbeatIntervalMs ?? 30_000);
     this.flushIntervalMs = Math.max(100, options.flushIntervalMs ?? 2_000);
+    this.requestTimeoutMs = Math.max(50, options.requestTimeoutMs ?? 10_000);
     this.baseBackoffMs = Math.max(1, options.baseBackoffMs ?? 250);
     this.maxBackoffMs = Math.max(this.baseBackoffMs, options.maxBackoffMs ?? 15_000);
     this.maxRetryAfterMs = Math.max(this.baseBackoffMs, options.maxRetryAfterMs ?? 60_000);
@@ -134,10 +167,37 @@ export class DeliveryClient {
           }),
         );
       });
+
+    for (const [rawType, rawKey] of Object.entries(options.sourceKeys)) {
+      const sourceType = routeToSourceType(rawType);
+      const sourceKey = typeof rawKey === 'string' ? rawKey.trim() : '';
+      if (!sourceType || !sourceKey) {
+        continue;
+      }
+      this.lanes.set(sourceType, {
+        sourceType,
+        sourceKey,
+        eventQueue: [],
+        deploymentQueue: [],
+        dedupMap: new Map<string, number>(),
+        delivered: 0,
+        dropped: 0,
+        lastError: null,
+        flushing: null,
+      });
+    }
+  }
+
+  get configuredSourceTypes(): SourceType[] {
+    return [...this.lanes.keys()];
   }
 
   get queueDepth(): number {
-    return this.eventQueue.length + this.deploymentQueue.length;
+    let total = 0;
+    for (const lane of this.lanes.values()) {
+      total += lane.eventQueue.length + lane.deploymentQueue.length;
+    }
+    return total;
   }
 
   get dropped(): number {
@@ -148,28 +208,58 @@ export class DeliveryClient {
     return this.metrics.delivered;
   }
 
-  get currentLastError(): string | null {
-    return this.lastError;
+  resolveLaneForEvent(sourceType: SourceType): SourceLane | null {
+    const direct = this.lanes.get(sourceType);
+    if (direct) {
+      return direct;
+    }
+    if (sourceType === 'deployment') {
+      return this.lanes.get('configuration') ?? null;
+    }
+    if (sourceType === 'configuration') {
+      return this.lanes.get('deployment') ?? null;
+    }
+    return null;
+  }
+
+  resolveLaneForDeployment(): SourceLane | null {
+    return this.lanes.get('deployment') ?? this.lanes.get('configuration') ?? null;
+  }
+
+  hasKeyForSource(sourceType: SourceType): boolean {
+    return this.resolveLaneForEvent(sourceType) !== null;
+  }
+
+  laneSnapshot(sourceType: SourceType): LaneSnapshot | null {
+    const lane = this.lanes.get(sourceType);
+    if (!lane) {
+      return null;
+    }
+    return {
+      source_type: lane.sourceType,
+      queue_depth: lane.eventQueue.length + lane.deploymentQueue.length,
+      delivered: lane.delivered,
+      dropped: lane.dropped,
+      last_error: lane.lastError,
+    };
   }
 
   start(): void {
     if (this.flushTimer || this.heartbeatTimer) {
       return;
     }
-    this.stopped = false;
     this.flushTimer = setInterval(() => {
       void this.flush();
     }, this.flushIntervalMs);
     this.flushTimer.unref?.();
 
     this.heartbeatTimer = setInterval(() => {
-      void this.sendHeartbeat();
+      void this.sendHeartbeats();
     }, this.heartbeatIntervalMs);
     this.heartbeatTimer.unref?.();
   }
 
   async stopAndFlush(): Promise<void> {
-    this.stopped = true;
     if (this.flushTimer) {
       clearInterval(this.flushTimer);
       this.flushTimer = null;
@@ -181,48 +271,55 @@ export class DeliveryClient {
     await this.flush();
   }
 
-  enqueueEvents(events: InfraEvent[]): { enqueued: number; deduplicated: number; dropped: number } {
+  enqueueEvents(events: InfraEvent[]): {
+    enqueued: number;
+    deduplicated: number;
+    dropped: number;
+    unconfigured: number;
+  } {
     const nowMs = this.nowFn();
-    this.pruneDedup(nowMs);
     let enqueued = 0;
     let deduplicated = 0;
     let dropped = 0;
+    let unconfigured = 0;
 
     for (const event of events) {
-      const existing = this.dedupMap.get(event.event_key);
-      if (this.dedupWindowMs > 0 && existing && nowMs - existing.firstSeenMs < this.dedupWindowMs) {
-        existing.count += 1;
-        existing.lastSeenMs = nowMs;
-        deduplicated += 1;
-        this.metrics.deduplicated += 1;
-        this.aggregateQueuedEvent(event.event_key, event.observed_time, existing.count);
+      const lane = this.resolveLaneForEvent(event.source_type);
+      if (!lane) {
+        unconfigured += 1;
         continue;
       }
 
-      if (this.dedupMap.size >= this.maxDedupEntries) {
-        const oldestKey = this.dedupMap.keys().next().value;
+      this.pruneDedup(lane, nowMs);
+      const dedupKey = `${event.event_key}\0${event.event_time}`;
+      const seenAt = lane.dedupMap.get(dedupKey);
+      if (this.dedupWindowMs > 0 && seenAt !== undefined && nowMs - seenAt < this.dedupWindowMs) {
+        deduplicated += 1;
+        this.metrics.deduplicated += 1;
+        continue;
+      }
+
+      if (lane.dedupMap.size >= this.maxDedupEntries) {
+        const oldestKey = lane.dedupMap.keys().next().value;
         if (oldestKey !== undefined) {
-          this.dedupMap.delete(oldestKey);
+          lane.dedupMap.delete(oldestKey);
         }
       }
-      this.dedupMap.set(event.event_key, {
-        firstSeenMs: nowMs,
-        lastSeenMs: nowMs,
-        count: 1,
-      });
+      lane.dedupMap.set(dedupKey, nowMs);
 
-      if (this.eventQueue.length >= this.maxQueueSize) {
-        const dropIndex = this.eventQueue.findIndex((item) => item.severity === 'info');
+      if (lane.eventQueue.length >= this.maxQueueSize) {
+        const dropIndex = lane.eventQueue.findIndex((item) => item.severity === 'info');
         if (dropIndex >= 0) {
-          this.eventQueue.splice(dropIndex, 1);
+          lane.eventQueue.splice(dropIndex, 1);
         } else {
-          this.eventQueue.shift();
+          lane.eventQueue.shift();
         }
         dropped += 1;
+        lane.dropped += 1;
         this.metrics.dropped += 1;
       }
 
-      this.eventQueue.push({
+      lane.eventQueue.push({
         ...event,
         ...(event.attributes ? { attributes: { ...event.attributes } } : {}),
       });
@@ -230,118 +327,155 @@ export class DeliveryClient {
     }
 
     this.metrics.queueDepth = this.queueDepth;
-    return { enqueued, deduplicated, dropped };
+    return { enqueued, deduplicated, dropped, unconfigured };
   }
 
-  enqueueDeployments(records: DeploymentRecord[]): { enqueued: number; dropped: number } {
+  enqueueDeployments(records: DeploymentRecord[]): {
+    enqueued: number;
+    dropped: number;
+    unconfigured: number;
+  } {
     let enqueued = 0;
     let dropped = 0;
+    const lane = this.resolveLaneForDeployment();
+
+    if (!lane) {
+      return { enqueued: 0, dropped: 0, unconfigured: records.length };
+    }
+
     for (const record of records) {
-      if (this.deploymentQueue.length >= this.maxDeploymentQueueSize) {
-        this.deploymentQueue.shift();
+      if (lane.deploymentQueue.length >= this.maxDeploymentQueueSize) {
+        lane.deploymentQueue.shift();
         dropped += 1;
+        lane.dropped += 1;
         this.metrics.dropped += 1;
       }
-      this.deploymentQueue.push({ ...record });
+      lane.deploymentQueue.push({ ...record });
       enqueued += 1;
     }
     this.metrics.queueDepth = this.queueDepth;
-    return { enqueued, dropped };
+    return { enqueued, dropped, unconfigured: 0 };
   }
 
   async flush(): Promise<void> {
-    if (this.flushing) {
-      return this.flushing;
-    }
-    this.flushing = this.drainQueues().finally(() => {
-      this.flushing = null;
-      this.metrics.queueDepth = this.queueDepth;
-    });
-    return this.flushing;
+    await Promise.all([...this.lanes.values()].map((lane) => this.flushLane(lane)));
+    this.metrics.queueDepth = this.queueDepth;
   }
 
-  heartbeatPayload(): HeartbeatPayload {
+  heartbeatPayload(sourceType: SourceType): HeartbeatPayload | null {
+    const lane = this.lanes.get(sourceType);
+    if (!lane) {
+      return null;
+    }
     return {
       collector_version: this.collectorVersion,
-      queue_depth: this.queueDepth,
-      dropped: this.metrics.dropped,
-      delivered: this.metrics.delivered,
-      last_error: this.lastError,
+      queue_depth: lane.eventQueue.length + lane.deploymentQueue.length,
+      dropped: lane.dropped,
+      delivered: lane.delivered,
+      last_error: lane.lastError,
     };
   }
 
-  async sendHeartbeat(): Promise<boolean> {
-    const payload = this.heartbeatPayload();
+  async sendHeartbeats(): Promise<Record<string, boolean>> {
+    const entries = await Promise.all(
+      [...this.lanes.values()].map(async (lane): Promise<[string, boolean]> => {
+        const ok = await this.sendHeartbeatForLane(lane);
+        return [lane.sourceType, ok];
+      }),
+    );
+    return Object.fromEntries(entries);
+  }
+
+  private async sendHeartbeatForLane(lane: SourceLane): Promise<boolean> {
+    const payload: HeartbeatPayload = {
+      collector_version: this.collectorVersion,
+      queue_depth: lane.eventQueue.length + lane.deploymentQueue.length,
+      dropped: lane.dropped,
+      delivered: lane.delivered,
+      last_error: lane.lastError,
+    };
     try {
       const response = await this.fetchImpl(`${this.apiBaseUrl}/api/v1/infrastructure/heartbeat`, {
         method: 'POST',
-        headers: this.buildHeaders(),
+        headers: this.buildHeaders(lane.sourceKey),
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(this.requestTimeoutMs),
       });
       if (!response.ok) {
-        this.recordError(`Heartbeat failed with HTTP ${response.status}`);
+        this.recordLaneError(lane, `Heartbeat failed with HTTP ${response.status}`);
         return false;
       }
       return true;
     } catch (err) {
-      this.recordError(
+      this.recordLaneError(
+        lane,
         `Heartbeat network error: ${err instanceof Error ? err.message : String(err)}`,
       );
       return false;
     }
   }
 
-  getDedupCount(eventKey: string): number {
-    return this.dedupMap.get(eventKey)?.count ?? 0;
+  private flushLane(lane: SourceLane): Promise<void> {
+    if (lane.flushing) {
+      return lane.flushing;
+    }
+    lane.flushing = this.drainLane(lane).finally(() => {
+      lane.flushing = null;
+      this.metrics.queueDepth = this.queueDepth;
+    });
+    return lane.flushing;
   }
 
-  private async drainQueues(): Promise<void> {
-    while (this.eventQueue.length > 0) {
-      const batch = this.eventQueue.splice(0, this.maxBatchSize);
+  private async drainLane(lane: SourceLane): Promise<void> {
+    while (lane.eventQueue.length > 0) {
+      const batch = lane.eventQueue.splice(0, this.maxBatchSize);
       this.metrics.queueDepth = this.queueDepth;
       const body: InfraEventBatch = {
         schema_version: 1,
         events: batch,
       };
-      const outcome = await this.postWithRetry('/api/v1/infrastructure/events', body);
+      const outcome = await this.postWithRetry(lane, '/api/v1/infrastructure/events', body);
       if (outcome === 'delivered') {
+        lane.delivered += batch.length;
         this.metrics.delivered += batch.length;
-        this.lastError = null;
+        lane.lastError = null;
       } else if (outcome === 'permanent_failure') {
+        lane.dropped += batch.length;
         this.metrics.dropped += batch.length;
       } else {
-        // Requeue at front only if still running; count drop if shutting down or overflowing.
-        const available = this.maxQueueSize - this.eventQueue.length;
+        const available = this.maxQueueSize - lane.eventQueue.length;
         if (available > 0) {
           const toRequeue = batch.slice(-available);
           const overflow = batch.length - toRequeue.length;
-          this.eventQueue.unshift(...toRequeue);
+          lane.eventQueue.unshift(...toRequeue);
           if (overflow > 0) {
+            lane.dropped += overflow;
             this.metrics.dropped += overflow;
           }
         } else {
+          lane.dropped += batch.length;
           this.metrics.dropped += batch.length;
-        }
-        if (!this.stopped) {
-          break;
         }
         break;
       }
     }
 
-    while (this.deploymentQueue.length > 0) {
-      const record = this.deploymentQueue.shift()!;
+    while (lane.deploymentQueue.length > 0) {
+      const record = lane.deploymentQueue.shift()!;
       this.metrics.queueDepth = this.queueDepth;
-      const outcome = await this.postWithRetry('/api/v1/infrastructure/deployments', record);
+      const outcome = await this.postWithRetry(lane, '/api/v1/infrastructure/deployments', record);
       if (outcome === 'delivered') {
+        lane.delivered += 1;
         this.metrics.delivered += 1;
-        this.lastError = null;
+        lane.lastError = null;
       } else if (outcome === 'permanent_failure') {
+        lane.dropped += 1;
         this.metrics.dropped += 1;
       } else {
-        if (this.deploymentQueue.length < this.maxDeploymentQueueSize) {
-          this.deploymentQueue.unshift(record);
+        if (lane.deploymentQueue.length < this.maxDeploymentQueueSize) {
+          lane.deploymentQueue.unshift(record);
         } else {
+          lane.dropped += 1;
           this.metrics.dropped += 1;
         }
         break;
@@ -350,6 +484,7 @@ export class DeliveryClient {
   }
 
   private async postWithRetry(
+    lane: SourceLane,
     path: string,
     payload: InfraEventBatch | DeploymentRecord,
   ): Promise<'delivered' | 'permanent_failure' | 'retry_exhausted'> {
@@ -360,8 +495,9 @@ export class DeliveryClient {
       try {
         const response = await this.fetchImpl(url, {
           method: 'POST',
-          headers: this.buildHeaders(),
+          headers: this.buildHeaders(lane.sourceKey),
           body: serialized,
+          signal: AbortSignal.timeout(this.requestTimeoutMs),
         });
 
         if (response.ok) {
@@ -370,8 +506,9 @@ export class DeliveryClient {
 
         if (isPermanentStatus(response.status)) {
           this.metrics.deliveryErrors += 1;
-          this.recordError(`Permanent failure HTTP ${response.status} on ${path}`);
+          this.recordLaneError(lane, `Permanent failure HTTP ${response.status} on ${path}`);
           this.onLog('error', 'Permanent delivery failure, dropping payload', {
+            source_type: lane.sourceType,
             path,
             status: response.status,
           });
@@ -380,7 +517,7 @@ export class DeliveryClient {
 
         if (isRetryableStatus(response.status)) {
           this.metrics.deliveryErrors += 1;
-          this.recordError(`Transient failure HTTP ${response.status} on ${path}`);
+          this.recordLaneError(lane, `Transient failure HTTP ${response.status} on ${path}`);
           if (attempt >= this.maxRetries) {
             return 'retry_exhausted';
           }
@@ -395,12 +532,12 @@ export class DeliveryClient {
         }
 
         this.metrics.deliveryErrors += 1;
-        this.recordError(`Unexpected HTTP ${response.status} on ${path}`);
+        this.recordLaneError(lane, `Unexpected HTTP ${response.status} on ${path}`);
         return 'permanent_failure';
       } catch (err) {
         this.metrics.deliveryErrors += 1;
         const msg = err instanceof Error ? err.message : String(err);
-        this.recordError(`Network error on ${path}: ${msg}`);
+        this.recordLaneError(lane, `Network error on ${path}: ${msg}`);
         if (attempt >= this.maxRetries) {
           return 'retry_exhausted';
         }
@@ -417,41 +554,26 @@ export class DeliveryClient {
     return Math.round(exp * jitterFactor);
   }
 
-  private buildHeaders(): Record<string, string> {
+  private buildHeaders(sourceKey: string): Record<string, string> {
     return {
       'content-type': 'application/json',
-      'x-source-key': this.sourceKey,
+      'x-source-key': sourceKey,
     };
   }
 
-  private aggregateQueuedEvent(eventKey: string, observedTime: string, count: number): void {
-    const queued = this.eventQueue.find((item) => item.event_key === eventKey);
-    if (!queued) {
-      return;
-    }
-    if (Date.parse(observedTime) > Date.parse(queued.observed_time)) {
-      queued.observed_time = observedTime;
-    }
-    const attrs = queued.attributes ?? {};
-    if ('collector_occurrences' in attrs || Object.keys(attrs).length < 32) {
-      attrs.collector_occurrences = count;
-      queued.attributes = attrs;
-    }
-  }
-
-  private pruneDedup(nowMs: number): void {
+  private pruneDedup(lane: SourceLane, nowMs: number): void {
     if (this.dedupWindowMs <= 0) {
-      this.dedupMap.clear();
+      lane.dedupMap.clear();
       return;
     }
-    for (const [key, entry] of this.dedupMap) {
-      if (nowMs - entry.firstSeenMs >= this.dedupWindowMs) {
-        this.dedupMap.delete(key);
+    for (const [key, seenAt] of lane.dedupMap) {
+      if (nowMs - seenAt >= this.dedupWindowMs) {
+        lane.dedupMap.delete(key);
       }
     }
   }
 
-  private recordError(rawMessage: string): void {
-    this.lastError = truncate(redactText(rawMessage), 256);
+  private recordLaneError(lane: SourceLane, rawMessage: string): void {
+    lane.lastError = truncate(redactText(rawMessage), 256);
   }
 }

@@ -5,6 +5,8 @@ import { URL } from 'node:url';
 import { normalizeKubernetes } from '../adapters/kubernetes.js';
 import type { AdapterContext, InfraEvent } from '../types.js';
 
+const REQUEST_TIMEOUT_MS = 10_000;
+
 export interface KubernetesPollerOptions {
   apiUrl: string;
   namespaces: string[];
@@ -26,7 +28,7 @@ export class KubernetesPoller {
   private readonly onEvents: (events: InfraEvent[]) => void;
   private readonly onError: (err: unknown) => void;
   private timer: NodeJS.Timeout | null = null;
-  private running = false;
+  private inFlight = false;
 
   constructor(options: KubernetesPollerOptions) {
     this.baseUrl = options.apiUrl.replace(/\/+$/, '');
@@ -43,7 +45,6 @@ export class KubernetesPoller {
     if (this.timer || this.namespaces.length === 0) {
       return;
     }
-    this.running = true;
     void this.pollOnce();
     this.timer = setInterval(() => {
       void this.pollOnce();
@@ -52,7 +53,6 @@ export class KubernetesPoller {
   }
 
   stop(): void {
-    this.running = false;
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
@@ -60,9 +60,10 @@ export class KubernetesPoller {
   }
 
   async pollOnce(): Promise<void> {
-    if (!this.running) {
+    if (this.inFlight) {
       return;
     }
+    this.inFlight = true;
     try {
       const token = this.tokenFile ? readFileSync(this.tokenFile, 'utf8').trim() : '';
       const collected: InfraEvent[] = [];
@@ -75,13 +76,17 @@ export class KubernetesPoller {
           `/apis/apps/v1/namespaces/${encodedNs}/deployments`,
         ];
         for (const path of paths) {
-          const payload = await this.getJson(path, token);
-          collected.push(
-            ...normalizeKubernetes(payload, {
-              ...this.ctx,
-              namespace: ns,
-            }),
-          );
+          try {
+            const payload = await this.getJson(path, token);
+            collected.push(
+              ...normalizeKubernetes(payload, {
+                ...this.ctx,
+                namespace: ns,
+              }),
+            );
+          } catch (err) {
+            this.onError(err);
+          }
         }
       }
       if (collected.length > 0) {
@@ -89,6 +94,8 @@ export class KubernetesPoller {
       }
     } catch (err) {
       this.onError(err);
+    } finally {
+      this.inFlight = false;
     }
   }
 
@@ -125,7 +132,7 @@ export class KubernetesPoller {
           });
         },
       );
-      req.setTimeout(10_000, () => {
+      req.setTimeout(REQUEST_TIMEOUT_MS, () => {
         req.destroy(new Error(`Kubernetes GET ${path} timed out`));
       });
       req.on('error', reject);

@@ -2,31 +2,57 @@ import { normalizeDockerEvent, normalizeDockerStats } from '../adapters/docker.j
 import { isRecord } from '../redact.js';
 import type { AdapterContext, InfraEvent } from '../types.js';
 
+const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
+const STATS_FETCH_TIMEOUT_MS = 15_000;
+const MAX_STATS_CONCURRENCY = 5;
+
 export interface DockerPollerOptions {
   apiUrl: string;
   ctx: AdapterContext;
   pollIntervalMs?: number;
+  fetchImpl?: typeof fetch;
+  nowSec?: () => number;
   onEvents: (events: InfraEvent[]) => void;
   onError: (err: unknown) => void;
+}
+
+function buildLabelFiltersParam(filter: Record<string, string>): string {
+  const entries = Object.entries(filter).map(([k, v]) => `${k}=${v}`);
+  return encodeURIComponent(JSON.stringify({ label: entries }));
 }
 
 export class DockerPoller {
   private readonly baseUrl: string;
   private readonly ctx: AdapterContext;
+  private readonly labelFilterParam: string;
   private readonly pollIntervalMs: number;
+  private readonly fetchImpl: typeof fetch;
+  private readonly nowSec: () => number;
   private readonly onEvents: (events: InfraEvent[]) => void;
   private readonly onError: (err: unknown) => void;
   private timer: NodeJS.Timeout | null = null;
   private lastSinceSec: number;
   private running = false;
+  private inFlight = false;
 
   constructor(options: DockerPollerOptions) {
+    const labelFilter = options.ctx.labelFilter;
+    if (!labelFilter || Object.keys(labelFilter).length === 0) {
+      throw new Error('COLLECTOR_LABEL_FILTER must be set before starting DockerPoller');
+    }
     this.baseUrl = options.apiUrl.replace(/\/+$/, '');
     this.ctx = options.ctx;
+    this.labelFilterParam = buildLabelFiltersParam(labelFilter);
     this.pollIntervalMs = Math.max(5_000, options.pollIntervalMs ?? 15_000);
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.nowSec = options.nowSec ?? (() => Math.floor(Date.now() / 1000));
     this.onEvents = options.onEvents;
     this.onError = options.onError;
-    this.lastSinceSec = Math.floor(Date.now() / 1000);
+    this.lastSinceSec = this.nowSec();
+  }
+
+  get currentSinceSec(): number {
+    return this.lastSinceSec;
   }
 
   start(): void {
@@ -50,28 +76,43 @@ export class DockerPoller {
   }
 
   async pollOnce(): Promise<void> {
-    if (!this.running) {
+    if (!this.running && this.timer !== null) {
       return;
     }
+    if (this.inFlight) {
+      return;
+    }
+    this.inFlight = true;
     try {
       await this.pollEvents();
-      await this.pollStats();
     } catch (err) {
       this.onError(err);
     }
+    try {
+      await this.pollStats();
+    } catch (err) {
+      this.onError(err);
+    } finally {
+      this.inFlight = false;
+    }
   }
 
-  // Only read-only GET endpoints: /events, /containers/json, /containers/{id}/json, /containers/{id}/stats
+  // Only read-only GET endpoints: /events, /containers/json, /containers/{id}/stats
+  // Never calls /containers/{id}/json because it exposes container environment variables.
   private async pollEvents(): Promise<void> {
-    const untilSec = Math.floor(Date.now() / 1000);
+    const untilSec = this.nowSec();
     const sinceSec = this.lastSinceSec;
-    this.lastSinceSec = untilSec;
-    const url = `${this.baseUrl}/events?since=${sinceSec}&until=${untilSec}`;
-    const res = await fetch(url, { method: 'GET' });
+    const url = `${this.baseUrl}/events?since=${sinceSec}&until=${untilSec}&filters=${this.labelFilterParam}`;
+    const res = await this.fetchImpl(url, {
+      method: 'GET',
+      signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
+    });
     if (!res.ok) {
       throw new Error(`Docker GET /events returned ${res.status}`);
     }
     const text = await res.text();
+    // Advance cursor only after the response has been read successfully.
+    this.lastSinceSec = untilSec;
     const collected: InfraEvent[] = [];
     for (const line of text.split(/\r?\n/)) {
       const trimmed = line.trim();
@@ -91,7 +132,11 @@ export class DockerPoller {
   }
 
   private async pollStats(): Promise<void> {
-    const listRes = await fetch(`${this.baseUrl}/containers/json`, { method: 'GET' });
+    const listUrl = `${this.baseUrl}/containers/json?filters=${this.labelFilterParam}`;
+    const listRes = await this.fetchImpl(listUrl, {
+      method: 'GET',
+      signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
+    });
     if (!listRes.ok) {
       throw new Error(`Docker GET /containers/json returned ${listRes.status}`);
     }
@@ -99,39 +144,55 @@ export class DockerPoller {
     if (!Array.isArray(containers)) {
       return;
     }
-    const collected: InfraEvent[] = [];
+
+    const targets: Array<{ id: string; name?: string; labels: Record<string, unknown> }> = [];
     for (const entry of containers) {
       if (!isRecord(entry) || typeof entry.Id !== 'string') {
         continue;
       }
-      const id = encodeURIComponent(entry.Id);
-      const inspectRes = await fetch(`${this.baseUrl}/containers/${id}/json`, { method: 'GET' });
-      if (!inspectRes.ok) {
-        continue;
-      }
-      const inspect: unknown = await inspectRes.json();
-      const labels =
-        isRecord(inspect) && isRecord(inspect.Config) && isRecord(inspect.Config.Labels)
-          ? inspect.Config.Labels
-          : isRecord(entry.Labels)
-            ? entry.Labels
-            : {};
+      const labels = isRecord(entry.Labels) ? entry.Labels : {};
       const name =
-        isRecord(inspect) && typeof inspect.Name === 'string'
-          ? inspect.Name
-          : Array.isArray(entry.Names) && typeof entry.Names[0] === 'string'
-            ? entry.Names[0]
-            : undefined;
-
-      const statsRes = await fetch(`${this.baseUrl}/containers/${id}/stats?stream=false`, {
-        method: 'GET',
-      });
-      if (!statsRes.ok) {
-        continue;
-      }
-      const stats: unknown = await statsRes.json();
-      collected.push(...normalizeDockerStats(stats, this.ctx, { name, labels }));
+        Array.isArray(entry.Names) && typeof entry.Names[0] === 'string'
+          ? entry.Names[0]
+          : undefined;
+      targets.push({ id: entry.Id, name, labels });
     }
+
+    const collected: InfraEvent[] = [];
+    let nextIndex = 0;
+    const workerCount = Math.min(MAX_STATS_CONCURRENCY, targets.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (nextIndex < targets.length) {
+        const idx = nextIndex;
+        nextIndex += 1;
+        const target = targets[idx]!;
+        try {
+          const id = encodeURIComponent(target.id);
+          const statsRes = await this.fetchImpl(
+            `${this.baseUrl}/containers/${id}/stats?stream=false`,
+            {
+              method: 'GET',
+              signal: AbortSignal.timeout(STATS_FETCH_TIMEOUT_MS),
+            },
+          );
+          if (!statsRes.ok) {
+            this.onError(new Error(`Docker GET /containers/${target.id}/stats returned ${statsRes.status}`));
+            continue;
+          }
+          const stats: unknown = await statsRes.json();
+          collected.push(
+            ...normalizeDockerStats(stats, this.ctx, {
+              name: target.name,
+              labels: target.labels,
+            }),
+          );
+        } catch (err) {
+          this.onError(err);
+        }
+      }
+    });
+
+    await Promise.all(workers);
     if (collected.length > 0) {
       this.onEvents(collected);
     }

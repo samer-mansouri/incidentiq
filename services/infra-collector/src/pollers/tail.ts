@@ -1,4 +1,4 @@
-import { openSync, readSync, statSync, closeSync } from 'node:fs';
+import { closeSync, openSync, readSync, statSync } from 'node:fs';
 
 export interface FileTailOptions {
   files: string[];
@@ -15,6 +15,7 @@ export class FileTailPoller {
   private readonly offsets = new Map<string, number>();
   private readonly remainders = new Map<string, string>();
   private timer: NodeJS.Timeout | null = null;
+  private inFlight = false;
 
   constructor(options: FileTailOptions) {
     this.files = options.files.map((f) => f.trim()).filter(Boolean);
@@ -48,41 +49,49 @@ export class FileTailPoller {
   }
 
   pollOnce(): void {
-    for (const file of this.files) {
-      try {
-        const size = statSync(file).size;
-        let offset = this.offsets.get(file) ?? 0;
-        if (size < offset) {
-          // File was truncated or rotated
-          offset = 0;
-          this.remainders.set(file, '');
-        }
-        if (size === offset) {
-          continue;
-        }
-        const length = Math.min(size - offset, 512 * 1024);
-        const buffer = Buffer.alloc(length);
-        const fd = openSync(file, 'r');
+    if (this.inFlight) {
+      return;
+    }
+    this.inFlight = true;
+    try {
+      for (const file of this.files) {
         try {
-          readSync(fd, buffer, 0, length, offset);
-        } finally {
-          closeSync(fd);
+          const size = statSync(file).size;
+          let offset = this.offsets.get(file) ?? 0;
+          if (size < offset) {
+            // File was truncated or rotated
+            offset = 0;
+            this.remainders.set(file, '');
+          }
+          if (size === offset) {
+            continue;
+          }
+          const length = Math.min(size - offset, 512 * 1024);
+          const buffer = Buffer.alloc(length);
+          const fd = openSync(file, 'r');
+          try {
+            readSync(fd, buffer, 0, length, offset);
+          } finally {
+            closeSync(fd);
+          }
+          this.offsets.set(file, offset + length);
+          const combined = (this.remainders.get(file) ?? '') + buffer.toString('utf8');
+          const lastNewline = combined.lastIndexOf('\n');
+          if (lastNewline < 0) {
+            this.remainders.set(file, combined);
+            continue;
+          }
+          this.remainders.set(file, combined.slice(lastNewline + 1));
+          const complete = combined.slice(0, lastNewline);
+          if (complete.length > 0) {
+            this.onChunk(file, complete);
+          }
+        } catch (err) {
+          this.onError(file, err);
         }
-        this.offsets.set(file, offset + length);
-        const combined = (this.remainders.get(file) ?? '') + buffer.toString('utf8');
-        const lastNewline = combined.lastIndexOf('\n');
-        if (lastNewline < 0) {
-          this.remainders.set(file, combined);
-          continue;
-        }
-        this.remainders.set(file, combined.slice(lastNewline + 1));
-        const complete = combined.slice(0, lastNewline);
-        if (complete.length > 0) {
-          this.onChunk(file, complete);
-        }
-      } catch (err) {
-        this.onError(file, err);
       }
+    } finally {
+      this.inFlight = false;
     }
   }
 }

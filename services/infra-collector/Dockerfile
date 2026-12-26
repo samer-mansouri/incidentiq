@@ -3,11 +3,11 @@ FROM node:22-alpine AS builder
 WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
 
-COPY package.json pnpm-workspace.yaml tsconfig.base.json ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY services/infra-collector/package.json services/infra-collector/tsconfig.json ./services/infra-collector/
 COPY services/infra-collector/src ./services/infra-collector/src
 
-RUN pnpm --filter @incidentiq/infra-collector install --no-frozen-lockfile \
+RUN pnpm --filter @incidentiq/infra-collector install --frozen-lockfile \
   && pnpm --filter @incidentiq/infra-collector build
 
 FROM node:22-alpine AS runner

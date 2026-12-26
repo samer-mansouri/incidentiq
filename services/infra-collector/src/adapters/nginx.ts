@@ -210,38 +210,48 @@ export class NginxAccessAggregator {
   }
 }
 
-export function normalizeNginx(raw: unknown, ctx: AdapterContext): InfraEvent[] {
+export function ingestNginxChunk(
+  rawText: string,
+  ctx: AdapterContext,
+  aggregator: NginxAccessAggregator,
+  nowMs?: number,
+): InfraEvent[] {
   const events: InfraEvent[] = [];
+  for (const line of rawText.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      continue;
+    }
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (isRecord(parsed)) {
+          if (asString(parsed.error) || asString(parsed.message)) {
+            const msg = asString(parsed.error) ?? asString(parsed.message) ?? '';
+            events.push(...normalizeNginxErrorLine(msg, ctx));
+          } else {
+            aggregator.add(parsed, ctx);
+          }
+        }
+        continue;
+      } catch {
+        // Fall through to error log parsing
+      }
+    }
+    events.push(...normalizeNginxErrorLine(trimmed, ctx));
+  }
+  events.push(...aggregator.flush(ctx, nowMs));
+  return events;
+}
+
+export function normalizeNginx(raw: unknown, ctx: AdapterContext): InfraEvent[] {
   const aggregator = new NginxAccessAggregator();
 
   if (typeof raw === 'string') {
-    for (const line of raw.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed) {
-        continue;
-      }
-      if (trimmed.startsWith('{')) {
-        try {
-          const parsed: unknown = JSON.parse(trimmed);
-          if (isRecord(parsed)) {
-            if (asString(parsed.error) || asString(parsed.message)) {
-              const msg = asString(parsed.error) ?? asString(parsed.message) ?? '';
-              events.push(...normalizeNginxErrorLine(msg, ctx));
-            } else {
-              aggregator.add(parsed, ctx);
-            }
-          }
-          continue;
-        } catch {
-          // Fall through to error log parsing
-        }
-      }
-      events.push(...normalizeNginxErrorLine(trimmed, ctx));
-    }
-    events.push(...aggregator.flush(ctx));
-    return events;
+    return ingestNginxChunk(raw, ctx, aggregator);
   }
 
+  const events: InfraEvent[] = [];
   const records = parseJsonLines(raw);
   for (const rec of records) {
     if (asNumber(rec.status) !== null) {

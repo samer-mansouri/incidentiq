@@ -116,6 +116,10 @@ export function sanitizeServiceSlug(raw: string | null | undefined): string | nu
   return slug && /^[a-z0-9-]+$/.test(slug) ? slug : null;
 }
 
+export function stripReplicaSuffix(name: string): string {
+  return name.trim().replace(/[-_]\d+$/, '');
+}
+
 export function resolveService(
   ctx: AdapterContext,
   ...candidates: Array<string | null | undefined>

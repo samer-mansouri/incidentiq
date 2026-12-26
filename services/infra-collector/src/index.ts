@@ -1,7 +1,7 @@
 import { hostname } from 'node:os';
-import { normalizeNginx } from './adapters/nginx.js';
+import { ingestNginxChunk, NginxAccessAggregator } from './adapters/nginx.js';
 import { normalizePostgresql } from './adapters/postgresql.js';
-import { DeliveryClient } from './delivery.js';
+import { DeliveryClient, routeToSourceType, type SourceKeysMap } from './delivery.js';
 import { CollectorMetrics } from './metrics.js';
 import { DockerPoller } from './pollers/docker.js';
 import { KubernetesPoller } from './pollers/kubernetes.js';
@@ -27,6 +27,28 @@ function parseServiceMap(raw: string | undefined): Record<string, string> {
       }
     }
     return map;
+  } catch {
+    return {};
+  }
+}
+
+function parseSourceKeys(raw: string | undefined): SourceKeysMap {
+  if (!raw || !raw.trim()) {
+    return {};
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) {
+      return {};
+    }
+    const keys: SourceKeysMap = {};
+    for (const [rawType, rawKey] of Object.entries(parsed)) {
+      const sourceType = routeToSourceType(rawType);
+      if (sourceType && typeof rawKey === 'string' && rawKey.trim()) {
+        keys[sourceType] = rawKey.trim();
+      }
+    }
+    return keys;
   } catch {
     return {};
   }
@@ -87,7 +109,7 @@ if (!inboundToken) {
 }
 
 const apiBaseUrl = (process.env.PLATFORM_API_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '');
-const sourceKey = (process.env.SOURCE_KEY ?? process.env.COLLECTOR_SOURCE_KEY ?? '').trim();
+const sourceKeys = parseSourceKeys(process.env.SOURCE_KEYS);
 const queueSize = Number(process.env.COLLECTOR_MAX_QUEUE_SIZE ?? 2000);
 const batchSize = Number(process.env.COLLECTOR_MAX_BATCH_SIZE ?? 100);
 const heartbeatIntervalMs = Number(process.env.COLLECTOR_HEARTBEAT_INTERVAL_MS ?? 30_000);
@@ -105,7 +127,7 @@ const context: AdapterContext = {
 const metrics = new CollectorMetrics();
 const delivery = new DeliveryClient({
   apiBaseUrl,
-  sourceKey,
+  sourceKeys,
   metrics,
   maxQueueSize: Number.isFinite(queueSize) ? queueSize : 2000,
   maxBatchSize: Number.isFinite(batchSize) ? batchSize : 100,
@@ -122,6 +144,10 @@ const server = createCollectorServer({
 const stopCallbacks: Array<() => void> = [];
 
 if (process.env.DOCKER_API_URL?.trim()) {
+  if (!context.labelFilter || Object.keys(context.labelFilter).length === 0) {
+    logJson('error', 'COLLECTOR_LABEL_FILTER is required when DOCKER_API_URL is configured');
+    process.exit(1);
+  }
   const dockerPoller = new DockerPoller({
     apiUrl: process.env.DOCKER_API_URL.trim(),
     ctx: context,
@@ -165,10 +191,11 @@ if (process.env.KUBE_API_URL?.trim()) {
 
 const nginxFiles = parseList(process.env.NGINX_LOG_FILES);
 if (nginxFiles.length > 0) {
+  const nginxAggregator = new NginxAccessAggregator();
   const nginxTail = new FileTailPoller({
     files: nginxFiles,
     onChunk: (_file, text) => {
-      const events = normalizeNginx(text, context);
+      const events = ingestNginxChunk(text, context, nginxAggregator, Date.now());
       if (events.length > 0) {
         metrics.recordAdapterEvents('nginx', events.length);
         delivery.enqueueEvents(events);
@@ -183,7 +210,14 @@ if (nginxFiles.length > 0) {
     },
   });
   nginxTail.start();
-  stopCallbacks.push(() => nginxTail.stop());
+  stopCallbacks.push(() => {
+    nginxTail.stop();
+    const trailing = nginxAggregator.flush(context);
+    if (trailing.length > 0) {
+      metrics.recordAdapterEvents('nginx', trailing.length);
+      delivery.enqueueEvents(trailing);
+    }
+  });
 }
 
 const pgFiles = parseList(process.env.POSTGRES_LOG_FILES);

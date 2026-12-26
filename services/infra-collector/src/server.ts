@@ -6,7 +6,7 @@ import {
   type ServerResponse,
 } from 'node:http';
 import { ADAPTERS, RECEIVER_ROUTES } from './adapters/index.js';
-import type { DeliveryClient } from './delivery.js';
+import { type DeliveryClient, routeToSourceType } from './delivery.js';
 import type { CollectorMetrics } from './metrics.js';
 import {
   type AdapterContext,
@@ -119,6 +119,15 @@ export function createCollectorServer(options: CollectorServerOptions): Server {
         sendJson(res, 401, {
           code: 'UNAUTHORIZED',
           message: 'Missing or invalid bearer token',
+        });
+        return;
+      }
+
+      const sourceType = routeToSourceType(route);
+      if (!sourceType || !options.delivery.hasKeyForSource(sourceType)) {
+        sendJson(res, 422, {
+          code: 'SOURCE_NOT_CONFIGURED',
+          message: `No source key configured for ${route}`,
         });
         return;
       }

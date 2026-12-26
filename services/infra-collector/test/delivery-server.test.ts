@@ -21,44 +21,52 @@ function makeEvent(overrides: Partial<InfraEvent> = {}): InfraEvent {
 }
 
 describe('DeliveryClient', () => {
-  it('deduplicates repeated event_keys within 5 minute window and aggregates occurrences', async () => {
+  it('deduplicates only when BOTH event_key and event_time match within 5 minutes', async () => {
     let nowMs = 1_000_000;
-    const deliveredBatches: unknown[] = [];
+    const deliveredBatches: Array<{ events: InfraEvent[] }> = [];
     const client = new DeliveryClient({
       apiBaseUrl: 'http://127.0.0.1:4000',
-      sourceKey: 'src_test',
+      sourceKeys: { docker: 'src_docker' },
       dedupWindowMs: 300_000,
       nowFn: () => nowMs,
       fetchImpl: async (_url, init) => {
-        deliveredBatches.push(JSON.parse(String(init?.body)));
+        assert.ok(init?.signal, 'outbound fetch must pass AbortSignal timeout');
+        deliveredBatches.push(JSON.parse(String(init?.body)) as { events: InfraEvent[] });
         return new Response('{}', { status: 202 });
       },
     });
 
-    const r1 = client.enqueueEvents([makeEvent({ event_key: 'dup-key', observed_time: '2026-12-26T04:50:00.000Z' })]);
-    const r2 = client.enqueueEvents([makeEvent({ event_key: 'dup-key', observed_time: '2026-12-26T04:51:00.000Z' })]);
+    const t1 = '2026-12-26T04:50:00.000Z';
+    const t2 = '2026-12-26T04:51:00.000Z';
+    const r1 = client.enqueueEvents([makeEvent({ event_key: 'dup-key', event_time: t1 })]);
+    const r2 = client.enqueueEvents([makeEvent({ event_key: 'dup-key', event_time: t1 })]);
+    const r3 = client.enqueueEvents([makeEvent({ event_key: 'dup-key', event_time: t2 })]);
+
     assert.equal(r1.enqueued, 1);
     assert.equal(r2.deduplicated, 1);
-    assert.equal(client.queueDepth, 1);
-    assert.equal(client.getDedupCount('dup-key'), 2);
+    assert.equal(r3.enqueued, 1);
+    assert.equal(client.queueDepth, 2);
 
     await client.flush();
     assert.equal(deliveredBatches.length, 1);
-    const batch = deliveredBatches[0] as { events: InfraEvent[] };
-    assert.equal(batch.events.length, 1);
-    assert.equal(batch.events[0]!.attributes?.collector_occurrences, 2);
+    assert.equal(deliveredBatches[0]!.events.length, 2);
+    assert.equal(deliveredBatches[0]!.events[0]!.attributes?.collector_occurrences, undefined);
 
-    // After 5 minute window expires, same key is accepted again
+    // Same (event_key, event_time) already sent is still suppressed within 5 minutes
+    const r4 = client.enqueueEvents([makeEvent({ event_key: 'dup-key', event_time: t1 })]);
+    assert.equal(r4.deduplicated, 1);
+
+    // After 5 minute window expires, same (event_key, event_time) is accepted again
     nowMs += 300_001;
-    const r3 = client.enqueueEvents([makeEvent({ event_key: 'dup-key' })]);
-    assert.equal(r3.enqueued, 1);
+    const r5 = client.enqueueEvents([makeEvent({ event_key: 'dup-key', event_time: t1 })]);
+    assert.equal(r5.enqueued, 1);
   });
 
   it('drops oldest info events first when queue overflows', () => {
     const metrics = new CollectorMetrics();
     const client = new DeliveryClient({
       apiBaseUrl: 'http://127.0.0.1:4000',
-      sourceKey: 'src_test',
+      sourceKeys: { docker: 'src_docker' },
       metrics,
       maxQueueSize: 3,
       dedupWindowMs: 0,
@@ -73,7 +81,78 @@ describe('DeliveryClient', () => {
 
     assert.equal(client.queueDepth, 3);
     assert.equal(client.dropped, 1);
+    assert.equal(client.laneSnapshot('docker')?.dropped, 1);
     assert.equal(metrics.dropped, 1);
+  });
+
+  it('keeps independent queues, keys, and heartbeats per source type; one failing key never blocks another', async () => {
+    const requests: Array<{ url: string; key: string; body: unknown }> = [];
+    const client = new DeliveryClient({
+      apiBaseUrl: 'http://127.0.0.1:4000',
+      sourceKeys: {
+        docker: 'key_docker',
+        kubernetes: 'key_k8s',
+        configuration: 'key_config',
+      },
+      fetchImpl: async (url, init) => {
+        const key = (init?.headers as Record<string, string>)['x-source-key']!;
+        requests.push({ url: String(url), key, body: JSON.parse(String(init?.body)) });
+        if (String(url).endsWith('/events') && key === 'key_docker') {
+          return new Response('', { status: 401 });
+        }
+        return new Response('{}', { status: 202 });
+      },
+    });
+
+    // Unconfigured source type is ignored by enqueueEvents
+    const unconf = client.enqueueEvents([makeEvent({ source_type: 'redis', event_key: 'r1' })]);
+    assert.equal(unconf.unconfigured, 1);
+
+    // Deployment event & DeploymentRecord fall back to configuration key when deployment key is absent
+    client.enqueueEvents([
+      makeEvent({ source_type: 'docker', event_key: 'd1' }),
+      makeEvent({ source_type: 'kubernetes', event_key: 'k1' }),
+      makeEvent({ source_type: 'deployment', event_key: 'dep-evt' }),
+    ]);
+    client.enqueueDeployments([
+      {
+        schema_version: 1,
+        external_key: 'dep-1',
+        service: 'order',
+        environment: 'test',
+        kind: 'deploy',
+        revision: 'r1',
+        status: 'succeeded',
+        started_at: '2026-12-26T04:50:00.000Z',
+      },
+    ]);
+
+    await client.stopAndFlush();
+    const hb = await client.sendHeartbeats();
+    assert.equal(hb.docker, true);
+    assert.equal(hb.kubernetes, true);
+    assert.equal(hb.configuration, true);
+
+    assert.equal(client.laneSnapshot('docker')?.dropped, 1);
+    assert.equal(client.laneSnapshot('docker')?.delivered, 0);
+    assert.ok(client.laneSnapshot('docker')?.last_error?.includes('401'));
+
+    assert.equal(client.laneSnapshot('kubernetes')?.delivered, 1);
+    assert.equal(client.laneSnapshot('kubernetes')?.dropped, 0);
+    assert.equal(client.laneSnapshot('kubernetes')?.last_error, null);
+
+    // configuration lane delivered both the deployment event AND the DeploymentRecord
+    assert.equal(client.laneSnapshot('configuration')?.delivered, 2);
+
+    const depReq = requests.find((r) => r.url.endsWith('/deployments'));
+    assert.equal(depReq?.key, 'key_config');
+
+    const hbReqs = requests.filter((r) => r.url.endsWith('/heartbeat'));
+    assert.equal(hbReqs.length, 3);
+    assert.deepEqual(
+      hbReqs.map((r) => r.key).sort(),
+      ['key_config', 'key_docker', 'key_k8s'],
+    );
   });
 
   it('retries 429 with Retry-After and 5xx with exponential backoff, never retries 400/401/403', async () => {
@@ -82,7 +161,7 @@ describe('DeliveryClient', () => {
     let attempt = 0;
     const client = new DeliveryClient({
       apiBaseUrl: 'http://127.0.0.1:4000',
-      sourceKey: 'src_key_123',
+      sourceKeys: { docker: 'src_key_123' },
       baseBackoffMs: 100,
       maxBackoffMs: 1000,
       maxRetries: 3,
@@ -91,6 +170,7 @@ describe('DeliveryClient', () => {
         sleeps.push(ms);
       },
       fetchImpl: async (url, init) => {
+        assert.ok(init?.signal);
         calls.push(`${String(url)}:${(init?.headers as Record<string, string>)['x-source-key']}`);
         attempt += 1;
         if (attempt === 1) {
@@ -111,12 +191,11 @@ describe('DeliveryClient', () => {
     assert.equal(sleeps[1], 150);
     assert.equal(calls[0], 'http://127.0.0.1:4000/api/v1/infrastructure/events:src_key_123');
 
-    // Permanent failures: 400, 401, 403 must not retry
     for (const status of [400, 401, 403]) {
       let count = 0;
       const permClient = new DeliveryClient({
         apiBaseUrl: 'http://127.0.0.1:4000',
-        sourceKey: 'src_key',
+        sourceKeys: { docker: 'src_key' },
         maxRetries: 4,
         sleepFn: async () => {
           throw new Error('must not sleep on permanent failure');
@@ -130,45 +209,8 @@ describe('DeliveryClient', () => {
       await permClient.flush();
       assert.equal(count, 1);
       assert.equal(permClient.dropped, 1);
-      assert.ok(permClient.currentLastError?.includes(String(status)));
+      assert.ok(permClient.laneSnapshot('docker')?.last_error?.includes(String(status)));
     }
-  });
-
-  it('sends heartbeat and deployment records to expected endpoints', async () => {
-    const requests: Array<{ url: string; body: unknown }> = [];
-    const client = new DeliveryClient({
-      apiBaseUrl: 'http://127.0.0.1:4000',
-      sourceKey: 'src_hb',
-      fetchImpl: async (url, init) => {
-        requests.push({ url: String(url), body: JSON.parse(String(init?.body)) });
-        return new Response('{}', { status: 200 });
-      },
-    });
-
-    client.enqueueDeployments([
-      {
-        schema_version: 1,
-        external_key: 'dep-1',
-        service: 'order',
-        environment: 'test',
-        kind: 'deploy',
-        revision: 'r1',
-        status: 'succeeded',
-        started_at: '2026-12-26T04:50:00.000Z',
-      },
-    ]);
-    await client.stopAndFlush();
-    const hbOk = await client.sendHeartbeat();
-    assert.equal(hbOk, true);
-    assert.equal(requests[0]!.url, 'http://127.0.0.1:4000/api/v1/infrastructure/deployments');
-    assert.equal(requests[1]!.url, 'http://127.0.0.1:4000/api/v1/infrastructure/heartbeat');
-    assert.deepEqual(Object.keys(requests[1]!.body as Record<string, unknown>).sort(), [
-      'collector_version',
-      'delivered',
-      'dropped',
-      'last_error',
-      'queue_depth',
-    ]);
   });
 });
 
@@ -181,7 +223,11 @@ describe('HTTP receiver', () => {
 
   it('refuses to start without COLLECTOR_INBOUND_TOKEN', () => {
     const metrics = new CollectorMetrics();
-    const delivery = new DeliveryClient({ apiBaseUrl: 'http://127.0.0.1:4000', sourceKey: 'k', metrics });
+    const delivery = new DeliveryClient({
+      apiBaseUrl: 'http://127.0.0.1:4000',
+      sourceKeys: { prometheus: 'k' },
+      metrics,
+    });
     assert.throws(() =>
       createCollectorServer({
         inboundToken: '   ',
@@ -192,11 +238,11 @@ describe('HTTP receiver', () => {
     );
   });
 
-  it('enforces bearer auth, 1 MiB body limit, /health and /metrics', async () => {
+  it('enforces bearer auth, 422 SOURCE_NOT_CONFIGURED, 1 MiB body limit, /health and /metrics', async () => {
     const metrics = new CollectorMetrics();
     const delivery = new DeliveryClient({
       apiBaseUrl: 'http://127.0.0.1:4000',
-      sourceKey: 'k',
+      sourceKeys: { prometheus: 'key_prom' },
       metrics,
     });
     const server = createCollectorServer({
@@ -231,6 +277,18 @@ describe('HTTP receiver', () => {
         body: '{}',
       });
       assert.equal(wrongToken.status, 401);
+
+      const unconfigured = await fetch(`${baseUrl}/v1/terraform`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer collector-secret-token',
+        },
+        body: '{}',
+      });
+      assert.equal(unconfigured.status, 422);
+      const unconfBody = (await unconfigured.json()) as { code: string };
+      assert.equal(unconfBody.code, 'SOURCE_NOT_CONFIGURED');
 
       const accepted = await fetch(`${baseUrl}/v1/alertmanager`, {
         method: 'POST',
