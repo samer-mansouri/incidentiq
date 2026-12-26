@@ -5,6 +5,17 @@
 # All lab resources carry label incidentiq.lab=true, bind to 127.0.0.1 only, and stay unprivileged.
 
 services:
+  # Sessions use the separate cache, and payment calls pass through the fault proxy.
+  sim-auth:
+    environment:
+      SESSION_CACHE_URL: "redis://lab-redis-cache:6379"
+  sim-order:
+    environment:
+      PAYMENT_SERVICE_URL: "http://toxiproxy:14103"
+    depends_on:
+      toxiproxy:
+        condition: service_started
+
   lab-nginx:
     image: nginx:1.27.3-alpine
     container_name: incidentiq-lab-nginx

@@ -7,7 +7,7 @@ set -euo pipefail
 # Usage: setup-toxiproxy.sh <init|latency|timeout|limit_data|slow_close|reset> [value]
 
 API_URL="${TOXIPROXY_API_URL:-http://127.0.0.1:${TOXIPROXY_API_PORT:-8474}}"
-PROXY_NAME="sim_payment"
+PROXY_NAME="order_payment"
 ACTION="${1:-init}"
 VALUE="${2:-}"
 
@@ -15,7 +15,7 @@ ensure_proxy() {
   if ! curl -fsS "${API_URL}/proxies/${PROXY_NAME}" >/dev/null 2>&1; then
     curl -fsS -X POST "${API_URL}/proxies" \
       -H "Content-Type: application/json" \
-      -d '{"name":"sim_payment","listen":"0.0.0.0:14103","upstream":"sim-payment:4103","enabled":true}' >/dev/null
+      -d '{"name":"order_payment","listen":"0.0.0.0:14103","upstream":"sim-payment:4103","enabled":true}' >/dev/null
   fi
 }
 
