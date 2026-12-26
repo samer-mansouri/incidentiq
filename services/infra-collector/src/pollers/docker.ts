@@ -34,6 +34,7 @@ export class DockerPoller {
   private lastSinceSec: number;
   private running = false;
   private inFlight = false;
+  private lastCpu = new Map<string, { read: unknown; cpu: unknown; throttled: boolean }>();
 
   constructor(options: DockerPollerOptions) {
     const labelFilter = options.ctx.labelFilter;
@@ -158,6 +159,13 @@ export class DockerPoller {
       targets.push({ id: entry.Id, name, labels });
     }
 
+    const present = new Set(targets.map((t) => t.id));
+    for (const id of this.lastCpu.keys()) {
+      if (!present.has(id)) {
+        this.lastCpu.delete(id);
+      }
+    }
+
     const collected: InfraEvent[] = [];
     let nextIndex = 0;
     const workerCount = Math.min(MAX_STATS_CONCURRENCY, targets.length);
@@ -180,12 +188,19 @@ export class DockerPoller {
             continue;
           }
           const stats: unknown = await statsRes.json();
-          collected.push(
-            ...normalizeDockerStats(stats, this.ctx, {
-              name: target.name,
-              labels: target.labels,
-            }),
+          if (!isRecord(stats)) {
+            continue;
+          }
+          const previous = this.lastCpu.get(target.id);
+          const events = normalizeDockerStats(
+            { ...stats, preread: previous?.read, precpu_stats: previous?.cpu },
+            this.ctx,
+            { name: target.name, labels: target.labels },
           );
+          const throttled = events.some((e) => e.operation === 'cpu_throttled');
+          this.lastCpu.set(target.id, { read: stats.read, cpu: stats.cpu_stats, throttled });
+          // One busy interval is a burst, for example a start. Two in a row are reported.
+          collected.push(...events.filter((e) => e.operation !== 'cpu_throttled' || previous?.throttled));
         } catch (err) {
           this.onError(err);
         }

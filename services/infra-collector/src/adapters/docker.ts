@@ -228,6 +228,9 @@ export function normalizeDockerEvent(raw: unknown, ctx: AdapterContext): InfraEv
   ];
 }
 
+const CFS_PERIOD_MS = 100;
+const MIN_THROTTLE_SPAN_MS = 5_000;
+
 export function normalizeDockerStats(
   raw: unknown,
   ctx: AdapterContext,
@@ -289,6 +292,10 @@ export function normalizeDockerStats(
     }
   }
 
+  // The share of elapsed time in which the container was held back. The share of its active periods would
+  // report an idle container as throttled after a single burst. Docker's own pair of readings is one second
+  // apart, which is too short, so the poller passes the reading of its previous poll.
+  const elapsedMs = Date.parse(asString(raw.read) ?? '') - Date.parse(asString(raw.preread) ?? '');
   const cpuStats = isRecord(raw.cpu_stats) ? raw.cpu_stats : null;
   const preCpuStats = isRecord(raw.precpu_stats) ? raw.precpu_stats : null;
   const throttling = cpuStats && isRecord(cpuStats.throttling_data) ? cpuStats.throttling_data : null;
@@ -302,9 +309,9 @@ export function normalizeDockerStats(
   if (curPeriods !== null && prePeriods !== null && curThrottled !== null && preThrottled !== null) {
     const periods = curPeriods - prePeriods;
     const throttled = curThrottled - preThrottled;
-    if (periods > 0 && throttled >= 0) {
-      const ratio = throttled / periods;
-      if (ratio >= 0.25) {
+    if (periods > 0 && throttled >= 0 && elapsedMs >= MIN_THROTTLE_SPAN_MS) {
+      const ratio = Math.min(1, throttled / (elapsedMs / CFS_PERIOD_MS));
+      if (ratio >= 0.2) {
         const pct = Math.round(ratio * 1000) / 10;
         events.push(
           buildEvent(
@@ -320,11 +327,12 @@ export function normalizeDockerStats(
               severity: ratio >= 0.5 ? 'error' : 'warning',
               category: 'resource',
               operation: 'cpu_throttled',
-              message: `Container ${containerName ?? 'unknown'} CPU throttled ratio at ${pct}%`,
+              message: `Container ${containerName ?? 'unknown'} was CPU throttled ${pct}% of the time`,
               attributes: {
                 cpu_periods: periods,
                 cpu_throttled_periods: throttled,
                 cpu_throttled_percent: pct,
+                span_seconds: Math.round(elapsedMs / 1000),
               },
             },
             ctx,
