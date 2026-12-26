@@ -60,6 +60,12 @@ CAUSAL_EVIDENCE: list[tuple[str, dict[str, Any]]] = [
     ("find_related_configuration_changes", {"limit": 6}),
     ("get_container_events", {"limit": 6}),
 ]
+# Which tool shows the events behind an infrastructure alert, by the source that reported them.
+ALERT_EVIDENCE = {
+    "ansible": "get_ansible_task_results", "terraform": "get_terraform_diagnostics", "helm": "get_helm_release_events",
+    "argocd": "get_argocd_sync_events", "kubernetes": "get_kubernetes_events", "linux": "get_system_logs", "nginx": "get_system_logs",
+    "postgresql": "get_system_logs", "redis": "get_system_logs",
+}
 MAX_PLANNED_CALLS = 6
 
 _RULES = """You investigate production incidents for engineers who review every conclusion.
@@ -228,6 +234,10 @@ def context_initialization(run: Run) -> str:
 def initial_evidence(run: Run) -> str:
     for tool, args in BASIC_EVIDENCE + (CAUSAL_EVIDENCE if run.strategy.causal else []):
         run.call(tool, args, "initial_evidence")
+    if run.strategy.causal:
+        sources = [str(w.get("scope_key")).split(":")[-1] for w in run.registry.facts.windows.values() if w.get("rule_id") == "infrastructure_failure"]
+        for tool in list(dict.fromkeys(ALERT_EVIDENCE[s] for s in sources if s in ALERT_EVIDENCE))[:2]:
+            run.call(tool, {"limit": 6}, "initial_evidence")
     run.analysis = analyse(run.registry.facts)
     return f"{len(run.registry.entries)} pieces of evidence from {len(run.called)} tool calls"
 

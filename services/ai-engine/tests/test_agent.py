@@ -175,8 +175,26 @@ def test_a_stopped_container_explains_unanswered_calls() -> None:
     hypothesis = {"affected_service": "payment", "cause_category": "infrastructure_failure", "supporting_evidence": analysis["candidates"][0]["evidence"]}
     checks = verify(hypothesis, known, analysis, lambda ids: {"infra_event"}, lambda ref: "container payment paused")
     assert {c["result"] for c in checks} == {"supported"}
+    # Half of the calls arrived before the stop; the refused ones failed fast.
+    refused = [stat("order", 120, 60, 9), stat("payment", 60, 0, 1), edge("order", "payment", 120, 60, 3)]
+    assert top(*refused, paused) == ("payment", "infrastructure_failure")
     # The same event on a service whose callers are fine does not take over.
     assert top(*items, {**paused, "service": "catalog"}) == ("order", "network_degradation")
+
+
+def test_a_reported_failure_counts_before_requests_fail_but_not_hours_later() -> None:
+    healthy = [stat("order", 65, 0, 15), stat("payment", 66, 0, 1), edge("order", "payment", 65, 0, 3)]
+
+    def task(service: str, at: str) -> dict[str, Any]:
+        return {"kind": "infra_event", "source_ref": f"infra:{service}", "service": service, "time": at, "excerpt": "error ansible task_failed: Check the new settings",
+                "data": {"severity": "error", "operation": "task_failed", "source_type": "ansible", "resource": "ansible_task/settings", "last_seen": at}}
+
+    known = facts(*healthy, task("payment", ONSET), task("image", "2026-05-01T06:00:00Z"))
+    analysis = analyse(known)
+    assert [(c["service"], c["category"]) for c in analysis["candidates"]] == [("payment", "infrastructure_failure")]
+    hypothesis = {"affected_service": "payment", "cause_category": "infrastructure_failure", "supporting_evidence": analysis["candidates"][0]["evidence"]}
+    checks = verify(hypothesis, known, analysis, lambda ids: {"infra_event"}, lambda ref: "ansible task failed on payment")
+    assert {c["result"] for c in checks} == {"supported"}
 
 
 def test_a_few_slow_requests_before_the_incident_do_not_hide_a_slow_service() -> None:

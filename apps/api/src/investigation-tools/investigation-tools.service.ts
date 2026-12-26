@@ -430,13 +430,14 @@ export class InvestigationToolsService {
     };
   }
 
+  /** Windows of this incident come first; those of an earlier one can fall into the same range. */
   private async detectorWindows(s: Session, range: Range, service?: string, result?: string, max = 12): Promise<ToolItem[]> {
     const res = await this.db.query(
       `SELECT id, rule_id, rule_version, scope_key, window_start, window_end, metrics, result FROM platform.detector_windows
        WHERE project_id = $1 AND window_end >= $2::timestamptz AND window_start <= $3::timestamptz
          AND ($4::text IS NULL OR split_part(scope_key, ':', 2) = $4 OR split_part(scope_key, ':', 3) = $4) AND ($5::text IS NULL OR result = $5)
-       ORDER BY array_position(ARRAY['breached','silence','healthy','insufficient_sample'], result), window_start LIMIT $6`,
-      [s.projectId, range.from, range.to, service ?? null, result ?? null, max],
+       ORDER BY array_position(ARRAY['breached','silence','healthy','insufficient_sample'], result), window_end <= $7::timestamptz, window_start LIMIT $6`,
+      [s.projectId, range.from, range.to, service ?? null, result ?? null, max, s.onsetAt],
     );
     return res.rows.map((w) => ({
       kind: 'detector_window', source_ref: w.id, time: iso(w.window_start), service: String(w.scope_key).split(':')[1] ?? null,

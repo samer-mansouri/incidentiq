@@ -243,7 +243,7 @@ export async function infraEvents(
       excerpt: `${r.severity} ${r.source_type} ${r.operation} ${target}${r.service_slug ? ` (service ${r.service_slug})` : ''}: ${r.message}${attrs ? ` [${attrs}]` : ''} at ${iso(r.event_time)}${r.occurrences > 1 ? `, ${r.occurrences} times until ${clock(r.last_seen_at)}` : ''}`.slice(0, 2000),
       time: iso(r.event_time),
       service: r.service_slug,
-      data: { source_type: r.source_type, category: r.category, operation: r.operation, severity: r.severity, resource: target, occurrences: r.occurrences, attributes: r.attributes },
+      data: { source_type: r.source_type, category: r.category, operation: r.operation, severity: r.severity, resource: target, occurrences: r.occurrences, last_seen: iso(r.last_seen_at), attributes: r.attributes },
     };
   });
 }

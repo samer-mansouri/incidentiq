@@ -66,7 +66,9 @@ def verify(hyp: dict[str, Any], facts: Facts, analysis: dict[str, Any], kinds_of
         checks.append({"check": text[:300], "result": result, "evidence_ids": [i for i in dict.fromkeys(ids) if i]})
 
     stat = facts.stats.get(service)
-    if stat is None:
+    if service in analysis["reported_down"] and category == "infrastructure_failure":
+        check(f"An infrastructure or automation source reported a failure of {service}", "supported", *analysis["reported_down"][service][:4])
+    elif stat is None:
         check(f"{service} failed, slowed down or stopped during the incident", "not_tested")
     else:
         ok = service in analysis["affected"] or category in {"cache_failure", "network_degradation"}

@@ -126,7 +126,8 @@ def _is_slow(stat: dict[str, Any]) -> bool:
 
 
 def _received(stat: dict[str, Any], edge: dict[str, Any]) -> bool:
-    return ((stat.get("during") or {}).get("requests") or 0) >= 0.8 * edge["calls"]
+    """Whether most of the failed calls reached the called service."""
+    return ((stat.get("during") or {}).get("requests") or 0) >= edge["calls"] - 0.5 * edge["errors"]
 
 
 def analyse(facts: Facts) -> dict[str, Any]:
@@ -158,7 +159,7 @@ def analyse(facts: Facts) -> dict[str, Any]:
 
     explained: dict[str, set[str]] = {}
     unanswered: set[str] = set()
-    stopped: set[str] = set()
+    reported_down: dict[str, list[str]] = {}
     gave_up: dict[str, list[tuple[str, str, str]]] = {}
     for (src, dst), edge in traced.items():
         src_stat = (facts.stats.get(src) or {}).get("during") or {}
@@ -259,9 +260,13 @@ def analyse(facts: Facts) -> dict[str, Any]:
             related.add(called)
             queue.append(called)
     reported: set[tuple[str, str]] = set()
+    began = _parse_time(facts.onset)
     for event in facts.infra.values():
         service = event.get("service")
         if not service or event.get("severity") not in {"warning", "error", "critical"}:
+            continue
+        last = _parse_time(event.get("last_seen") or event.get("time"))
+        if began and last and began - last > _CHANGE_WINDOW:
             continue
         text = f"{event.get('operation')} {event.get('excerpt')}"
         category = "memory_pressure" if re.search(r"\boom|out.of.memory|memory_high", text, re.I) else "cpu_pressure" if "throttl" in text.lower() else "infrastructure_failure"
@@ -271,10 +276,14 @@ def analyse(facts: Facts) -> dict[str, Any]:
             points = 0.25 if service in related else 0.0
         elif service in unanswered and event.get("severity") != "warning":
             # Requests can wait in a stopped process and succeed later, so its own numbers look normal.
-            stopped.add(service)
+            reported_down.setdefault(service, []).append(event["id"])
             points = 2.5
         else:
             points = 2.0 if service in impaired else 1.0 if service in related or not impaired else 0.5
+            if not impaired and event.get("severity") != "warning":
+                # No request failed yet: the reported failure is all there is to explain.
+                points = 2.0
+                reported_down.setdefault(service, []).append(event["id"])
         reported.add((service, category))
         candidate(service, category).add(points, f"{event.get('source_type')} reported {event.get('operation')} for {event.get('resource')}", event["id"])
 
@@ -310,7 +319,8 @@ def analyse(facts: Facts) -> dict[str, Any]:
             for c in ranked[:8]
         ],
         "graph": _graph(facts, kinds, services, ranked, failing, slow, silent, explained, traced),
-        "affected": sorted(set(failing) | slow | silent | stopped),
+        "affected": sorted(set(failing) | slow | silent),
+        "reported_down": reported_down,
         "explained": {k: sorted(v) for k, v in explained.items()},
     }
 
