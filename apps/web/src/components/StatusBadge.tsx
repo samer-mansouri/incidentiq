@@ -20,6 +20,8 @@ const STATUSES: Record<string, [label: string, tone: Tone, mark: Mark]> = {
   unknown: ["Unknown", "neutral", "ring"],
   breached: ["Breaching", "critical", "solid"],
   no_data: ["No data", "neutral", "ring"],
+  silence: ["No telemetry", "warning", "ring"],
+  insufficient_sample: ["Too few requests", "neutral", "ring"],
 
   QUEUED: ["Queued", "neutral", "pulse"],
   RUNNING: ["Running", "info", "pulse"],
