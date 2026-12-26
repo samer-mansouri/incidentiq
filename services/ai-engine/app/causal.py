@@ -52,6 +52,8 @@ _SETTING_EFFECTS: list[tuple[re.Pattern[str], set[str]]] = [
     (re.compile(r"secret|token|credential|api_?key", re.I), {"auth_failure"}),
 ]
 _CHANGE_WINDOW = dt.timedelta(minutes=30)
+_SEVERITIES = ("critical", "error", "warning", "info")
+_STOPS = {"kill", "die", "stop", "pause"}
 
 
 @dataclass
@@ -261,7 +263,8 @@ def analyse(facts: Facts) -> dict[str, Any]:
             queue.append(called)
     reported: set[tuple[str, str]] = set()
     began = _parse_time(facts.onset)
-    for event in facts.infra.values():
+    # The most severe event of a service speaks for it; the others only add a little.
+    for event in sorted(facts.infra.values(), key=lambda e: _SEVERITIES.index(e["severity"]) if e.get("severity") in _SEVERITIES else 9):
         service = event.get("service")
         if not service or event.get("severity") not in {"warning", "error", "critical"}:
             continue
@@ -274,7 +277,7 @@ def analyse(facts: Facts) -> dict[str, Any]:
         # calls explains nothing by itself.
         if (service, category) in reported:
             points = 0.25 if service in related else 0.0
-        elif service in unanswered and event.get("severity") != "warning":
+        elif service in unanswered and (event.get("severity") != "warning" or event.get("operation") in _STOPS):
             # Requests can wait in a stopped process and succeed later, so its own numbers look normal.
             reported_down.setdefault(service, []).append(event["id"])
             points = 2.5

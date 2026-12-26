@@ -178,6 +178,12 @@ def test_a_stopped_container_explains_unanswered_calls() -> None:
     # Half of the calls arrived before the stop; the refused ones failed fast.
     refused = [stat("order", 120, 60, 9), stat("payment", 60, 0, 1), edge("order", "payment", 120, 60, 3)]
     assert top(*refused, paused) == ("payment", "infrastructure_failure")
+    # A stop on request is only a warning, and it must not hide the failed automation task behind it.
+    killed = {**paused, "source_ref": "infra:2", "data": {**paused["data"], "severity": "warning", "operation": "kill"}}
+    task = {**paused, "source_ref": "infra:3", "data": {**paused["data"], "operation": "task_failed", "source_type": "ansible"}}
+    assert top(*refused, killed) == ("payment", "infrastructure_failure")
+    best = analyse(facts(*refused, killed, task))["candidates"][0]
+    assert (best["service"], best["reasons"][0][:7]) == ("payment", "ansible")
     # The same event on a service whose callers are fine does not take over.
     assert top(*items, {**paused, "service": "catalog"}) == ("order", "network_degradation")
 
