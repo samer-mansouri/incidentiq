@@ -215,13 +215,27 @@ def analyse(facts: Facts) -> dict[str, Any]:
         if service and points and "memory_limit_ratio" in name and (max(points) >= 0.85 or max(points) - min(points) >= 0.25):
             candidate(service, "memory_pressure").add(2.0, f"{service} memory went from {min(points):.0%} to {max(points):.0%} of its limit", metric["id"])
 
+    impaired = set(failing) | slow | silent
+    related, queue = set(impaired), list(impaired)
+    while queue:
+        current = queue.pop()
+        for called in {dst for src, dst in facts.edges if src == current} - related:
+            related.add(called)
+            queue.append(called)
+    reported: set[tuple[str, str]] = set()
     for event in facts.infra.values():
         service = event.get("service")
         if not service or event.get("severity") not in {"warning", "error", "critical"}:
             continue
         text = f"{event.get('operation')} {event.get('excerpt')}"
         category = "memory_pressure" if re.search(r"\boom|out.of.memory|memory_high", text, re.I) else "cpu_pressure" if "throttl" in text.lower() else "infrastructure_failure"
-        points = 2.0 if service in set(failing) | slow | silent else 1.0
+        # Several events of one restart are one fact, and an event on a service that no impaired service
+        # calls explains nothing by itself.
+        if (service, category) in reported:
+            points = 0.25 if service in related else 0.0
+        else:
+            points = 2.0 if service in impaired else 1.0 if service in related or not impaired else 0.5
+        reported.add((service, category))
         candidate(service, category).add(points, f"{event.get('source_type')} reported {event.get('operation')} for {event.get('resource')}", event["id"])
 
     onset = _parse_time(facts.onset)

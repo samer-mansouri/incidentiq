@@ -310,3 +310,13 @@ def test_measured_cpu_time_and_memory_growth_point_to_the_resource() -> None:
     facts.metrics["m2"] = {"id": "E4", "service": "orders", "metric": "container_memory_limit_ratio", "points": [[0, 0.25], [15, 0.28]]}
     categories = {(c["service"], c["category"]) for c in analyse(facts)["candidates"]}
     assert categories == {("billing", "cpu_pressure"), ("search", "memory_pressure")}
+
+
+def test_restart_of_an_unrelated_container_does_not_outrank_the_failing_service() -> None:
+    facts = Facts(onset="2026-12-26T10:00:00+00:00")
+    facts.stats["billing"] = {"id": "E1", "during": {"requests": 40, "errors": 40, "p95": 5}, "before": {"requests": 40, "errors": 0, "p95": 5}}
+    for i, operation in enumerate(("kill", "die", "restart")):
+        facts.infra[f"i{i}"] = {"id": f"E{i + 2}", "service": "proxy", "severity": "warning", "operation": operation, "source_type": "docker", "excerpt": f"Container proxy {operation}"}
+    ranked = analyse(facts)["candidates"]
+    assert (ranked[0]["service"], ranked[0]["category"]) == ("billing", "dependency_outage")
+    assert ranked[1]["score"] < 1.0
