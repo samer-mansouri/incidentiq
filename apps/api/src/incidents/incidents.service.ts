@@ -77,6 +77,20 @@ function formatIncident(row: IncidentRecord): IncidentRecord {
   };
 }
 
+const SEVERITY_RANK = `array_position(ARRAY['low','medium','high','critical'], severity::text)`;
+const SEVERITY_ORDER = ['low', 'medium', 'high', 'critical'];
+
+/** Columns a caller may sort by. Values are fixed SQL, never request input. */
+const INCIDENT_SORTS: Record<
+  string,
+  { sql: string; type: 'timestamptz' | 'int'; key: (row: IncidentRecord) => string | number }
+> = {
+  last_seen: { sql: 'last_seen_at', type: 'timestamptz', key: (r) => r.last_seen_at },
+  opened: { sql: 'opened_at', type: 'timestamptz', key: (r) => r.opened_at },
+  occurrences: { sql: 'occurrence_count', type: 'int', key: (r) => r.occurrence_count },
+  severity: { sql: SEVERITY_RANK, type: 'int', key: (r) => SEVERITY_ORDER.indexOf(r.severity) + 1 },
+};
+
 @Injectable()
 export class IncidentsService {
   constructor(
@@ -91,6 +105,9 @@ export class IncidentsService {
       severity?: string;
       service?: string;
       search?: string;
+      from?: string;
+      sort?: string;
+      order?: string;
       limit?: number;
       cursor?: string;
     },
@@ -99,7 +116,33 @@ export class IncidentsService {
     const params: unknown[] = [projectId];
     const clauses: string[] = ['project_id = $1'];
 
-    if (filters.state && VALID_STATES.has(filters.state)) {
+    const sortName = filters.sort ?? 'last_seen';
+    if (!Object.prototype.hasOwnProperty.call(INCIDENT_SORTS, sortName)) {
+      throw new ApiException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        `sort must be one of ${Object.keys(INCIDENT_SORTS).join(', ')}`,
+      );
+    }
+    const sort = INCIDENT_SORTS[sortName]!;
+    const ascending = filters.order === 'asc';
+
+    if (filters.from) {
+      const from = new Date(filters.from);
+      if (Number.isNaN(from.getTime())) {
+        throw new ApiException(
+          HttpStatus.BAD_REQUEST,
+          'VALIDATION_ERROR',
+          'Invalid from timestamp',
+        );
+      }
+      params.push(from.toISOString());
+      clauses.push(`last_seen_at >= $${params.length}::timestamptz`);
+    }
+
+    if (filters.state === 'active') {
+      clauses.push(`state NOT IN ('RESOLVED', 'DISMISSED')`);
+    } else if (filters.state && VALID_STATES.has(filters.state)) {
       params.push(filters.state);
       clauses.push(`state = $${params.length}`);
     }
@@ -123,16 +166,17 @@ export class IncidentsService {
 
     if (filters.cursor) {
       const decoded = decodeCursor(filters.cursor);
-      if (!decoded) {
+      const cursorKey = sort.type === 'int' ? decoded?.k : decoded?.ts;
+      if (!decoded || cursorKey === undefined) {
         throw new ApiException(
           HttpStatus.BAD_REQUEST,
           'INVALID_CURSOR',
           'Invalid pagination cursor',
         );
       }
-      params.push(decoded.ts, decoded.id);
+      params.push(cursorKey, decoded.id);
       clauses.push(
-        `(last_seen_at, id) < ($${params.length - 1}::timestamptz, $${params.length}::uuid)`,
+        `(${sort.sql}, id) ${ascending ? '>' : '<'} ($${params.length - 1}::${sort.type}, $${params.length}::uuid)`,
       );
     }
 
@@ -142,7 +186,7 @@ export class IncidentsService {
               affected_services, occurrence_count, version, opened_at, last_seen_at, resolved_at
        FROM platform.incidents
        WHERE ${clauses.join(' AND ')}
-       ORDER BY last_seen_at DESC, id DESC
+       ORDER BY ${sort.sql} ${ascending ? 'ASC' : 'DESC'}, id ${ascending ? 'ASC' : 'DESC'}
        LIMIT $${params.length}`,
       params,
     );
@@ -151,12 +195,17 @@ export class IncidentsService {
     const rows = hasMore ? res.rows.slice(0, safeLimit) : res.rows;
     const items = rows.map(formatIncident);
     const last = items[items.length - 1];
+    const lastKey = last ? sort.key(last) : null;
 
     return {
       items,
       next_cursor:
         hasMore && last
-          ? encodeCursor({ ts: last.last_seen_at, id: last.id })
+          ? encodeCursor({
+              ts: typeof lastKey === 'string' ? lastKey : last.last_seen_at,
+              id: last.id,
+              ...(typeof lastKey === 'number' ? { k: lastKey } : {}),
+            })
           : null,
       has_more: hasMore,
     };

@@ -391,6 +391,41 @@ export class KnowledgeService {
     }));
   }
 
+  async getSourceDetail(projectId: string, sourceId: string) {
+    if (!UUID_RE.test(sourceId)) {
+      throw new ApiException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        'Invalid knowledge source identifier',
+      );
+    }
+    const source = (await this.listSources(projectId)).find((s) => s.id === sourceId);
+    if (!source) {
+      throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Knowledge source not found');
+    }
+
+    const [revisions, chunks] = await Promise.all([
+      this.db.query<Record<string, unknown>>(
+        `SELECT id, revision, content_hash, embedding_model, embedding_dim, chunk_count,
+                status, error_message, indexed_at, created_at
+         FROM platform.source_revisions
+         WHERE source_id = $1 AND project_id = $2
+         ORDER BY created_at DESC
+         LIMIT 20`,
+        [sourceId, projectId],
+      ),
+      this.db.query<Record<string, unknown>>(
+        `SELECT id, path, line_start, line_end, symbol, heading, service_slug, text
+         FROM platform.chunks
+         WHERE source_id = $1 AND project_id = $2 AND revision_id = $3
+         ORDER BY path ASC, line_start ASC NULLS FIRST
+         LIMIT 50`,
+        [sourceId, projectId, source.active_revision_id],
+      ),
+    ]);
+    return { source, revisions: revisions.rows, chunks: chunks.rows };
+  }
+
   async searchKnowledge(
     projectId: string,
     opts: {

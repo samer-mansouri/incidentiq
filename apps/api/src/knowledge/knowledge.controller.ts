@@ -66,6 +66,16 @@ export class KnowledgeController {
     return { items };
   }
 
+  @Get('projects/:id/sources/:sourceId')
+  @UseGuards(ProjectRbacGuard)
+  @ProjectScope('project')
+  async getSource(
+    @Param('id') projectId: string,
+    @Param('sourceId') sourceId: string,
+  ) {
+    return this.knowledgeService.getSourceDetail(projectId, sourceId);
+  }
+
   @Get('projects/:id/knowledge/search')
   @UseGuards(ProjectRbacGuard)
   @ProjectScope('project')

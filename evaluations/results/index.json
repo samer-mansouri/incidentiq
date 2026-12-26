@@ -1,0 +1,22 @@
+{
+  "openai-eval-held-out.json": {
+    "generation_model": "gpt-4o-mini",
+    "embedding_model": "text-embedding-3-small",
+    "application_version": "v1.0.2"
+  },
+  "openai-eval-dev.json": {
+    "generation_model": "gpt-4o-mini",
+    "embedding_model": "text-embedding-3-small",
+    "application_version": "v1.1.0"
+  },
+  "openai-eval-dev-gpt41mini.json": {
+    "generation_model": "gpt-4.1-mini",
+    "embedding_model": "text-embedding-3-small",
+    "application_version": "v1.1.0"
+  },
+  "openai-eval-independent-test.json": {
+    "generation_model": "gpt-4.1-mini",
+    "embedding_model": "text-embedding-3-small",
+    "application_version": "v1.1.0"
+  }
+}
