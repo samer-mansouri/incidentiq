@@ -158,6 +158,7 @@ def analyse(facts: Facts) -> dict[str, Any]:
 
     explained: dict[str, set[str]] = {}
     unanswered: set[str] = set()
+    stopped: set[str] = set()
     gave_up: dict[str, list[tuple[str, str, str]]] = {}
     for (src, dst), edge in traced.items():
         src_stat = (facts.stats.get(src) or {}).get("during") or {}
@@ -269,6 +270,7 @@ def analyse(facts: Facts) -> dict[str, Any]:
             points = 0.25 if service in related else 0.0
         elif service in unanswered and event.get("severity") != "warning":
             # Requests can wait in a stopped process and succeed later, so its own numbers look normal.
+            stopped.add(service)
             points = 2.5
         else:
             points = 2.0 if service in impaired else 1.0 if service in related or not impaired else 0.5
@@ -307,7 +309,7 @@ def analyse(facts: Facts) -> dict[str, Any]:
             for c in ranked[:8]
         ],
         "graph": _graph(facts, kinds, services, ranked, failing, slow, silent, explained, traced),
-        "affected": sorted(set(failing) | slow | silent),
+        "affected": sorted(set(failing) | slow | silent | stopped),
         "explained": {k: sorted(v) for k, v in explained.items()},
     }
 

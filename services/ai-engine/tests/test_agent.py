@@ -13,7 +13,7 @@ from app.agent import build_agent_graph, run_agent
 from app.causal import Facts, analyse
 from app.config import Settings
 from app.contracts import ContractValidator
-from app.hypotheses import normalise
+from app.hypotheses import normalise, verify
 from app.knowledge import KnowledgeSearch
 from app.tools import EvidenceRegistry, ToolError, compress
 
@@ -170,6 +170,11 @@ def test_a_stopped_container_explains_unanswered_calls() -> None:
               "data": {"severity": "error", "operation": "pause", "source_type": "docker", "resource": "container/payment"}}
     assert top(*items) == ("order", "network_degradation")
     assert top(*items, paused) == ("payment", "infrastructure_failure")
+    known = facts(*items, paused)
+    analysis = analyse(known)
+    hypothesis = {"affected_service": "payment", "cause_category": "infrastructure_failure", "supporting_evidence": analysis["candidates"][0]["evidence"]}
+    checks = verify(hypothesis, known, analysis, lambda ids: {"infra_event"}, lambda ref: "container payment paused")
+    assert {c["result"] for c in checks} == {"supported"}
     # The same event on a service whose callers are fine does not take over.
     assert top(*items, {**paused, "service": "catalog"}) == ("order", "network_degradation")
 
