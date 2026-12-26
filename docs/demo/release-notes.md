@@ -1,8 +1,32 @@
-# IncidentIQ v1.1.0 Release Notes
+# IncidentIQ v1.2.0 Release Notes
 
 ## Overview
 
-IncidentIQ v1.1.0 introduces structured distributed trace and causal propagation analysis across the telemetry context pipeline and LangGraph investigation workflow, a documented canonical cause taxonomy, strengthened substantive evidence verification, end-to-end trace-level recovery latency measurement, improved simulator HTTP/DB concurrency resilience, `gpt-4o-mini` vs `gpt-4.1-mini` model evaluation on `dev`, and a fresh disjoint `independent_test` benchmark split.
+IncidentIQ v1.2.0 redesigns the web console and adds the read endpoints it needs. No database migration is required, and existing API responses keep their fields.
+
+## What's New
+
+- **Console:** collapsible navigation, a command palette (Ctrl+K), light and dark themes that persist, and layouts from 390 to 1920 pixels.
+- **Overview:** service health, traffic, error rate, latency and investigation activity, measured from stored telemetry.
+- **Incidents:** filters and sorting held in the address, and a detail view with cited findings, correlated traces, chronology and review.
+- **Telemetry:** log explorer, trace waterfall and a service map derived from recorded calls.
+- **Knowledge:** revision history and indexed passages for each source.
+- **Evaluations:** recorded results by dataset and model, with sample sizes, separating development from unseen scenarios.
+- **Simulator:** a guided flow from run to recovery, reached through the Platform API and limited to administrators.
+- **API:** project insights, evaluation results, simulator gateway and knowledge source detail endpoints; time range, active state and sort options for incident lists.
+
+## Fixes
+
+- The console works from both `http://127.0.0.1:3000` and `http://localhost:3000`.
+- Follow-up questions, retry actions, knowledge registration and sign-out call the correct endpoints.
+- The traffic image includes the fixtures it needs. `make traffic` runs it with bounded rate and duration.
+
+## Known Limitations
+
+- Trace nesting and service map edges are inferred from request timing, because events do not record a parent span.
+- A knowledge source whose path cannot be read stays pending until it is reindexed with a valid path.
+- The console records simulator runs and injects faults. Traffic is started from a terminal.
+- Recent simulator runs are remembered per browser.
 
 ## Key Capabilities
 

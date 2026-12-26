@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { apiClient, clearStoredTokens } from "@/lib/api-client";
+import { apiClient, clearStoredTokens, getStoredTokens } from "@/lib/api-client";
 import type { LoginRequest, Project, User } from "@/types/api";
 
 export type AuthStatus = "loading" | "authenticated" | "unauthenticated";
@@ -68,6 +68,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [syncSelectedProject]);
 
   const refreshSession = useCallback(async () => {
+    if (!getStoredTokens()) {
+      setStatus("unauthenticated");
+      return;
+    }
     setStatus("loading");
     try {
       await loadAuthenticatedContext();

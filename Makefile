@@ -2,7 +2,7 @@ COMPOSE_PROJECT_NAME ?= incidentiq
 COMPOSE := docker compose -p $(COMPOSE_PROJECT_NAME) -f compose.yaml
 PYTHON := $(shell if [ -x .venv/bin/python ]; then echo .venv/bin/python; else echo python3; fi)
 
-.PHONY: help bootstrap up up-full down ps logs seed demo eval test-e2e test-perf test-contracts test-migrations check-hygiene verify-setup test
+.PHONY: help bootstrap up up-full down ps logs seed demo eval traffic test-e2e test-perf test-contracts test-migrations check-hygiene verify-setup test
 
 help:
 	@echo "IncidentIQ commands:"
@@ -15,6 +15,7 @@ help:
 	@echo "  make logs             - Tail container logs"
 	@echo "  make seed             - Idempotently seed simulation and platform demo fixtures"
 	@echo "  make demo             - Run seeded traffic and S01 fault/recovery demo"
+	@echo "  make traffic          - Send bounded simulator traffic (RPS, DURATION, SEED)"
 	@echo "  make eval             - Run fixture-mode evaluation harness (dev dataset)"
 	@echo "  make test-e2e         - Run automated fixture-mode end-to-end suite"
 	@echo "  make test-perf        - Run bounded performance and resource benchmark"
@@ -67,6 +68,14 @@ seed:
 
 demo: seed
 	$(PYTHON) tests/e2e/run_e2e.py --demo-only
+
+RPS ?= 10
+DURATION ?= 120
+SEED ?= 42
+
+traffic:
+	docker build -q -t incidentiq-traffic -f simulation/traffic/Dockerfile . >/dev/null
+	docker run --rm --network incidentiq_net -e TARGET_RPS=$(RPS) -e DURATION_SECONDS=$(DURATION) -e SEED=$(SEED) incidentiq-traffic
 
 eval:
 	AI_PROVIDER=fixture $(PYTHON) -m evaluations.runner \

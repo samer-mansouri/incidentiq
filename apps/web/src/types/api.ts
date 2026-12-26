@@ -38,7 +38,8 @@ export interface CreateIncidentRequest {
   title: string;
   severity: IncidentSeverity;
   affected_services: string[];
-  fingerprint?: string;
+  /** Groups repeat reports of the same problem. */
+  fingerprint: string;
   origin?: IncidentOrigin;
 }
 
@@ -94,8 +95,10 @@ export interface ProjectService {
 export interface Project {
   id: string;
   name: string;
+  workspace_id?: string;
   slug?: string;
   environment?: string;
+  settings_version?: number;
   role?: string;
   created_at?: string;
 }
@@ -106,6 +109,7 @@ export interface User {
   name?: string;
   role?: string;
   projects?: Project[];
+  memberships?: Array<{ workspace_id: string; role: string; capabilities?: string[] }>;
 }
 
 export interface AuthTokens {
@@ -135,8 +139,14 @@ export interface RefreshResponse {
   expires_in?: number;
 }
 
+export type IncidentSort = "last_seen" | "opened" | "occurrences" | "severity";
+
 export interface IncidentListParams {
-  state?: IncidentState | "";
+  /** `active` matches every state except resolved and dismissed. */
+  state?: IncidentState | "active" | "";
+  from?: string;
+  sort?: IncidentSort;
+  order?: "asc" | "desc";
   severity?: IncidentSeverity | "";
   service?: string;
   search?: string;
@@ -205,8 +215,36 @@ export interface CreateKnowledgeSourceRequest {
   type: KnowledgeSourceType;
   uri: string;
   display_name: string;
-  service_slug?: string;
-  revision_ref?: string;
+}
+
+export interface KnowledgeRevision {
+  id: string;
+  revision: string;
+  content_hash: string;
+  embedding_model: string | null;
+  embedding_dim: number | null;
+  chunk_count: number | null;
+  status: string;
+  error_message: string | null;
+  indexed_at: string | null;
+  created_at: string;
+}
+
+export interface KnowledgeChunk {
+  id: string;
+  path: string;
+  line_start: number | null;
+  line_end: number | null;
+  symbol: string | null;
+  heading: string | null;
+  service_slug: string | null;
+  text: string;
+}
+
+export interface KnowledgeSourceDetail {
+  source: KnowledgeSource;
+  revisions: KnowledgeRevision[];
+  chunks: KnowledgeChunk[];
 }
 
 export interface KnowledgeSearchItem {
@@ -327,11 +365,40 @@ export interface InvestigationRun {
   started_at?: string | null;
   finished_at?: string | null;
   created_at?: string;
+  attempt?: number;
+  model_id?: string | null;
+  prompt_version?: string | null;
+  provider_mode?: "fixture" | "openai";
+  latency_ms?: number | null;
+  token_usage?: InvestigationTokenUsage | null;
+  input_window?: { start: string; end: string } | null;
+  pinned_revisions?: string[];
+  findings?: { validation_status?: string; validation_issues?: unknown[] } | null;
   result?: InvestigationResponsePayload | null;
+}
+
+export interface InvestigationTokenUsage {
+  source?: string;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  total_tokens?: number | null;
+  estimated_cost_usd?: number | null;
+  model_calls?: number | null;
+}
+
+export interface IncidentReport {
+  generated_at: string;
+  timeline: Array<{
+    timestamp: string;
+    event_type: string;
+    summary: string;
+    metadata?: Record<string, unknown>;
+  }>;
 }
 
 export interface FollowUpQuestionResponse {
   answer: string;
+  grounded?: boolean;
   citations?: string[];
   evidence_ids?: string[];
   limitations?: string[];
@@ -340,47 +407,42 @@ export interface FollowUpQuestionResponse {
 
 // Simulator
 export type DemoRunState =
-  | "PENDING"
+  | "CREATED"
   | "RUNNING"
   | "FAULT_ACTIVE"
   | "RECOVERING"
   | "FINISHED"
   | "FAILED";
 
-export type AllowedScenarioId = "S00" | "S01" | "S09";
+export type ScenarioId = "S00" | "S01" | "S02" | "S03" | "S04" | "S05" | "S09" | "S10";
+
+export interface WorkloadConfig {
+  target_rps: number;
+  duration_seconds: number;
+  warmup_seconds: number;
+  mix: { browse: number; auth: number; checkout: number; order_lookup: number };
+}
 
 export interface DemoRun {
   id: string;
   demo_project_id: string;
   seed: number;
-  workload_config: {
-    rps?: number;
-    duration_seconds?: number;
-    [key: string]: unknown;
-  };
+  workload_config: Partial<WorkloadConfig>;
   state: DemoRunState;
   started_at: string;
   finished_at?: string | null;
 }
 
 export interface CreateDemoRunRequest {
-  demo_project_id: string;
-  seed?: number;
-  workload_config?: {
-    rps?: number;
-    duration_seconds?: number;
-  };
+  seed: number;
+  workload_config: WorkloadConfig;
 }
 
 export interface InjectFaultRequest {
-  scenario_id: AllowedScenarioId;
-  service: "payment";
+  scenario_id: ScenarioId;
+  service: string;
   duration_seconds: number;
-  parameters?: {
-    mode?: "error_503" | "latency";
-    status_code?: number;
-    latency_ms?: number;
-  };
+  parameters?: Record<string, string | number | boolean>;
 }
 
 export interface FaultInjectionResponse {
@@ -428,7 +490,97 @@ export interface EvaluationResult {
   scenario_outcomes: EvaluationScenarioOutcome[];
 }
 
+export interface RetrievalComparison {
+  k: number;
+  query_count: number;
+  vector_recall_at_k: number | null;
+  hybrid_recall_at_k: number | null;
+  vector_mrr: number | null;
+  hybrid_mrr: number | null;
+}
+
 export interface EvaluationSummaryItem {
+  artifact?: string;
   run: EvaluationRun;
   result?: EvaluationResult | null;
+  retrieval_comparison?: RetrievalComparison | null;
+  cost_status?: string | null;
+  generation_model?: string | null;
+  embedding_model?: string | null;
+  application_version?: string | null;
+}
+
+// Project insights
+export type InsightRange = "1h" | "6h" | "24h" | "7d";
+
+export interface RequestTotals {
+  requests: number;
+  errors_5xx: number;
+  p95_ms: number | null;
+}
+
+export interface ServiceInsight extends RequestTotals {
+  slug: string;
+  last_event_at: string | null;
+  detector_result: "breached" | "healthy" | null;
+  detector_at: string | null;
+}
+
+export interface InvestigationUsage {
+  provider_mode: string;
+  model_id: string | null;
+  runs: number;
+  succeeded: number;
+  failed: number;
+  runs_with_usage: number;
+  total_tokens: number | null;
+  estimated_cost_usd: number | null;
+  avg_latency_ms: number | null;
+}
+
+export interface ProjectInsights {
+  range: InsightRange;
+  from: string;
+  to: string;
+  bucket_seconds: number;
+  totals: RequestTotals & { events: number; warn_events: number; error_events: number };
+  previous: RequestTotals;
+  series: Array<RequestTotals & { t: string }>;
+  services: ServiceInsight[];
+  incidents: {
+    by_state: Partial<Record<IncidentState, number>>;
+    active_by_severity: Partial<Record<IncidentSeverity, number>>;
+    opened_in_range: number;
+  };
+  detection: {
+    windows: number;
+    breached: number;
+    healthy: number;
+    insufficient_sample: number;
+    series: Array<{ t: string; breached: number; healthy: number }>;
+  };
+  investigations: InvestigationUsage[];
+}
+
+// Administration
+export interface IngestionKey {
+  id: string;
+  name: string;
+  key_prefix: string;
+  scopes: string[];
+  expires_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+  /** Present only in the response that creates the key. */
+  key?: string;
+}
+
+export interface AuditEvent {
+  id: string;
+  actor_type?: string;
+  actor_id?: string | null;
+  action: string;
+  resource_type?: string | null;
+  resource_id?: string | null;
+  created_at: string;
 }

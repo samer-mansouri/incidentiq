@@ -8,6 +8,7 @@ IncidentIQ is an AI-powered incident investigation and DevOps observability plat
 - **Incident Detection:** Evaluates 30-second tumbling windows (`error_rate_5xx` and `dependency_unavailable`) with late-event grace periods, deduplicating alerts into incidents with optimistic concurrency control.
 - **Evidence-Grounded AI Investigation:** Executes bounded LangGraph workflows (`services/ai-engine`) in deterministic `fixture` mode (default for local tests and CI) or OpenAI mode (`gpt-4o-mini`, `text-embedding-3-small`) with strict citation grounding against an immutable evidence registry and safe `insufficient_evidence` abstention.
 - **Human-in-the-Loop Review & Reporting:** Supports `admin`, `incident_lead`, and `engineer` RBAC roles, review decisions (`accept`, `modify`, `reject`), lifecycle transitions (`OPEN` -> `INVESTIGATING` -> `REVIEW_REQUIRED` -> `MITIGATING` -> `RESOLVED`), and JSON/Markdown report exports.
+- **Web Console:** Covers service health, incident triage, cited investigations, logs and traces, knowledge sources, recorded evaluations and a guided fault simulator, with light and dark themes, keyboard navigation and layouts for desktop and mobile.
 - **Multi-Tenant & Schema Isolation:** Enforces `project_id` scoping across API, PostgreSQL, Redis, and Qdrant, alongside three isolated PostgreSQL schemas (`platform`, `simulation`, `benchmark`).
 - **Fault Simulation & Evaluation:** Provides a five-service e-commerce simulator (`gateway`, `auth`, `inventory`, `payment`, `order`) with bounded fault injection (`sim-controller`) and a reproducible evaluation harness (`evaluations/`).
 
@@ -29,7 +30,7 @@ OpenTelemetry Collector (OTLP/HTTP :4318, gRPC :4317)
        -> Platform API ingestion endpoint (/api/v1/telemetry/logs)
 ```
 
-For detailed topology and operational procedures, see [Architecture Overview](docs/architecture/overview.md) and [Operational Troubleshooting Runbook](docs/architecture/runbook.md).
+For detailed topology and operational procedures, see [Architecture Overview](docs/architecture/overview.md), [Web Console Guide](docs/architecture/web-ui.md) and [Operational Troubleshooting Runbook](docs/architecture/runbook.md).
 
 ## Technology Stack
 
@@ -47,7 +48,7 @@ For detailed topology and operational procedures, see [Architecture Overview](do
 ```text
 apps/
   api/               # NestJS control-plane API (/api/v1, /internal/v1)
-  web/               # Next.js operations dashboard
+  web/               # Next.js web console
   worker/            # BullMQ background processor & detector
 services/
   ai-engine/         # Flask + LangGraph investigation service
@@ -70,7 +71,7 @@ tests/
   integration/       # Security & reliability integration tests
   performance/       # Bounded API, telemetry, and Docker benchmark
 docs/
-  architecture/      # Architecture overview & troubleshooting runbook
+  architecture/      # Architecture overview, web console guide & troubleshooting runbook
   demo/              # Demo walkthrough & release notes
 ```
 
@@ -120,6 +121,8 @@ Stop containers while preserving persistent volumes:
 make down
 ```
 
+Open `http://127.0.0.1:3000` or `http://localhost:3000` and sign in with a seeded account.
+
 ## Demo Instructions
 
 Run a reproducible seeded traffic and `S01` payment outage/recovery demo:
@@ -127,6 +130,14 @@ Run a reproducible seeded traffic and `S01` payment outage/recovery demo:
 ```bash
 make demo
 ```
+
+To drive a scenario from the console instead, sign in as an administrator, open **Simulator**, start a run, and send traffic from a terminal:
+
+```bash
+make traffic RPS=10 DURATION=120
+```
+
+With `AI_PROVIDER=openai`, a detected incident starts a paid investigation. Use `fixture` mode for free practice runs.
 
 See the full step-by-step guide in [Demo Walkthrough](docs/demo/walkthrough.md) and [Release Notes](docs/demo/release-notes.md).
 

@@ -32,6 +32,9 @@ export class IncidentsController {
     @Query('search') search?: string,
     @Query('limit') limitRaw?: string,
     @Query('cursor') cursor?: string,
+    @Query('from') from?: string,
+    @Query('sort') sort?: string,
+    @Query('order') order?: string,
   ) {
     const limit = limitRaw ? Number.parseInt(limitRaw, 10) : 25;
     return this.incidentsService.listIncidents(projectId, {
@@ -39,6 +42,9 @@ export class IncidentsController {
       severity,
       service,
       search,
+      from,
+      sort,
+      order,
       limit: Number.isFinite(limit) ? limit : 25,
       cursor,
     });

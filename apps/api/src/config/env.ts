@@ -25,7 +25,8 @@ export function loadConfig(): AppConfig {
   const loginRateLimitWindowMs = Number(
     process.env.LOGIN_RATE_LIMIT_WINDOW_MS ?? 60000,
   );
-  const corsOrigin = process.env.CORS_ORIGIN ?? 'http://127.0.0.1:3000';
+  const corsOrigin = 
+    process.env.CORS_ORIGIN ?? 'http://127.0.0.1:3000,http://localhost:3000';
 
   return {
     port,

@@ -1,45 +1,41 @@
 import React from "react";
-import type { IncidentSeverity } from "@/types/api";
+import { cx } from "@/components/ui/cx";
 
-interface SeverityStyle {
-  label: string;
-  classes: string;
-}
-
-const SEVERITY_MAP: Record<IncidentSeverity, SeverityStyle> = {
-  critical: {
-    label: "Critical",
-    classes: "border-red-400 bg-red-100 text-red-950",
-  },
-  high: {
-    label: "High",
-    classes: "border-orange-300 bg-orange-50 text-orange-950",
-  },
-  medium: {
-    label: "Medium",
-    classes: "border-amber-300 bg-amber-50 text-amber-950",
-  },
-  low: {
-    label: "Low",
-    classes: "border-slate-300 bg-slate-100 text-slate-800",
-  },
+const LEVELS: Record<string, [label: string, bars: number, tone: string]> = {
+  critical: ["Critical", 4, "text-critical"],
+  high: ["High", 3, "text-serious"],
+  medium: ["Medium", 2, "text-warning"],
+  low: ["Low", 1, "text-info"],
 };
 
-export interface SeverityBadgeProps {
-  severity: IncidentSeverity;
-}
-
-export function SeverityBadge({ severity }: SeverityBadgeProps) {
-  const style = SEVERITY_MAP[severity] ?? {
-    label: String(severity),
-    classes: "border-slate-300 bg-slate-100 text-slate-800",
-  };
-
+/** Severity reads from both bar count and label, so it never depends on colour. */
+export function SeverityBadge({ severity }: { severity: string }) {
+  const [label, bars, tone] = LEVELS[severity] ?? [String(severity), 0, "text-ink-3"];
   return (
-    <span
-      className={`inline-flex items-center rounded border px-2 py-0.5 font-mono text-xs font-semibold uppercase tracking-wide ${style.classes}`}
-    >
-      {style.label}
+    <span className={cx("inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-medium", tone)}>
+      <span aria-hidden="true" className="flex h-3 items-end gap-px">
+        {[1, 2, 3, 4].map((step) => (
+          <span
+            key={step}
+            className={cx("w-[3px] rounded-[1px]", step <= bars ? "bg-current" : "bg-line-strong")}
+            style={{ height: `${25 * step}%` }}
+          />
+        ))}
+      </span>
+      <span>{label}</span>
     </span>
   );
+}
+
+const LOG_TONES: Record<string, string> = {
+  FATAL: "text-critical",
+  ERROR: "text-critical",
+  WARN: "text-warning",
+  INFO: "text-ink-2",
+  DEBUG: "text-ink-3",
+  TRACE: "text-ink-3",
+};
+
+export function LogLevel({ level }: { level: string }) {
+  return <span className={cx("font-mono text-xs font-medium", LOG_TONES[level] ?? "text-ink-2")}>{level}</span>;
 }

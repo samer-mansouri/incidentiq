@@ -7,10 +7,13 @@ import { apiClient } from "@/lib/api-client";
 
 let mockUserRole = "incident_lead";
 
+const search = vi.hoisted(() => ({ params: new URLSearchParams() }));
+
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "inc-42" }),
   usePathname: () => "/incidents/inc-42",
-  useRouter: () => ({ replace: vi.fn() }),
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  useSearchParams: () => search.params,
 }));
 
 vi.mock("@/lib/auth-context", () => ({
@@ -30,6 +33,7 @@ vi.mock("@/lib/auth-context", () => ({
 describe("IncidentDetailPage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(apiClient, "listIncidentReviews").mockResolvedValue([]);
     mockUserRole = "incident_lead";
   });
 
