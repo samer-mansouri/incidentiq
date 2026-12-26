@@ -42,18 +42,15 @@ def route_infrastructure(project: "ProjectContext", *, metrics_dir: str = "", so
 
 @contextmanager
 def preserved_routing(*, ingestion_key_file: str | None = None, metrics_dir: str = "", source_keys_file: str = "") -> Iterator[None]:
-    """Give telemetry back to the project it belonged to, also after a failed run."""
+    """Give telemetry back to the project it belonged to, also after a failed run. Files that did not exist are left."""
     paths = [Path(p) for p in (ingestion_key_file, source_keys_file) if p]
     paths += sorted(Path(metrics_dir).glob("*.json")) if metrics_dir else []
     saved = {p: (p.read_text(encoding="utf-8"), p.stat().st_mode & 0o777) for p in paths if p.exists()}
     try:
         yield
     finally:
-        for path in paths:
-            if path in saved:
-                _replace_file(path, *saved[path])
-            else:
-                path.unlink(missing_ok=True)
+        for path, (content, mode) in saved.items():
+            _replace_file(path, content, mode)
 
 
 def _replace_file(path: Path, content: str, mode: int) -> None:

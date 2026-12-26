@@ -377,14 +377,12 @@ def test_traffic_overlaps_and_uses_the_sessions_it_creates() -> None:
 
 
 def test_routing_returns_to_its_project_even_after_a_failed_run(tmp_path: Path) -> None:
-    key, added = tmp_path / "ingestion-key", tmp_path / "source-keys.json"
+    key = tmp_path / "ingestion-key"
     key.write_text("original", encoding="utf-8")
     key.chmod(0o600)
     with pytest.raises(RuntimeError):
-        with preserved_routing(ingestion_key_file=str(key), source_keys_file=str(added)):
+        with preserved_routing(ingestion_key_file=str(key), source_keys_file=str(tmp_path / "absent.json")):
             key.write_text("case", encoding="utf-8")
-            added.write_text("{}", encoding="utf-8")
             raise RuntimeError("stopped")
     assert key.read_text(encoding="utf-8") == "original"
     assert key.stat().st_mode & 0o777 == 0o600
-    assert not added.exists()
