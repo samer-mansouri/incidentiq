@@ -27,10 +27,11 @@ export function createSimPool(connectionString = process.env.DATABASE_URL_SIMULA
   const pool = new Pool({
     connectionString,
     max: 20,
-    idleTimeoutMillis: 30_000,
+    idleTimeoutMillis: 300_000,
     connectionTimeoutMillis: 10_000,
     statement_timeout: 10_000,
-    idle_in_transaction_session_timeout: 10_000
+    idle_in_transaction_session_timeout: 10_000,
+    keepAlive: true
   });
 
   pool.on('connect', (client: PoolClient) => {
