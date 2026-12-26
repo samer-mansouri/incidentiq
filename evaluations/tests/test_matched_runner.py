@@ -15,7 +15,7 @@ from evaluations.matched.freeze import check_and_record_paid_run, verify_manifes
 from evaluations.matched.injectors import ChangeRecordInjector, CompositeInjector, FaultWatchdog
 from evaluations.matched.runner import DEFAULT_HISTORY_PATH, RunnerConfig, load_existing_results, run_matched_eval
 from evaluations.matched.schema import validate_matched_dataset
-from evaluations.matched.store import VectorCopier, create_case_project, load_history, seed_history
+from evaluations.matched.store import VectorCopier, create_case_project, ProjectContext, load_history, route_infrastructure, seed_history
 
 
 class _FakeDb:
@@ -299,6 +299,17 @@ def test_case_project_copies_vectors_under_its_own_scope() -> None:
         create_case_project(
             db, run_tag="r", case_index=1, seed=1, source_project_id="11111111-1111-4111-8111-111111111111", vectors=copier,
         )
+
+
+def test_infrastructure_is_routed_to_the_current_project(tmp_path: Path) -> None:
+    target = tmp_path / "cadvisor.json"
+    target.write_text(json.dumps([{"targets": ["cadvisor:8080"], "labels": {"iq_project": "old"}}]), encoding="utf-8")
+    keys = tmp_path / "keys" / "k.json"
+    keys.parent.mkdir()
+    project = ProjectContext("new", "w", "n", "s", "i", "d", "dk", (), "iqs_x")
+    route_infrastructure(project, metrics_dir=str(tmp_path), source_keys_file=str(keys))
+    assert json.loads(target.read_text(encoding="utf-8"))[0] == {"targets": ["cadvisor:8080"], "labels": {"iq_project": "new"}}
+    assert json.loads(keys.read_text(encoding="utf-8")) == {"docker": "iqs_x"}
 
 
 def test_overlap_caps_engine_concurrency_at_two(tmp_path: Path) -> None:

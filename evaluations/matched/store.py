@@ -26,6 +26,25 @@ from evaluations.matched.hygiene import (
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 
+def route_infrastructure(project: "ProjectContext", *, metrics_dir: str = "", source_keys_file: str = "") -> None:
+    """Point the metric targets and the container collector at the project of the current case."""
+    if source_keys_file:
+        _replace_file(Path(source_keys_file), json.dumps({"docker": project.docker_source_key}), 0o600)
+    if metrics_dir:
+        for path in sorted(Path(metrics_dir).glob("*.json")):
+            groups = json.loads(path.read_text(encoding="utf-8"))
+            for group in groups:
+                group["labels"]["iq_project"] = project.project_id
+            _replace_file(path, json.dumps(groups), 0o644)
+
+
+def _replace_file(path: Path, content: str, mode: int) -> None:
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(content, encoding="utf-8")
+    tmp.chmod(mode)
+    os.replace(tmp, path)
+
+
 @dataclass(frozen=True)
 class ProjectContext:
     project_id: str
@@ -36,6 +55,7 @@ class ProjectContext:
     deployment_source_id: str
     deployment_source_key: str
     pinned_revisions: tuple[str, ...]
+    docker_source_key: str = ""
 
 
 class SqlExecutor(Protocol):
@@ -188,7 +208,7 @@ def create_case_project(
     workspace_id = str(ws_rows[0]["workspace_id"])
 
     raw_ing_key = f"iq_ing_{uuid.uuid4().hex}"
-    raw_dep_key = f"iq_src_{uuid.uuid4().hex}"
+    raw_dep_key = f"iqs_{uuid.uuid4().hex}"
     dep_source_id = str(uuid.uuid4())
 
     db.execute(
@@ -250,6 +270,17 @@ def create_case_project(
         ) VALUES (%s, %s, %s, 'deployment', %s, 'simulation', %s, %s)
         """,
         (dep_source_id, project_id, dep_src_name, dep_src_name, raw_dep_key[:12], _hash_key(raw_dep_key)),
+    )
+
+    raw_docker_key = f"iqs_{uuid.uuid4().hex}"
+    docker_name = make_source_name("host", seed)
+    db.execute(
+        """
+        INSERT INTO platform.event_sources (
+            id, project_id, name, source_type, source_instance, environment, key_prefix, key_hash
+        ) VALUES (%s, %s, %s, 'docker', %s, 'simulation', %s, %s)
+        """,
+        (str(uuid.uuid4()), project_id, docker_name, docker_name, raw_docker_key[:12], _hash_key(raw_docker_key)),
     )
 
     # Clone active knowledge sources, active revisions, and chunks into the fresh project.
@@ -339,6 +370,7 @@ def create_case_project(
         deployment_source_id=dep_source_id,
         deployment_source_key=raw_dep_key,
         pinned_revisions=tuple(pinned),
+        docker_source_key=raw_docker_key,
     )
 
 

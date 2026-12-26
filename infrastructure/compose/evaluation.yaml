@@ -1,0 +1,21 @@
+# Evaluation stack: every case runs in its own project, so telemetry keys and metric labels change
+# between cases. The runner writes them to EVAL_STATE_DIR and the services below read them again.
+# Combine with compose.yaml, observability.yaml and lab.yaml (see docs/evaluation.md).
+services:
+  telemetry-adapter:
+    environment:
+      INGESTION_KEY: ""
+      INGESTION_KEY_FILE: "/run/evaluation/ingestion-key"
+    volumes:
+      - ${EVAL_STATE_DIR:-../../evaluations/tmp/state}:/run/evaluation:ro
+
+  infra-collector:
+    environment:
+      SOURCE_KEYS_FILE: "/run/evaluation/source-keys.json"
+    volumes:
+      - ${EVAL_STATE_DIR:-../../evaluations/tmp/state}:/run/evaluation:ro
+
+  # The runner starts every investigation itself, so the detector must not start paid ones as well.
+  worker:
+    environment:
+      INVESTIGATION_DAILY_BUDGET_USD: "0"

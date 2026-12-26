@@ -399,6 +399,27 @@ export class DetectionRepository implements OnModuleDestroy {
     return res.rows.map((r) => r.active_revision_id);
   }
 
+  /**
+   * Automatic investigations stop at a daily cost per project. One that has no recorded cost yet, or
+   * lost its answer, counts at its full limit. The incident is still opened, and a person can start
+   * its investigation.
+   */
+  private async dailyBudgetLeft(client: DetectionDbClient, projectId: string): Promise<boolean> {
+    const perRun = investigationLimits().max_cost_usd;
+    const raw = Number(process.env.INVESTIGATION_DAILY_BUDGET_USD ?? 0.25);
+    const limit = Number.isFinite(raw) ? raw : 0;
+    if (limit < perRun) return false;
+    // Two windows of one project may be evaluated at the same time.
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext('investigation-budget:' || $1))`, [projectId]);
+    const res = await client.query<{ spent: number }>(
+      `SELECT COALESCE(sum(COALESCE((token_usage->>'estimated_cost_usd')::numeric, $2::numeric)), 0)::float8 AS spent
+       FROM platform.investigations
+       WHERE project_id = $1 AND provider_mode = 'openai' AND created_at > now() - interval '24 hours'`,
+      [projectId, perRun],
+    );
+    return Number(res.rows[0]?.spent ?? 0) + perRun <= limit + 1e-9;
+  }
+
   async createInvestigationAndOutbox(
     client: DetectionDbClient,
     params: {
@@ -412,6 +433,9 @@ export class DetectionRepository implements OnModuleDestroy {
       occurredAtIso: string;
     },
   ): Promise<InvestigationRecord | null> {
+    if (params.providerMode === 'openai' && !(await this.dailyBudgetLeft(client, params.projectId))) {
+      return null;
+    }
     const configHash = crypto
       .createHash('sha256')
       .update(

@@ -55,6 +55,7 @@ from evaluations.matched.store import (
     insert_running_investigation,
     list_validated_memories,
     load_history,
+    route_infrastructure,
     seed_history,
     VectorCopier,
     wait_for_active_revisions,
@@ -330,6 +331,8 @@ class RunnerConfig:
     qdrant_collection: str = ""
     qdrant_api_key: str = ""
     history_path: str = ""
+    metrics_dir: str = ""
+    source_keys_file: str = ""
 
     @classmethod
     def from_env(cls, **overrides: Any) -> "RunnerConfig":
@@ -355,6 +358,8 @@ class RunnerConfig:
             "qdrant_url": os.environ.get("QDRANT_URL", ""),
             "qdrant_collection": os.environ.get("EVAL_QDRANT_COLLECTION", ""),
             "qdrant_api_key": os.environ.get("QDRANT_API_KEY", ""),
+            "metrics_dir": os.environ.get("EVAL_METRICS_DIR", ""),
+            "source_keys_file": os.environ.get("EVAL_SOURCE_KEYS_FILE", ""),
             "history_path": str(DEFAULT_HISTORY_PATH),
         }
         data.update(overrides)
@@ -672,6 +677,7 @@ def run_matched_eval(
                 forbidden_case_ids=forbidden_case_ids,
                 vectors=vectors,
             )
+            route_infrastructure(project, metrics_dir=cfg.metrics_dir, source_keys_file=cfg.source_keys_file)
             wait_for_active_revisions(
                 db,
                 project.project_id,

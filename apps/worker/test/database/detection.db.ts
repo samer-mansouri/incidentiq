@@ -150,6 +150,27 @@ describe('infrastructure events', () => {
   });
 });
 
+describe('cost of automatic investigations', () => {
+  afterEach(() => {
+    process.env.AI_PROVIDER = 'fixture';
+    delete process.env.INVESTIGATION_DAILY_BUDGET_USD;
+  });
+
+  it('opens every incident but queues paid investigations only within the daily budget', async () => {
+    process.env.AI_PROVIDER = 'openai';
+    process.env.INVESTIGATION_DAILY_BUDGET_USD = '0.03';
+    const p = await project();
+    for (const w of [0, 30]) {
+      await logs(p, 'billing', w, 25, { status_code: 503 }, 'ERROR');
+      await logs(p, 'search', w, 25, { status_code: 503 }, 'ERROR');
+      await evaluate(p, w);
+    }
+    expect(await incidents(p)).toHaveLength(2);
+    const queued = await pool.query(`SELECT 1 FROM platform.investigations WHERE project_id = $1`, [p]);
+    expect(queued.rows).toHaveLength(1);
+  });
+});
+
 describe('silence and recovery', () => {
   const results = async (p: string, rule: string) =>
     (await pool.query<{ result: string }>(`SELECT result FROM platform.detector_windows WHERE project_id = $1 AND rule_id = $2`, [p, rule])).rows.map((r) => r.result);
