@@ -206,6 +206,9 @@ describe('investigation data plane on PostgreSQL', () => {
     expect(res.body.items[0].data.occurrences).toBe(2);
     expect(JSON.stringify(res.body)).not.toMatch(/hunter2|abc/);
     expect((await call(b, 'get_container_events').expect(200)).body.items).toHaveLength(0);
+    // The same failure a day earlier is a separate event and stays outside this incident.
+    expect((await post('events', source.key, { schema_version: 1, events: [infraEvent({ event_time: at(-86_000 * 2) })] }).expect(202)).body.inserted).toBe(1);
+    expect((await call(a, 'get_container_events', { service: 'billing' }).expect(200)).body.items).toHaveLength(1);
     const inspected = await call(a, 'inspect_evidence', { source_ref: res.body.items[0].source_ref }).expect(200);
     expect(inspected.body.items).toHaveLength(1);
   });

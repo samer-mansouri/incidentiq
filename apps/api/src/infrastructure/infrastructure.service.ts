@@ -15,6 +15,8 @@ export const SOURCE_TYPES = [
 const ENVIRONMENTS = ['simulation', 'staging', 'development', 'test'];
 const ROTATION_GRACE_HOURS = 24;
 const HEARTBEAT_STALE_MS = 120_000;
+/** Repeats within this span are one event; the same failure on another day must not merge with it. */
+const EPISODE_MS = 300_000;
 
 /** A collector may only report the technology it was registered for; deployment and configuration records can come from any. */
 const RELATED_TYPES: Record<string, string[]> = {
@@ -79,6 +81,8 @@ export class InfrastructureService {
     }
     const clean = events.map((e) => ({
       ...e,
+      event_key: `${e.event_key}@${Math.floor(Date.parse(e.event_time) / EPISODE_MS)}`,
+      event_time: new Date(e.event_time).toISOString(),
       // Identity comes from the registration, not from the payload.
       environment: source.environment,
       cluster: source.cluster ?? e.cluster ?? null,
