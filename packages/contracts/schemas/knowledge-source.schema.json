@@ -4,14 +4,59 @@
   "title": "KnowledgeSource",
   "type": "object",
   "additionalProperties": false,
-  "required": ["id", "project_id", "type", "uri", "display_name", "status"],
+  "required": [
+    "id",
+    "project_id",
+    "type",
+    "uri",
+    "display_name",
+    "status"
+  ],
   "properties": {
-    "id": { "type": "string", "minLength": 1 },
-    "project_id": { "type": "string", "minLength": 1 },
-    "type": { "type": "string", "enum": ["runbook", "code", "architecture", "incident_report"] },
-    "uri": { "type": "string", "minLength": 1, "maxLength": 1024 },
-    "display_name": { "type": "string", "minLength": 1, "maxLength": 256 },
-    "status": { "type": "string", "enum": ["pending", "indexing", "active", "failed", "deactivated"] },
-    "active_revision_id": { "type": ["string", "null"] }
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "architecture",
+        "code",
+        "configuration",
+        "documentation",
+        "incident_report",
+        "runbook"
+      ]
+    },
+    "uri": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "indexing",
+        "active",
+        "failed",
+        "deactivated"
+      ]
+    },
+    "active_revision_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
   }
 }

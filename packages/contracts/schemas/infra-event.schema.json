@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://incidentiq.local/schemas/infra-event.schema.json",
+  "title": "InfraEvent",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_key",
+    "source_type",
+    "environment",
+    "event_time",
+    "observed_time",
+    "severity",
+    "category",
+    "operation",
+    "message"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "event_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Stable within a source. Repeats of the same key increment occurrences instead of adding rows."
+    },
+    "source_type": {
+      "type": "string",
+      "enum": [
+        "docker",
+        "kubernetes",
+        "terraform",
+        "ansible",
+        "helm",
+        "argocd",
+        "nginx",
+        "postgresql",
+        "redis",
+        "linux",
+        "prometheus",
+        "deployment",
+        "configuration"
+      ]
+    },
+    "environment": {
+      "type": "string",
+      "enum": [
+        "simulation",
+        "staging",
+        "development",
+        "test"
+      ]
+    },
+    "cluster": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128
+    },
+    "namespace": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128
+    },
+    "service": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64,
+      "pattern": "^[a-z0-9-]+$"
+    },
+    "resource_kind": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64
+    },
+    "resource_name": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 256
+    },
+    "workload": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128
+    },
+    "container": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128
+    },
+    "host": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128
+    },
+    "event_time": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "observed_time": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "severity": {
+      "type": "string",
+      "enum": [
+        "info",
+        "warning",
+        "error",
+        "critical"
+      ]
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "lifecycle",
+        "health",
+        "resource",
+        "scheduling",
+        "deployment",
+        "configuration",
+        "connectivity",
+        "access",
+        "provisioning",
+        "automation",
+        "alert"
+      ]
+    },
+    "operation": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "execution_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128
+    },
+    "correlation_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128
+    },
+    "trace_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-f0-9]{32}$"
+    },
+    "span_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-f0-9]{16}$"
+    },
+    "revision": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128
+    },
+    "previous_revision": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "attributes": {
+      "type": "object",
+      "maxProperties": 32,
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "boolean",
+          "null"
+        ],
+        "maxLength": 1024
+      }
+    }
+  }
+}

@@ -21,9 +21,15 @@ docker exec -i "$CONTAINER" psql -U "$ADMIN_USER" -d "$DB" \
   < infrastructure/migrations/bootstrap/000_roles_and_schemas.sql
 
 echo "[2/5] Applying platform schema as iq_platform..."
-docker exec -i "$CONTAINER" \
-  sh -c 'PGPASSWORD="$1" psql -U iq_platform -d "$2" -v ON_ERROR_STOP=1' _ "$IQ_PLATFORM_PASSWORD" "$DB" \
-  < infrastructure/migrations/platform/001_initial_schema.sql
+apply_platform_migrations() {
+  local file
+  for file in infrastructure/migrations/platform/*.sql; do
+    docker exec -i "$CONTAINER" \
+      sh -c 'PGPASSWORD="$1" psql -q --single-transaction -U iq_platform -d "$2" -v ON_ERROR_STOP=1' _ "$IQ_PLATFORM_PASSWORD" "$DB" \
+      < "$file"
+  done
+}
+apply_platform_migrations
 
 echo "[3/5] Applying simulation schema as iq_sim..."
 docker exec -i "$CONTAINER" \
@@ -66,10 +72,8 @@ docker exec -i "$CONTAINER" \
 echo "  PASS: iq_bench can access benchmark.benchmark_labels"
 
 # Re-run platform migration idempotency check
-docker exec -i "$CONTAINER" \
-  sh -c 'PGPASSWORD="$1" psql -U iq_platform -d "$2" -v ON_ERROR_STOP=1' _ "$IQ_PLATFORM_PASSWORD" "$DB" \
-  < infrastructure/migrations/platform/001_initial_schema.sql >/dev/null
-echo "  PASS: platform migration is idempotent"
+apply_platform_migrations >/dev/null
+echo "  PASS: platform migrations are idempotent"
 
 # Verify active-incident partial unique index exists & table count matches expectations
 TABLE_COUNT=$(docker exec -i "$CONTAINER" \

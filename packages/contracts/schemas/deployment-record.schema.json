@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://incidentiq.local/schemas/deployment-record.schema.json",
+  "title": "DeploymentRecord",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "external_key",
+    "service",
+    "environment",
+    "kind",
+    "revision",
+    "status",
+    "started_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "external_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "service": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z0-9-]+$"
+    },
+    "environment": {
+      "type": "string",
+      "enum": [
+        "simulation",
+        "staging",
+        "development",
+        "test"
+      ]
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "deploy",
+        "rollback",
+        "config"
+      ]
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "previous_revision": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128
+    },
+    "commit_sha": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-f0-9]{7,64}$"
+    },
+    "image_digest": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "started",
+        "succeeded",
+        "failed"
+      ]
+    },
+    "change_summary": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "config_changes": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "before",
+          "after"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 256
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 256
+          }
+        }
+      }
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "finished_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    }
+  }
+}

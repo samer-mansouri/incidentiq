@@ -16,38 +16,122 @@
     "deadline_ms"
   ],
   "properties": {
-    "schema_version": { "const": 1 },
-    "run_id": { "type": "string", "minLength": 1 },
-    "incident_id": { "type": "string", "minLength": 1 },
-    "project_id": { "type": "string", "minLength": 1 },
-    "correlation_id": { "type": "string", "minLength": 1 },
+    "schema_version": {
+      "const": 1
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "incident_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 1
+    },
     "input_window": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["start", "end"],
+      "required": [
+        "start",
+        "end"
+      ],
       "properties": {
-        "start": { "type": "string", "format": "date-time" },
-        "end": { "type": "string", "format": "date-time" }
+        "start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end": {
+          "type": "string",
+          "format": "date-time"
+        }
       }
     },
     "pinned_revisions": {
       "type": "array",
-      "items": { "type": "string", "minLength": 1 }
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
     },
     "config": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["provider_mode", "max_query_rewrites", "max_input_tokens", "max_output_tokens"],
+      "required": [
+        "provider_mode",
+        "max_query_rewrites",
+        "max_input_tokens",
+        "max_output_tokens"
+      ],
       "properties": {
-        "provider_mode": { "type": "string", "enum": ["fixture", "openai"] },
-        "model_id": { "type": "string" },
-        "prompt_version": { "type": "string" },
-        "rerank_enabled": { "type": "boolean" },
-        "max_query_rewrites": { "type": "integer", "minimum": 0, "maximum": 2 },
-        "max_input_tokens": { "type": "integer", "minimum": 256 },
-        "max_output_tokens": { "type": "integer", "minimum": 128 }
+        "provider_mode": {
+          "type": "string",
+          "enum": [
+            "fixture",
+            "openai"
+          ]
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "prompt_version": {
+          "type": "string"
+        },
+        "rerank_enabled": {
+          "type": "boolean"
+        },
+        "max_query_rewrites": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "max_input_tokens": {
+          "type": "integer",
+          "minimum": 256
+        },
+        "max_output_tokens": {
+          "type": "integer",
+          "minimum": 128
+        },
+        "strategy": {
+          "type": "string",
+          "enum": [
+            "rules",
+            "causal",
+            "llm_basic",
+            "llm_rag",
+            "llm_causal",
+            "agent",
+            "agent_memory"
+          ]
+        },
+        "max_tool_calls": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "max_generations": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "max_cost_usd": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.25
+        }
       }
     },
-    "deadline_ms": { "type": "integer", "minimum": 1000, "maximum": 120000 }
+    "deadline_ms": {
+      "type": "integer",
+      "minimum": 1000,
+      "maximum": 120000
+    }
   }
 }
