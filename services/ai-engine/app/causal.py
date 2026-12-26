@@ -171,7 +171,8 @@ def analyse(facts: Facts) -> dict[str, Any]:
             if kinds[dst] == "cache":
                 candidate(src, "cache_failure").add(2.5, what, edge["id"])
             elif bad_edge(edge):
-                candidate(src, "database_connectivity").add(1.0, what, edge["id"])
+                # Failed queries that account for the errors of the service explain them better than the service itself.
+                candidate(src, "database_connectivity").add(2.3 if carries_errors else 1.0, what, edge["id"])
             else:
                 candidate(src, "slow_query").add(2.0, what, edge["id"])
             continue
@@ -218,7 +219,7 @@ def analyse(facts: Facts) -> dict[str, Any]:
         service = log.get("service")
         if not service or str(log.get("severity")) not in {"WARN", "ERROR", "FATAL"}:
             continue
-        text = " ".join(str(log.get(k) or "") for k in ("message", "error_code"))
+        text = " ".join(str(log.get(k) or "") for k in ("message", "error_code", "error_message"))
         dependency = str(log.get("dependency") or "")
         note = f"{service} logged: {str(log.get('message') or '')[:120]} ({log.get('count', 1)} times)"
         matched = False

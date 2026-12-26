@@ -43,6 +43,7 @@ export async function groupedLogs(
             count(*)::int AS count, min(event_time) AS first_at, max(event_time) AS last_at,
             (array_agg(event_id ORDER BY event_time))[1] AS event_id,
             (array_agg(message ORDER BY event_time))[1] AS message,
+            left((array_agg(attributes->>'error_message' ORDER BY event_time) FILTER (WHERE attributes->>'error_message' <> ''))[1], 200) AS error_message,
             (array_agg(trace_id ORDER BY event_time) FILTER (WHERE trace_id IS NOT NULL))[1] AS trace_id,
             max(CASE WHEN attributes->>'duration_ms' ~ '^[0-9.]+$' THEN (attributes->>'duration_ms')::float8 END) AS max_ms,
             sum((attributes->>'process_cpu_ms')::float8) FILTER (WHERE attributes->>'process_cpu_ms' ~ '^[0-9.]+$')
@@ -54,7 +55,7 @@ export async function groupedLogs(
        AND severity = ANY($4::text[]) AND ($5::text IS NULL OR service_slug = $5)
        AND ($6::text IS NULL OR trace_id = $6)
        AND ($7::text IS NULL OR to_tsvector('english', message) @@ websearch_to_tsquery('english', $7)
-            OR attributes->>'error_code' ILIKE '%' || $8 || '%')
+            OR attributes->>'error_code' ILIKE '%' || $8 || '%' OR attributes->>'error_message' ILIKE '%' || $8 || '%')
        AND COALESCE(attributes->>'path', '') !~ '^/(internal|health|ready)'
      GROUP BY 1, 2, 3, 4, 5, 6, 7
      ORDER BY array_position(ARRAY['FATAL','ERROR','WARN','INFO','DEBUG','TRACE'], severity), count(*) DESC, 2
@@ -68,6 +69,7 @@ export async function groupedLogs(
     const cpuShare = r.cpu_share === null ? null : Math.min(1, Number(r.cpu_share));
     const details = [
       r.path && `path=${r.path}`, r.status_code && `status=${r.status_code}`, r.error_code && `error_code=${r.error_code}`,
+      r.error_message && `error=${r.error_message}`,
       r.dependency && `dependency=${r.dependency}`, r.cache_status && `cache_status=${r.cache_status}`,
       r.timeout_ms !== null && `configured_timeout=${r.timeout_ms}ms`, r.max_ms !== null && `max_duration=${ms(r.max_ms)}`, cpuShare !== null && `time_on_cpu=${Math.round(cpuShare * 100)}%`,
       r.rss_mb !== null && `process_memory=${Math.round(r.rss_mb)}MB`,
@@ -78,7 +80,7 @@ export async function groupedLogs(
       excerpt: `${r.severity} ${r.service_slug}: ${r.message} ${details ? `[${details}] ` : ''}seen ${r.count} time(s) from ${clock(r.first_at)} to ${clock(r.last_at)} UTC${r.trace_id ? `, example trace ${r.trace_id}` : ''}`.slice(0, 1500),
       time: iso(r.first_at),
       service: r.service_slug,
-      data: { count: r.count, severity: r.severity, error_code: r.error_code, dependency: r.dependency, cache_status: r.cache_status, status_code: r.status_code, message: r.message, cpu_share: cpuShare },
+      data: { count: r.count, severity: r.severity, error_code: r.error_code, error_message: r.error_message, dependency: r.dependency, cache_status: r.cache_status, status_code: r.status_code, message: r.message, cpu_share: cpuShare },
     };
   });
 }

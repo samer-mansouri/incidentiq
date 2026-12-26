@@ -199,6 +199,14 @@ def test_logs_name_the_mechanism(message: str, code: str, category: str) -> None
     assert top(*items) == ("inventory", category)
 
 
+def test_failed_queries_explain_the_errors_of_the_service_that_sent_them() -> None:
+    items = (stat("orders", 150, 142, 5003), edge("orders", "db", 640, 142, 5001, kind="database"))
+    unhandled = log("orders", "Unhandled request error")
+    assert top(*items, unhandled) == ("orders", "database_connectivity")
+    named = log("orders", "Unhandled request error", error_message="canceling statement due to lock timeout")
+    assert top(*items, named) == ("orders", "database_deadlock")
+
+
 def test_cache_failure_is_found_although_requests_still_succeed() -> None:
     assert top(stat("auth", 80, 0, 60), edge("auth", "session-cache", 80, 80, 3, "cache"), log("auth", "Session cache unavailable", dependency="session-cache")) == ("auth", "cache_failure")
 
