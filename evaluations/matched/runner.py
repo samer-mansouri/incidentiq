@@ -65,6 +65,9 @@ from evaluations.matched.store import (
 
 DEFAULT_HISTORY_PATH = Path(__file__).resolve().parent.parent / "datasets" / "matched" / "history.json"
 
+CASE_STOCK = 100_000
+
+
 # Deterministic Mulberry32 PRNG matching simulation/traffic/lib.js
 def _mulberry32(seed: int) -> Callable[[], float]:
     state = seed & 0xFFFFFFFF
@@ -626,12 +629,18 @@ def _poll_incidents(
     return []
 
 
+def restock_shop(shop_db: SqlExecutor) -> None:
+    """Gives every case the same stock. Earlier cases sell it out, and an empty shop never reaches the payment service."""
+    shop_db.execute("UPDATE simulation.products SET stock_qty = %s", (CASE_STOCK,))
+
+
 def run_matched_eval(
     dataset: MatchedDataset,
     *,
     cfg: RunnerConfig,
     db: SqlExecutor,
     out_path: Path,
+    shop_db: SqlExecutor | None = None,
     case_filter: set[str] | None = None,
     injector: CompositeInjector | None = None,
     change_injector: ChangeRecordInjector | None = None,
@@ -721,6 +730,9 @@ def run_matched_eval(
 
             if budget_stopped:
                 break
+
+            if shop_db is not None:
+                restock_shop(shop_db)
 
             # Services export telemetry in batches. Without this pause the last batch of a case reaches the next project.
             if last_cleared is not None:

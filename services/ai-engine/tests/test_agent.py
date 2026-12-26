@@ -186,6 +186,7 @@ def test_a_few_slow_requests_before_the_incident_do_not_hide_a_slow_service() ->
         ("Database connection pool exhausted: acquire timeout", "pool_acquire_timeout", "pool_contention"),
         ("Inventory database connection refused", "db_connection_unavailable", "database_connectivity"),
         ("Inventory database deadlock detected", "40P01", "database_deadlock"),
+        ("Inventory database lock wait timeout", "55P03", "database_deadlock"),
     ],
 )
 def test_logs_name_the_mechanism(message: str, code: str, category: str) -> None:

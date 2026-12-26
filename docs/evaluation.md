@@ -86,7 +86,7 @@ All endpoints and credentials come from environment variables (never hard-coded)
 | `SIM_CONTROLLER_URL` | Simulation controller URL (default `http://127.0.0.1:4200`) |
 | `SIM_GATEWAY_URL` | Simulation gateway URL (default `http://127.0.0.1:4100`) |
 | `DATABASE_URL_PLATFORM` | PostgreSQL DSN using the `iq_platform` role |
-| `DATABASE_URL_SIMULATION` | PostgreSQL DSN using the `iq_sim` role (used by `postgres` injector) |
+| `DATABASE_URL_SIMULATION` | PostgreSQL DSN using the `iq_sim` role (restocks the shop before each case, runs the `postgres` injector) |
 | `INTERNAL_SERVICE_JWT_SECRET` | HS256 secret used to sign internal engine tokens |
 | `JWT_ACCESS_SECRET` | HS256 secret used to sign demo-operator tokens for `sim-controller` |
 | `SIM_CONTROLLER_TOKEN` | Optional pre-signed demo-operator bearer token |

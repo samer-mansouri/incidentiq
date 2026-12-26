@@ -115,7 +115,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             resume=bool(args.resume),
             manifest_path=Path(args.manifest),
         )
-        summary = run_matched_eval(ds, cfg=cfg, db=db, out_path=Path(args.out), case_filter=case_filter)
+        if not cfg.sim_dsn:
+            parser.error("DATABASE_URL_SIMULATION environment variable is required to restock the shop before each case")
+        summary = run_matched_eval(
+            ds, cfg=cfg, db=db, out_path=Path(args.out), shop_db=PsycopgSqlExecutor(cfg.sim_dsn), case_filter=case_filter
+        )
         print(json.dumps(summary, indent=2))
         return 0
 

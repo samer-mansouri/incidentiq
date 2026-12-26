@@ -31,7 +31,7 @@ CATEGORIES: dict[str, str] = {
 _STORE_KINDS = {"database", "cache", "queue"}
 _LOG_RULES: list[tuple[str, float, re.Pattern[str]]] = [
     ("database_deadlock", 3.0, re.compile(r"deadlock|\b40P01\b", re.I)),
-    ("database_deadlock", 1.0, re.compile(r"lock wait|\b55P03\b", re.I)),
+    ("database_deadlock", 2.5, re.compile(r"lock (wait )?timeout|lock wait|\b55P03\b", re.I)),
     ("pool_contention", 3.0, re.compile(r"pool\b.{0,40}(exhaust|timeout|timed out|full)|pool_acquire|too many (connections|clients)|\b53300\b", re.I)),
     ("slow_query", 3.0, re.compile(r"slow query|statement timeout|\b57014\b", re.I)),
     ("memory_pressure", 2.5, re.compile(r"out of memory|\boom\b|heap|memory (usage|pressure|limit)", re.I)),

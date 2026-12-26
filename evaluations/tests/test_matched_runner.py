@@ -126,7 +126,7 @@ def test_budget_ledger_requires_max_usd_and_settles_unknown() -> None:
 
 def test_runner_budget_stop_unknown_outcome_and_resume_no_double_pay(tmp_path: Path) -> None:
     ds = _two_case_dataset("dev")
-    db = _FakeDb()
+    db, shop = _FakeDb(), _FakeDb()
     out_path = tmp_path / "res.jsonl"
     calls: list[tuple[str, str]] = []
 
@@ -155,6 +155,7 @@ def test_runner_budget_stop_unknown_outcome_and_resume_no_double_pay(tmp_path: P
         ds,
         cfg=_cfg(tmp_path, max_usd=0.08, max_cost_per_run_usd=0.04),
         db=db,
+        shop_db=shop,
         out_path=out_path,
         injector=CompositeInjector({}, FaultWatchdog({})),
         change_injector=ChangeRecordInjector("http://127.0.0.1:4000", http_fn=lambda *a, **k: (201, {})),
@@ -165,6 +166,7 @@ def test_runner_budget_stop_unknown_outcome_and_resume_no_double_pay(tmp_path: P
         align_fn=lambda: 0.0,
     )
     assert summary["budget_stopped"] is True
+    assert shop.executed and all("SET stock_qty" in sql for sql, _ in shop.executed), "every case starts with full stock"
     assert summary["written_records"] == 2
     assert summary["budget"]["spent_usd"] == 0.06
     assert summary["budget"]["unknown_cost_count"] == 1
