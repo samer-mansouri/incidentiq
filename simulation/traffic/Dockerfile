@@ -1,7 +1,7 @@
 FROM grafana/k6:0.55.0
 
 WORKDIR /scripts
-COPY --chown=k6:k6 simulation/fixtures/db/fixtures.json /fixtures/db/fixtures.json
+COPY --chown=k6:k6 simulation/fixtures/db/fixtures.json /scripts/fixtures/db/fixtures.json
 COPY --chown=k6:k6 simulation/traffic/lib.js /scripts/traffic/lib.js
 COPY --chown=k6:k6 simulation/traffic/load.js /scripts/traffic/load.js
 
