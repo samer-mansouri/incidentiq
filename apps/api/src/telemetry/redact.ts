@@ -7,7 +7,7 @@ const INLINE_PATTERNS: Array<[RegExp, string]> = [
   [/\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, `Bearer ${REDACTED}`],
   [/\bBasic\s+[A-Za-z0-9+/=]{8,}/gi, `Basic ${REDACTED}`],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, REDACTED],
-  [/\biqk_[A-Za-z0-9_-]{12,}\b/g, REDACTED],
+  [/\biq[ks]_[A-Za-z0-9_-]{12,}\b/g, REDACTED],
   [/\bsk-[A-Za-z0-9_-]{16,}\b/g, REDACTED],
   [
     /((?:password|passwd|secret|token|api_key|apikey|authorization)\s*[=:]\s*)([^\s,;'"&]+)/gi,
@@ -17,6 +17,11 @@ const INLINE_PATTERNS: Array<[RegExp, string]> = [
   [/\b\d{3}-\d{2}-\d{4}\b/g, REDACTED],
   [/\b(?:\d[ -]*?){13,19}\b/g, REDACTED],
 ];
+
+/** Environment-style names such as DB_PASSWORD or paymentApiKey. */
+export function isSensitiveKey(key: string): boolean {
+  return SENSITIVE_KEY_PATTERN.test(key) || SENSITIVE_KEY_PATTERN.test(key.replace(/([a-z0-9])([A-Z])/g, '$1_$2'));
+}
 
 export function redactText(input: string): string {
   let out = input;
@@ -37,7 +42,7 @@ export function redactUnknown(value: unknown, depth = 0): unknown {
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (SENSITIVE_KEY_PATTERN.test(k)) {
+      if (isSensitiveKey(k)) {
         out[k] = REDACTED;
       } else {
         out[k] = redactUnknown(v, depth + 1);

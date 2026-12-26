@@ -1,0 +1,40 @@
+{
+  "version": "4",
+  "groupKey": "{}:{alertname=\"HighErrorRate\"}",
+  "status": "firing",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "HighErrorRate",
+        "severity": "critical",
+        "service": "payment",
+        "namespace": "shop",
+        "cluster": "lab",
+        "instance": "payment-1:8080"
+      },
+      "annotations": {
+        "summary": "Payment 5xx error rate exceeded 5%",
+        "runbook_url": "https://runbooks.example.local/payment-5xx"
+      },
+      "startsAt": "2026-12-26T04:50:00Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "abc123def456"
+    },
+    {
+      "status": "resolved",
+      "labels": {
+        "alertname": "HighLatency",
+        "severity": "warning",
+        "service": "order",
+        "namespace": "shop"
+      },
+      "annotations": {
+        "summary": "Order p95 latency recovered"
+      },
+      "startsAt": "2026-12-26T04:30:00Z",
+      "endsAt": "2026-12-26T04:51:00Z",
+      "fingerprint": "def789ghi012"
+    }
+  ]
+}

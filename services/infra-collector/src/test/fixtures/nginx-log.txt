@@ -1,0 +1,6 @@
+{"time_iso8601":"2026-12-26T04:50:05Z","host":"api.example.local","status":200,"request_uri":"/v1/orders?token=secretQuery123","upstream":"order"}
+{"time_iso8601":"2026-12-26T04:50:10Z","host":"api.example.local","status":502,"request_uri":"/v1/orders?api_key=leak456","upstream":"order"}
+{"time_iso8601":"2026-12-26T04:50:12Z","host":"api.example.local","status":504,"request_uri":"/v1/orders?user=alice","upstream":"order"}
+{"time_iso8601":"2026-12-26T04:50:20Z","host":"api.example.local","status":200,"request_uri":"/v1/health","upstream":"order"}
+2026/12/26 04:50:22 [error] 42#42: *99 upstream timed out (110: Connection timed out) while reading response header from upstream, client: 203.0.113.42, server: api.example.local, request: "GET /v1/orders?secret=topsecret HTTP/1.1", upstream: "http://10.0.0.5:8080/v1/orders?secret=topsecret", host: "api.example.local"
+2026/12/26 04:50:25 [error] 42#42: *100 no live upstreams while connecting to upstream, client: 198.51.100.7, server: api.example.local, request: "POST /v1/pay HTTP/1.1", upstream: "http://payment"

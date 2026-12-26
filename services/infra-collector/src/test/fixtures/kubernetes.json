@@ -1,0 +1,121 @@
+{
+  "kind": "List",
+  "apiVersion": "v1",
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "Event",
+      "metadata": {
+        "name": "order-api-abc.17f1",
+        "namespace": "shop",
+        "labels": {
+          "app.kubernetes.io/name": "order"
+        }
+      },
+      "involvedObject": {
+        "kind": "Pod",
+        "namespace": "shop",
+        "name": "order-api-abc",
+        "fieldPath": "spec.containers{app}"
+      },
+      "reason": "Unhealthy",
+      "message": "Readiness probe failed: HTTP probe failed with statuscode: 503",
+      "type": "Warning",
+      "count": 4,
+      "lastTimestamp": "2026-12-26T04:50:00Z"
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Secret",
+      "metadata": {
+        "name": "db-credentials",
+        "namespace": "shop"
+      },
+      "data": {
+        "password": "c2hvdWxkLW5ldmVyLWJlLXJlYWQ="
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "app-config",
+        "namespace": "shop"
+      },
+      "data": {
+        "SECRET_TOKEN": "should-never-be-read"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "payment-7d9f",
+        "namespace": "shop",
+        "labels": {
+          "app.kubernetes.io/name": "payment"
+        }
+      },
+      "spec": {
+        "nodeName": "node-1"
+      },
+      "status": {
+        "conditions": [
+          {
+            "type": "PodScheduled",
+            "status": "False",
+            "reason": "Unschedulable",
+            "message": "0/3 nodes are available: insufficient memory",
+            "lastTransitionTime": "2026-12-26T04:51:00Z"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "app",
+            "restartCount": 5,
+            "state": {
+              "waiting": {
+                "reason": "CrashLoopBackOff",
+                "message": "back-off 2m40s restarting failed container=app"
+              }
+            },
+            "lastState": {
+              "terminated": {
+                "reason": "OOMKilled",
+                "exitCode": 137,
+                "finishedAt": "2026-12-26T04:50:45Z"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "checkout",
+        "namespace": "shop",
+        "labels": {
+          "app.kubernetes.io/name": "checkout"
+        }
+      },
+      "spec": {
+        "replicas": 3
+      },
+      "status": {
+        "readyReplicas": 1,
+        "availableReplicas": 1,
+        "conditions": [
+          {
+            "type": "Progressing",
+            "status": "False",
+            "reason": "ProgressDeadlineExceeded",
+            "message": "ReplicaSet \"checkout-6b7c\" has timed out progressing.",
+            "lastUpdateTime": "2026-12-26T04:52:00Z"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+[
+  {
+    "revision": 3,
+    "updated": "2026-12-26T04:40:00Z",
+    "status": "superseded",
+    "chart": "order-1.3.0",
+    "app_version": "1.3.0",
+    "description": "Upgrade complete",
+    "name": "order",
+    "namespace": "shop",
+    "values": {
+      "dbPassword": "MUST_NEVER_APPEAR_HELM"
+    },
+    "manifest": "kind: Secret\nstringData:\n  key: MUST_NEVER_APPEAR"
+  },
+  {
+    "revision": 4,
+    "updated": "2026-12-26T04:48:00Z",
+    "status": "failed",
+    "chart": "order-1.4.0",
+    "app_version": "1.4.0",
+    "description": "Upgrade \"order\" failed: timed out waiting for the condition",
+    "name": "order",
+    "namespace": "shop"
+  }
+]
