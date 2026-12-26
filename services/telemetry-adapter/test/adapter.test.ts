@@ -1,16 +1,22 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import {
+  type CanonicalSpanBatch,
   type CanonicalTelemetryBatch,
   chunkTelemetryEvents,
+  chunkTraceSpans,
   decodeOtlpLogs,
+  decodeOtlpTraces,
   type OtlpExportLogsRequest,
+  type OtlpExportTracesRequest,
 } from '../src/otlp.js';
 import { REDACTED, redactText } from '../src/redact.js';
-import { createAdapterServer } from '../src/server.js';
+import { createAdapterServer, createSpanHttpForwarder, parseProjectKeys } from '../src/server.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const contractsDir = join(__dirname, '..', '..', '..', '..', 'packages', 'contracts');
@@ -225,6 +231,386 @@ describe('telemetry-adapter OTLP decode & redaction', () => {
       assert.equal(forwarded[0]!.events[0]!.severity, 'ERROR');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
+describe('telemetry-adapter traces, routing, and retries', () => {
+  it('decodes OTLP traces to canonical TraceSpan schema with redaction and limits', () => {
+    const traceHex = '4bf92f3577b34da6a3ce929d0e0e4736';
+    const serverSpanHex = '00f067aa0ba902b7';
+    const clientSpanHex = '11f067aa0ba902b8';
+
+    const extraAttrs = Array.from({ length: 40 }, (_, i) => ({
+      key: `custom.attr_${i}`,
+      value: { stringValue: 'v'.repeat(1200) },
+    }));
+
+    const payload: OtlpExportTracesRequest = {
+      resourceSpans: [
+        {
+          resource: {
+            attributes: [
+              { key: 'service.name', value: { stringValue: 'sim_order' } },
+              { key: 'service.version', value: { stringValue: '2.0.1' } },
+              { key: 'deployment.environment', value: { stringValue: 'simulation' } },
+            ],
+          },
+          scopeSpans: [
+            {
+              spans: [
+                {
+                  traceId: Buffer.from(traceHex, 'hex').toString('base64'),
+                  spanId: clientSpanHex,
+                  parentSpanId: serverSpanHex,
+                  name: 'POST /payments/authorize Bearer secret123',
+                  kind: 3,
+                  startTimeUnixNano: '1797604328000000000',
+                  endTimeUnixNano: '1797604328125500000',
+                  status: { code: 2 },
+                  attributes: [
+                    { key: 'http.response.status_code', value: { intValue: '503' } },
+                    { key: 'peer.service', value: { stringValue: 'sim-payment' } },
+                    { key: 'api_key', value: { stringValue: 'top-secret' } },
+                    ...extraAttrs,
+                  ],
+                },
+                {
+                  traceId: 'invalid',
+                  spanId: serverSpanHex,
+                  name: 'should-be-skipped',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const spans = decodeOtlpTraces(payload, 'simulation');
+    assert.equal(spans.length, 1);
+
+    const s = spans[0]!;
+    assert.equal(s.trace_id, traceHex);
+    assert.equal(s.span_id, clientSpanHex);
+    assert.equal(s.parent_span_id, serverSpanHex);
+    assert.equal(s.service, 'sim-order');
+    assert.equal(s.service_version, '2.0.1');
+    assert.equal(s.environment, 'simulation');
+    assert.equal(s.kind, 'client');
+    assert.equal(s.status, 'error');
+    assert.equal(s.duration_ms, 125.5);
+    assert.equal(s.http_status, 503);
+    assert.equal(s.peer_service, 'sim-payment');
+    assert.equal(s.peer_kind, 'service');
+    assert.ok(!s.operation.includes('secret123'));
+    assert.equal(s.attributes?.['api_key'], REDACTED);
+    assert.equal(Object.keys(s.attributes ?? {}).length, 32);
+    assert.ok(String(s.attributes?.['custom.attr_0']).length <= 1024);
+
+    const schemaRaw = JSON.parse(
+      readFileSync(
+        join(contractsDir, 'schemas', 'trace-span.schema.json'),
+        'utf8',
+      ),
+    ) as { required: string[]; properties: Record<string, unknown> };
+    for (const reqField of schemaRaw.required) {
+      assert.ok(reqField in s, `Expected required field ${reqField}`);
+    }
+    for (const key of Object.keys(s)) {
+      assert.ok(key in schemaRaw.properties, `Unexpected property ${key}`);
+    }
+  });
+
+  it('chunks trace spans to max 500 spans per batch', () => {
+    const base = decodeOtlpTraces({
+      resourceSpans: [
+        {
+          resource: {
+            attributes: [{ key: 'service.name', value: { stringValue: 'sim-order' } }],
+          },
+          scopeSpans: [
+            {
+              spans: [
+                {
+                  traceId: '4bf92f3577b34da6a3ce929d0e0e4736',
+                  spanId: '00f067aa0ba902b7',
+                  name: 'GET /orders',
+                  kind: 2,
+                  startTimeUnixNano: '1797604328000000000',
+                  endTimeUnixNano: '1797604328010000000',
+                  status: { code: 1 },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })[0]!;
+
+    const spans = Array.from({ length: 1200 }, (_, i) => ({
+      ...base,
+      span_id: (i + 1).toString(16).padStart(16, '0'),
+    }));
+    const batches = chunkTraceSpans(spans, 500, 1048576);
+    assert.equal(batches.length, 3);
+    assert.equal(batches[0]!.spans.length, 500);
+    assert.equal(batches[1]!.spans.length, 500);
+    assert.equal(batches[2]!.spans.length, 200);
+  });
+
+  it('routes /v1/traces (gzipped) and /v1/logs by service.namespace using PROJECT_KEYS and rejects unknown namespaces', async () => {
+    const logCalls: Array<{ key?: string; batch: CanonicalTelemetryBatch }> = [];
+    const spanCalls: Array<{ key?: string; batch: CanonicalSpanBatch }> = [];
+
+    const projectKeys = parseProjectKeys(
+      JSON.stringify({ 'app-alpha': 'key-alpha', 'app-beta': 'key-beta' }),
+    );
+    assert.deepEqual(projectKeys, {
+      'app-alpha': 'key-alpha',
+      'app-beta': 'key-beta',
+    });
+
+    const server = createAdapterServer({
+      port: 0,
+      apiBaseUrl: 'http://127.0.0.1:4000',
+      ingestionKey: 'key-default',
+      projectKeys,
+      defaultEnvironment: 'development',
+      maxBodyBytes: 4 * 1024 * 1024,
+      maxBatchEvents: 500,
+      maxBatchBytes: 1048576,
+      forwarder: async (batch, key) => {
+        logCalls.push({ key, batch });
+        return { ok: true, status: 202 };
+      },
+      spanForwarder: async (batch, key) => {
+        spanCalls.push({ key, batch });
+        return { ok: true, status: 202 };
+      },
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      // Gzipped traces with known namespace and absent namespace
+      const traceBody = gzipSync(
+        Buffer.from(
+          JSON.stringify({
+            resourceSpans: [
+              {
+                resource: {
+                  attributes: [
+                    { key: 'service.name', value: { stringValue: 'storefront' } },
+                    { key: 'service.namespace', value: { stringValue: 'app-alpha' } },
+                  ],
+                },
+                scopeSpans: [
+                  {
+                    spans: [
+                      {
+                        traceId: '4bf92f3577b34da6a3ce929d0e0e4736',
+                        spanId: '00f067aa0ba902b7',
+                        name: 'GET /storefront',
+                        kind: 2,
+                        startTimeUnixNano: '1797604328000000000',
+                        endTimeUnixNano: '1797604328015000000',
+                        status: { code: 1 },
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                resource: {
+                  attributes: [{ key: 'service.name', value: { stringValue: 'sim-order' } }],
+                },
+                scopeSpans: [
+                  {
+                    spans: [
+                      {
+                        traceId: '4bf92f3577b34da6a3ce929d0e0e4736',
+                        spanId: '00f067aa0ba902b8',
+                        name: 'POST /orders/checkout',
+                        kind: 2,
+                        startTimeUnixNano: '1797604328000000000',
+                        endTimeUnixNano: '1797604328025000000',
+                        status: { code: 1 },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+        ),
+      );
+      const traceRes = await fetch(`${baseUrl}/v1/traces`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'content-encoding': 'gzip' },
+        body: traceBody,
+      });
+      assert.equal(traceRes.status, 200);
+      assert.equal(spanCalls.length, 2);
+      assert.equal(spanCalls[0]!.key, 'key-alpha');
+      assert.equal(spanCalls[1]!.key, 'key-default');
+
+      // Unknown namespace rejected for both traces and logs; nothing forwarded
+      const unknownTraceRes = await fetch(`${baseUrl}/v1/traces`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          resourceSpans: [
+            {
+              resource: {
+                attributes: [
+                  { key: 'service.name', value: { stringValue: 'rogue' } },
+                  { key: 'service.namespace', value: { stringValue: 'unknown-ns' } },
+                ],
+              },
+              scopeSpans: [
+                {
+                  spans: [
+                    {
+                      traceId: '4bf92f3577b34da6a3ce929d0e0e4736',
+                      spanId: '00f067aa0ba902b9',
+                      name: 'GET /secret',
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      assert.equal(unknownTraceRes.status, 403);
+      assert.equal(spanCalls.length, 2);
+
+      const unknownLogRes = await fetch(`${baseUrl}/v1/logs`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          resourceLogs: [
+            {
+              resource: {
+                attributes: [
+                  { key: 'service.name', value: { stringValue: 'rogue' } },
+                  { key: 'service.namespace', value: { stringValue: 'unknown-ns' } },
+                ],
+              },
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      timeUnixNano: '1797604328157000000',
+                      severityNumber: 9,
+                      body: { stringValue: 'hello' },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      assert.equal(unknownLogRes.status, 403);
+      assert.equal(logCalls.length, 0);
+
+      // Known namespace routes logs properly
+      const alphaLogRes = await fetch(`${baseUrl}/v1/logs`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          resourceLogs: [
+            {
+              resource: {
+                attributes: [
+                  { key: 'service.name', value: { stringValue: 'ledger' } },
+                  { key: 'service.namespace', value: { stringValue: 'app-beta' } },
+                ],
+              },
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      timeUnixNano: '1797604328157000000',
+                      severityNumber: 13,
+                      body: { stringValue: 'Disk space low' },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      assert.equal(alphaLogRes.status, 200);
+      assert.equal(logCalls.length, 1);
+      assert.equal(logCalls[0]!.key, 'key-beta');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('retries transient 503 responses and stops retrying on 400', async () => {
+    let attempts = 0;
+    const seenKeys: string[] = [];
+    const seenPaths: string[] = [];
+    const upstream = createServer((req, res) => {
+      attempts++;
+      seenKeys.push(String(req.headers['x-ingestion-key'] ?? ''));
+      seenPaths.push(req.url ?? '');
+      if (req.url === '/api/v1/telemetry/spans' && attempts === 1) {
+        res.writeHead(503, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'busy' }));
+        return;
+      }
+      res.writeHead(attempts >= 3 ? 400 : 202, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: attempts < 3 }));
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+    const addr = upstream.address();
+    assert.ok(addr && typeof addr === 'object');
+    const apiBaseUrl = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const forwarder = createSpanHttpForwarder(apiBaseUrl, 'default-key', {
+        maxRetries: 2,
+        retryBaseDelayMs: 5,
+      });
+      const sampleBatch: CanonicalSpanBatch = {
+        schema_version: 1,
+        spans: [
+          {
+            trace_id: '4bf92f3577b34da6a3ce929d0e0e4736',
+            span_id: '00f067aa0ba902b7',
+            service: 'order',
+            environment: 'simulation',
+            operation: 'POST /orders/checkout',
+            kind: 'server',
+            start_time: new Date().toISOString(),
+            duration_ms: 12,
+            status: 'ok',
+          },
+        ],
+      };
+
+      const okRes = await forwarder(sampleBatch, 'override-key');
+      assert.equal(okRes.ok, true);
+      assert.equal(okRes.status, 202);
+      assert.equal(attempts, 2);
+      assert.deepEqual(seenKeys, ['override-key', 'override-key']);
+      assert.equal(seenPaths[0], '/api/v1/telemetry/spans');
+
+      const badRes = await forwarder(sampleBatch);
+      assert.equal(badRes.ok, false);
+      assert.equal(badRes.status, 400);
+      assert.equal(attempts, 3);
+    } finally {
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
     }
   });
 });

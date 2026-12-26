@@ -1,0 +1,4 @@
+{"__REALTIME_TIMESTAMP":"1766724600000000","_HOSTNAME":"worker-01","_SYSTEMD_UNIT":"kernel","_UID":"0","_COMM":"bash","_CMDLINE":"cat /etc/shadow","MESSAGE":"Out of memory: Killed process 4211 (java) total-vm:4194304kB, anon-rss:2097152kB"}
+{"__REALTIME_TIMESTAMP":"1766724605000000","_HOSTNAME":"worker-01","_SYSTEMD_UNIT":"nginx.service","_UID":"1000","_CMDLINE":"nginx -g daemon off;","MESSAGE":"nginx.service: Failed with result 'exit-code'."}
+{"__REALTIME_TIMESTAMP":"1766724610000000","_HOSTNAME":"worker-01","_SYSTEMD_UNIT":"postgresql.service","MESSAGE":"PANIC: could not write to file: No space left on device"}
+{"__REALTIME_TIMESTAMP":"1766724615000000","_HOSTNAME":"worker-01","_SYSTEMD_UNIT":"sshd.service","_UID":"0","MESSAGE":"Accepted publickey for root"}

@@ -31,7 +31,7 @@ _ALLOWED_ROLES = {"internal_service", "platform-api", "service"}
 _REQUIRED_SCOPE = "investigations:execute"
 
 
-def authenticate_internal_request(request: Request, secret: str) -> ServiceIdentity:
+def authenticate_internal_request(request: Request, secret: str, scope: str = _REQUIRED_SCOPE) -> ServiceIdentity:
     """Verify short-lived HS256 internal service JWT.
 
     Returns 401 for missing/malformed/expired/invalid-signature tokens.
@@ -64,21 +64,17 @@ def authenticate_internal_request(request: Request, secret: str) -> ServiceIdent
         raise AuthError(401, "INVALID_TOKEN", f"Invalid internal service token: {exc}") from exc
 
     # Authorization checks (403 Forbidden) on valid JWTs
+    # A missing claim is refused like a wrong one: a token that names no audience was not issued for this service.
     aud = claims.get("aud")
-    if aud is not None:
-        allowed_aud = aud == "ai-engine" or (isinstance(aud, list) and "ai-engine" in aud)
-        if not allowed_aud:
-            raise AuthError(403, "FORBIDDEN", "Token audience is not permitted for ai-engine.")
+    if aud != "ai-engine" and not (isinstance(aud, list) and "ai-engine" in aud):
+        raise AuthError(403, "FORBIDDEN", "Token audience is not permitted for ai-engine.")
 
-    role = claims.get("role")
-    if role is not None and role not in _ALLOWED_ROLES:
+    if claims.get("role") not in _ALLOWED_ROLES:
         raise AuthError(403, "FORBIDDEN", "Token role is not permitted for internal execution.")
 
-    scope = claims.get("scope")
-    if scope is not None:
-        scopes = scope.split() if isinstance(scope, str) else list(scope) if isinstance(scope, list) else []
-        if _REQUIRED_SCOPE not in scopes and "*" not in scopes:
-            raise AuthError(403, "FORBIDDEN", "Token lacks required investigations:execute scope.")
+    granted = claims.get("scope")
+    if scope not in (granted.split() if isinstance(granted, str) else []):
+        raise AuthError(403, "FORBIDDEN", f"Token lacks required {scope} scope.")
 
     return ServiceIdentity(
         subject=str(claims["sub"]),

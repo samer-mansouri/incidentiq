@@ -1,4 +1,4 @@
-import { createLogger } from '@incidentiq/sim-shared';
+import { createLogger, flushAllSpanRecorders } from '@incidentiq/sim-shared';
 import { createPaymentServer } from './app.js';
 
 const port = Number(process.env.PORT ?? 4103);
@@ -11,6 +11,8 @@ server.listen(port, '0.0.0.0', () => {
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
-    server.close(() => process.exit(0));
+    server.close(() => {
+      void flushAllSpanRecorders().finally(() => process.exit(0));
+    });
   });
 }

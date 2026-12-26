@@ -6,10 +6,15 @@ import {
   readJsonBody,
   sendJson,
   type Logger,
+  type SpanRecorder,
   type TraceContext
 } from '@incidentiq/sim-shared';
 import { authenticateDemoOperator } from './auth.js';
-import type { BenchmarkStore, ScenarioRunRecord } from './benchmark-store.js';
+import {
+  SCENARIO_EXPECTED_LABELS,
+  type BenchmarkStore,
+  type ScenarioRunRecord
+} from './benchmark-store.js';
 import {
   assertTransitionState,
   validateCreateRunInput,
@@ -37,13 +42,14 @@ export interface ControllerServerOptions {
   defaultSeed?: number;
   /** Milliseconds per duration_seconds for watchdog timer (defaults to 1000). */
   watchdogScaleMs?: number;
+  spanRecorder?: SpanRecorder;
 }
 
 interface ActiveFaultEntry {
   faultId: string;
   runId: string;
   labelId: string;
-  targetService?: TargetFaultService;
+  targetServices: TargetFaultService[];
   isTelemetryDrop?: boolean;
   timer: ReturnType<typeof setTimeout>;
   burstTimer?: ReturnType<typeof setTimeout>;
@@ -69,7 +75,7 @@ interface ScenarioGroundTruth {
   expectedIncident: boolean;
   expectedCauseCategory: string | null;
   expectedOriginService: string | null;
-  action: FaultTargetAction | null;
+  actions: FaultTargetAction[];
 }
 
 function getNumberParam(
@@ -86,13 +92,10 @@ function getNumberParam(
 
 function resolveScenarioGroundTruth(input: FaultRequestInput): ScenarioGroundTruth {
   const scenario: AllowedScenarioId = input.scenario_id;
+  const label = SCENARIO_EXPECTED_LABELS[scenario];
+
   if (scenario === 'S00') {
-    return {
-      expectedIncident: false,
-      expectedCauseCategory: null,
-      expectedOriginService: null,
-      action: null
-    };
+    return { ...label, actions: [] };
   }
 
   if (scenario === 'S01') {
@@ -101,18 +104,18 @@ function resolveScenarioGroundTruth(input: FaultRequestInput): ScenarioGroundTru
     }
     const statusCode = getNumberParam(input.parameters, 'status_code', 503, 500, 599);
     return {
-      expectedIncident: true,
-      expectedCauseCategory: 'dependency_outage',
-      expectedOriginService: 'payment',
-      action: {
-        kind: 'service',
-        service: 'payment',
-        payload: {
-          mode: 'error_503',
-          status_code: statusCode,
-          duration_seconds: input.duration_seconds
+      ...label,
+      actions: [
+        {
+          kind: 'service',
+          service: 'payment',
+          payload: {
+            mode: 'error_503',
+            status_code: statusCode,
+            duration_seconds: input.duration_seconds
+          }
         }
-      }
+      ]
     };
   }
 
@@ -122,18 +125,18 @@ function resolveScenarioGroundTruth(input: FaultRequestInput): ScenarioGroundTru
     }
     const latencyMs = getNumberParam(input.parameters, 'latency_ms', 1500, 50, 10_000);
     return {
-      expectedIncident: true,
-      expectedCauseCategory: 'latency_degradation',
-      expectedOriginService: 'inventory',
-      action: {
-        kind: 'service',
-        service: 'inventory',
-        payload: {
-          mode: 'latency',
-          latency_ms: latencyMs,
-          duration_seconds: input.duration_seconds
+      ...label,
+      actions: [
+        {
+          kind: 'service',
+          service: 'inventory',
+          payload: {
+            mode: 'latency',
+            latency_ms: latencyMs,
+            duration_seconds: input.duration_seconds
+          }
         }
-      }
+      ]
     };
   }
 
@@ -143,18 +146,19 @@ function resolveScenarioGroundTruth(input: FaultRequestInput): ScenarioGroundTru
     }
     const statusCode = getNumberParam(input.parameters, 'status_code', 503, 500, 599);
     return {
-      expectedIncident: true,
-      expectedCauseCategory: 'database_connectivity',
+      ...label,
       expectedOriginService: input.service,
-      action: {
-        kind: 'service',
-        service: input.service,
-        payload: {
-          mode: 'db_error',
-          status_code: statusCode,
-          duration_seconds: input.duration_seconds
+      actions: [
+        {
+          kind: 'service',
+          service: input.service,
+          payload: {
+            mode: 'db_error',
+            status_code: statusCode,
+            duration_seconds: input.duration_seconds
+          }
         }
-      }
+      ]
     };
   }
 
@@ -167,21 +171,22 @@ function resolveScenarioGroundTruth(input: FaultRequestInput): ScenarioGroundTru
     const acquireTimeoutMs = getNumberParam(input.parameters, 'acquire_timeout_ms', 150, 10, 5000);
     const holdMs = getNumberParam(input.parameters, 'hold_ms', 200, 0, 5000);
     return {
-      expectedIncident: true,
-      expectedCauseCategory: 'pool_contention',
+      ...label,
       expectedOriginService: input.service,
-      action: {
-        kind: 'service',
-        service: input.service,
-        payload: {
-          mode: 'pool_contention',
-          status_code: statusCode,
-          max_concurrent: maxConcurrent,
-          acquire_timeout_ms: acquireTimeoutMs,
-          hold_ms: holdMs,
-          duration_seconds: input.duration_seconds
+      actions: [
+        {
+          kind: 'service',
+          service: input.service,
+          payload: {
+            mode: 'pool_contention',
+            status_code: statusCode,
+            max_concurrent: maxConcurrent,
+            acquire_timeout_ms: acquireTimeoutMs,
+            hold_ms: holdMs,
+            duration_seconds: input.duration_seconds
+          }
         }
-      }
+      ]
     };
   }
 
@@ -199,33 +204,291 @@ function resolveScenarioGroundTruth(input: FaultRequestInput): ScenarioGroundTru
     const statusCode = getNumberParam(input.parameters, 'status_code', 503, 500, 599);
     const failRequests = input.parameters?.fail_requests === true;
     return {
-      expectedIncident: true,
-      expectedCauseCategory: 'cache_failure',
-      expectedOriginService: 'auth',
-      action: {
-        kind: 'service',
-        service: 'auth',
-        payload: {
-          mode: 'cache_unavailable',
-          fallback_latency_ms: fallbackLatencyMs,
-          fail_requests: failRequests,
-          status_code: statusCode,
-          duration_seconds: input.duration_seconds
+      ...label,
+      actions: [
+        {
+          kind: 'service',
+          service: 'auth',
+          payload: {
+            mode: 'cache_unavailable',
+            fallback_latency_ms: fallbackLatencyMs,
+            fail_requests: failRequests,
+            status_code: statusCode,
+            duration_seconds: input.duration_seconds
+          }
         }
-      }
+      ]
+    };
+  }
+
+  if (scenario === 'S06') {
+    if (input.service !== 'inventory') {
+      throw new HttpError(400, 'invalid_request', 'S06 requires service=inventory');
+    }
+    const queryDelaySeconds = getNumberParam(input.parameters, 'query_delay_seconds', 2, 0.05, 5);
+    return {
+      ...label,
+      actions: [
+        {
+          kind: 'service',
+          service: 'inventory',
+          payload: {
+            mode: 'slow_query',
+            query_delay_seconds: queryDelaySeconds,
+            duration_seconds: input.duration_seconds
+          }
+        }
+      ]
+    };
+  }
+
+  if (scenario === 'S07') {
+    if (input.service !== 'inventory') {
+      throw new HttpError(400, 'invalid_request', 'S07 requires service=inventory');
+    }
+    return {
+      ...label,
+      actions: [
+        {
+          kind: 'service',
+          service: 'inventory',
+          payload: {
+            mode: 'deadlock',
+            duration_seconds: input.duration_seconds
+          }
+        }
+      ]
+    };
+  }
+
+  if (scenario === 'S08') {
+    if (input.service !== 'order') {
+      throw new HttpError(400, 'invalid_request', 'S08 requires service=order');
+    }
+    const maxRetries = getNumberParam(input.parameters, 'max_retries', 3, 1, 10);
+    const statusCode = getNumberParam(input.parameters, 'status_code', 503, 500, 599);
+    return {
+      ...label,
+      actions: [
+        {
+          kind: 'service',
+          service: 'payment',
+          payload: {
+            mode: 'error_503',
+            status_code: statusCode,
+            duration_seconds: input.duration_seconds
+          }
+        },
+        {
+          kind: 'service',
+          service: 'order',
+          payload: {
+            mode: 'retry_storm',
+            max_retries: maxRetries,
+            duration_seconds: input.duration_seconds
+          }
+        }
+      ]
     };
   }
 
   if (scenario === 'S10') {
     const dropRate = getNumberParam(input.parameters, 'drop_rate', 1.0, 0.1, 1.0);
     return {
-      expectedIncident: false,
-      expectedCauseCategory: null,
-      expectedOriginService: null,
-      action: {
-        kind: 'telemetry_drop',
-        dropRate
-      }
+      ...label,
+      actions: [
+        {
+          kind: 'telemetry_drop',
+          dropRate
+        }
+      ]
+    };
+  }
+
+  if (scenario === 'S11') {
+    if (input.service !== 'order') {
+      throw new HttpError(400, 'invalid_request', 'S11 requires service=order');
+    }
+    return {
+      ...label,
+      actions: [
+        {
+          kind: 'service',
+          service: 'order',
+          payload: {
+            mode: 'bad_release',
+            duration_seconds: input.duration_seconds
+          }
+        }
+      ]
+    };
+  }
+
+  if (scenario === 'S12') {
+    if (input.service !== 'inventory') {
+      throw new HttpError(400, 'invalid_request', 'S12 requires service=inventory');
+    }
+    const statusCode = getNumberParam(input.parameters, 'status_code', 503, 500, 599);
+    const acquireTimeoutMs = getNumberParam(input.parameters, 'acquire_timeout_ms', 150, 10, 5000);
+    const holdMs = getNumberParam(input.parameters, 'hold_ms', 250, 0, 5000);
+    return {
+      ...label,
+      actions: [
+        {
+          kind: 'service',
+          service: 'inventory',
+          payload: {
+            mode: 'pool_contention',
+            status_code: statusCode,
+            max_concurrent: 1,
+            acquire_timeout_ms: acquireTimeoutMs,
+            hold_ms: holdMs,
+            duration_seconds: input.duration_seconds
+          }
+        }
+      ]
+    };
+  }
+
+  if (scenario === 'S13') {
+    if (input.service !== 'payment') {
+      throw new HttpError(400, 'invalid_request', 'S13 requires service=payment');
+    }
+    const cpuIterations = getNumberParam(input.parameters, 'cpu_iterations', 50_000, 1_000, 250_000);
+    return {
+      ...label,
+      actions: [
+        {
+          kind: 'service',
+          service: 'payment',
+          payload: {
+            mode: 'cpu_pressure',
+            cpu_iterations: cpuIterations,
+            duration_seconds: input.duration_seconds
+          }
+        }
+      ]
+    };
+  }
+
+  if (scenario === 'S14') {
+    if (input.service !== 'payment') {
+      throw new HttpError(400, 'invalid_request', 'S14 requires service=payment');
+    }
+    const memoryMb = getNumberParam(input.parameters, 'memory_mb', 32, 1, 64);
+    const holdMs = getNumberParam(input.parameters, 'hold_ms', 200, 10, 2000);
+    return {
+      ...label,
+      actions: [
+        {
+          kind: 'service',
+          service: 'payment',
+          payload: {
+            mode: 'memory_pressure',
+            memory_mb: memoryMb,
+            hold_ms: holdMs,
+            duration_seconds: input.duration_seconds
+          }
+        }
+      ]
+    };
+  }
+
+  if (scenario === 'S15') {
+    if (input.service !== 'payment') {
+      throw new HttpError(400, 'invalid_request', 'S15 requires service=payment');
+    }
+    const errorRate = getNumberParam(input.parameters, 'error_rate', 0.15, 0.1, 0.2);
+    const seed = getNumberParam(input.parameters, 'seed', 42, -2_147_483_648, 2_147_483_647);
+    const statusCode = getNumberParam(input.parameters, 'status_code', 503, 500, 599);
+    return {
+      ...label,
+      actions: [
+        {
+          kind: 'service',
+          service: 'payment',
+          payload: {
+            mode: 'error_rate',
+            error_rate: errorRate,
+            seed: Math.trunc(seed),
+            status_code: statusCode,
+            duration_seconds: input.duration_seconds
+          }
+        }
+      ]
+    };
+  }
+
+  if (scenario === 'S16') {
+    if (input.service !== 'payment' && input.service !== 'auth') {
+      throw new HttpError(400, 'invalid_request', 'S16 requires service=payment or service=auth');
+    }
+    const errorRate = getNumberParam(input.parameters, 'error_rate', 0.25, 0.05, 1);
+    const seed = getNumberParam(input.parameters, 'seed', 42, -2_147_483_648, 2_147_483_647);
+    const fallbackLatencyMs = getNumberParam(
+      input.parameters,
+      'fallback_latency_ms',
+      400,
+      0,
+      10_000
+    );
+    const failRequests = input.parameters?.fail_requests === true;
+    return {
+      ...label,
+      expectedOriginService: input.service,
+      actions: [
+        {
+          kind: 'service',
+          service: 'payment',
+          payload: {
+            mode: 'error_rate',
+            error_rate: errorRate,
+            seed: Math.trunc(seed),
+            duration_seconds: input.duration_seconds
+          }
+        },
+        {
+          kind: 'service',
+          service: 'auth',
+          payload: {
+            mode: 'cache_unavailable',
+            fallback_latency_ms: fallbackLatencyMs,
+            fail_requests: failRequests,
+            duration_seconds: input.duration_seconds
+          }
+        }
+      ]
+    };
+  }
+
+  if (scenario === 'S17') {
+    if (input.service !== 'inventory' && input.service !== 'order') {
+      throw new HttpError(400, 'invalid_request', 'S17 requires service=inventory or service=order');
+    }
+    const queryDelaySeconds = getNumberParam(input.parameters, 'query_delay_seconds', 2.5, 0.5, 5);
+    const inventoryTimeoutMs = getNumberParam(input.parameters, 'inventory_timeout_ms', 500, 50, 5000);
+    return {
+      ...label,
+      actions: [
+        {
+          kind: 'service',
+          service: 'inventory',
+          payload: {
+            mode: 'slow_query',
+            query_delay_seconds: queryDelaySeconds,
+            duration_seconds: input.duration_seconds
+          }
+        },
+        {
+          kind: 'service',
+          service: 'order',
+          payload: {
+            mode: 'upstream_timeout',
+            inventory_timeout_ms: inventoryTimeoutMs,
+            duration_seconds: input.duration_seconds
+          }
+        }
+      ]
     };
   }
 
@@ -248,20 +511,21 @@ function resolveScenarioGroundTruth(input: FaultRequestInput): ScenarioGroundTru
   const burstMs = getNumberParam(input.parameters, 'burst_ms', 2000, 100, 4000);
 
   return {
-    expectedIncident: false,
-    expectedCauseCategory: 'transient_fault',
+    ...label,
     expectedOriginService: input.service,
-    action: {
-      kind: 'service',
-      service: input.service,
-      burstMs,
-      payload: {
-        mode: input.service === 'payment' ? mode : 'latency',
-        status_code: statusCode,
-        latency_ms: latencyMs,
-        duration_seconds: Math.max(1, Math.ceil(burstMs / 1000))
+    actions: [
+      {
+        kind: 'service',
+        service: input.service,
+        burstMs,
+        payload: {
+          mode: input.service === 'payment' ? mode : 'latency',
+          status_code: statusCode,
+          latency_ms: latencyMs,
+          duration_seconds: Math.max(1, Math.ceil(burstMs / 1000))
+        }
       }
-    }
+    ]
   };
 }
 
@@ -295,7 +559,8 @@ export function createControllerServer(options: ControllerServerOptions): Contro
     jwtSecret,
     staticOperatorToken,
     defaultSeed = 42,
-    watchdogScaleMs = 1000
+    watchdogScaleMs = 1000,
+    spanRecorder
   } = options;
 
   const serviceUrls: Record<TargetFaultService, string | undefined> = {
@@ -332,10 +597,25 @@ export function createControllerServer(options: ControllerServerOptions): Contro
     const baseUrl = resolveServiceBaseUrl(service);
     const resp = await httpJson(`${baseUrl}/internal/fault`, {
       method: 'DELETE',
-      traceCtx
+      traceCtx,
+      peerService: `sim-${service}`,
+      spanRecorder
     });
     if (!resp.ok) {
       throw new HttpError(502, 'upstream_fault_error', `Failed to clear fault on sim-${service}`);
+    }
+  }
+
+  async function clearServicesFaults(
+    services: TargetFaultService[],
+    traceCtx?: TraceContext
+  ): Promise<void> {
+    const results = await Promise.allSettled(
+      services.map((svc) => clearServiceFault(svc, traceCtx))
+    );
+    const firstRejected = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (firstRejected) {
+      throw firstRejected.reason;
     }
   }
 
@@ -343,7 +623,7 @@ export function createControllerServer(options: ControllerServerOptions): Contro
     const configuredServices = (Object.keys(serviceUrls) as TargetFaultService[]).filter(
       (svc) => Boolean(serviceUrls[svc])
     );
-    await Promise.all(configuredServices.map((svc) => clearServiceFault(svc, traceCtx)));
+    await clearServicesFaults(configuredServices, traceCtx);
     if (telemetrySilence.active) {
       telemetrySilence = { active: false, dropRate: 0, expiresAt: null, runId: null };
       if (telemetryDropHandler) {
@@ -372,8 +652,8 @@ export function createControllerServer(options: ControllerServerOptions): Contro
       if (telemetryDropHandler) {
         await telemetryDropHandler(false);
       }
-    } else if (active.targetService) {
-      await clearServiceFault(active.targetService, opts.traceCtx);
+    } else if (active.targetServices.length > 0) {
+      await clearServicesFaults(active.targetServices, opts.traceCtx);
     }
 
     const clearedAt = new Date().toISOString();
@@ -386,7 +666,7 @@ export function createControllerServer(options: ControllerServerOptions): Contro
       }
     }
 
-    logger.info('Simulation policy cleared', opts.traceCtx, {
+    logger.info('Controller policy cleared', opts.traceCtx, {
       run_id: runId
     });
 
@@ -396,6 +676,7 @@ export function createControllerServer(options: ControllerServerOptions): Contro
   const server = createServiceServer({
     serviceName: 'sim-controller',
     logger,
+    spanRecorder,
     readinessCheck: () => store.checkReady(),
     handler: async ({ req, res, url, traceCtx }) => {
       if (req.method === 'GET' && url.pathname === '/internal/telemetry-state') {
@@ -472,8 +753,7 @@ export function createControllerServer(options: ControllerServerOptions): Contro
         const input = validateFaultRequestInput(body);
         const truth = resolveScenarioGroundTruth(input);
 
-        if (truth.action === null) {
-          // Baseline S00: ensure any configured faults are cleared, record baseline ground truth
+        if (truth.actions.length === 0) {
           await clearAllConfiguredFaults(traceCtx);
           const label = await store.createLabel({
             run_id: runId,
@@ -517,56 +797,74 @@ export function createControllerServer(options: ControllerServerOptions): Contro
 
         const delayMs = Math.max(10, Math.trunc(input.duration_seconds * watchdogScaleMs));
         const expiresAt = new Date(Date.now() + delayMs).toISOString();
-        let targetService: TargetFaultService | undefined;
+        const appliedServices: TargetFaultService[] = [];
         let isTelemetryDrop = false;
         let burstTimer: ReturnType<typeof setTimeout> | undefined;
 
-        if (truth.action.kind === 'telemetry_drop') {
-          isTelemetryDrop = true;
-          const dropRate = truth.action.dropRate ?? 1.0;
-          telemetrySilence = {
-            active: true,
-            dropRate,
-            expiresAt,
-            runId
-          };
-          if (telemetryDropHandler) {
-            await telemetryDropHandler(true, {
-              drop_rate: dropRate,
-              duration_seconds: input.duration_seconds
-            });
-          }
-        } else {
-          targetService = truth.action.service!;
-          const targetBaseUrl = resolveServiceBaseUrl(targetService);
-          const targetResp = await httpJson(`${targetBaseUrl}/internal/fault`, {
-            method: 'POST',
-            body: truth.action.payload,
-            traceCtx
-          });
-          if (!targetResp.ok) {
-            throw new HttpError(
-              502,
-              'upstream_fault_error',
-              `Failed to apply fault on sim-${targetService}`
-            );
-          }
-
-          if (truth.action.burstMs !== undefined) {
-            const burstDelayMs = Math.max(
-              10,
-              Math.trunc((truth.action.burstMs / 1000) * watchdogScaleMs)
-            );
-            const svcForBurst = targetService;
-            burstTimer = setTimeout(() => {
-              void clearServiceFault(svcForBurst).catch(() => {
-                logger.error('Failed to clear transient burst on target service', undefined, {
-                  run_id: runId
+        try {
+          for (const action of truth.actions) {
+            if (action.kind === 'telemetry_drop') {
+              isTelemetryDrop = true;
+              const dropRate = action.dropRate ?? 1.0;
+              telemetrySilence = {
+                active: true,
+                dropRate,
+                expiresAt,
+                runId
+              };
+              if (telemetryDropHandler) {
+                await telemetryDropHandler(true, {
+                  drop_rate: dropRate,
+                  duration_seconds: input.duration_seconds
                 });
+              }
+            } else {
+              const targetService = action.service!;
+              const targetBaseUrl = resolveServiceBaseUrl(targetService);
+              const targetResp = await httpJson(`${targetBaseUrl}/internal/fault`, {
+                method: 'POST',
+                body: action.payload,
+                traceCtx,
+                peerService: `sim-${targetService}`,
+                spanRecorder
               });
-            }, burstDelayMs);
-            burstTimer.unref();
+              if (!targetResp.ok) {
+                throw new HttpError(
+                  502,
+                  'upstream_fault_error',
+                  `Failed to apply fault on sim-${targetService}`
+                );
+              }
+              appliedServices.push(targetService);
+
+              if (action.burstMs !== undefined) {
+                const burstDelayMs = Math.max(
+                  10,
+                  Math.trunc((action.burstMs / 1000) * watchdogScaleMs)
+                );
+                const svcForBurst = targetService;
+                burstTimer = setTimeout(() => {
+                  void clearServiceFault(svcForBurst).catch(() => {
+                    logger.error('Failed to clear transient burst on target service', undefined, {
+                      run_id: runId
+                    });
+                  });
+                }, burstDelayMs);
+                burstTimer.unref();
+              }
+            }
           }
+        } catch (err) {
+          if (appliedServices.length > 0) {
+            await clearServicesFaults(appliedServices, traceCtx).catch(() => {});
+          }
+          if (isTelemetryDrop) {
+            telemetrySilence = { active: false, dropRate: 0, expiresAt: null, runId: null };
+            if (telemetryDropHandler) {
+              await telemetryDropHandler(false);
+            }
+          }
+          throw err;
         }
 
         const startedAt = new Date().toISOString();
@@ -579,6 +877,7 @@ export function createControllerServer(options: ControllerServerOptions): Contro
           fault_params: {
             service: input.service,
             duration_seconds: input.duration_seconds,
+            ...(appliedServices.length > 1 ? { target_services: appliedServices } : {}),
             ...(isTelemetryDrop ? { telemetry_dropped: true } : {}),
             ...(input.parameters ?? {})
           },
@@ -589,7 +888,7 @@ export function createControllerServer(options: ControllerServerOptions): Contro
 
         const timer = setTimeout(() => {
           void deactivateFault(runId, { transitionToRecovering: true }).catch(() => {
-            logger.error('Watchdog failed to clear simulation policy', undefined, {
+            logger.error('Watchdog failed to clear controller policy', undefined, {
               run_id: runId
             });
           });
@@ -600,14 +899,14 @@ export function createControllerServer(options: ControllerServerOptions): Contro
           faultId: label.id,
           runId,
           labelId: label.id,
-          targetService,
+          targetServices: appliedServices,
           isTelemetryDrop,
           timer,
           burstTimer,
           expiresAt
         });
 
-        logger.info('Simulation policy activated', traceCtx, {
+        logger.info('Controller policy activated', traceCtx, {
           run_id: runId,
           state: 'FAULT_ACTIVE'
         });

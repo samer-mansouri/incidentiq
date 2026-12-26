@@ -584,7 +584,7 @@ describe('Investigations, Internal Context, Reviews, Follow-up & Reports API', (
         iss: 'ai-engine',
         aud: 'platform-api',
         role: 'internal_service',
-        scope: 'context:read chunks:search',
+        scope: 'investigations:context:read knowledge:search',
         ...overrides,
       },
       internalSecret,

@@ -1,0 +1,16 @@
+{
+  "name": "incidentiq-reference-app",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone zero-dependency Node 22 reference app emitting OTLP logs and traces",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start:ledger": "node src/ledger.mjs",
+    "start:storefront": "node src/storefront.mjs",
+    "workload": "node workload.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { QueryResult, QueryResultRow } from 'pg';
-import type { SimDb, SimDbClient } from './db.js';
+import { wrapSimDbWithSpans, type SimDb, type SimDbClient } from './db.js';
 
 export interface InMemorySimState {
   demoUsers: Array<{ id: string; email: string; display_name: string }>;
@@ -62,6 +62,13 @@ export function createInMemorySimDb(): SimDb & { state: InMemorySimState } {
 
     if (sql === 'SELECT 1') {
       return makeResult([{ ok: 1 } as unknown as R]);
+    }
+    if (sql === 'SELECT pg_sleep($1)') {
+      const seconds = Number(values[0] ?? 0);
+      if (Number.isFinite(seconds) && seconds > 0) {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(seconds * 1000, 10_000)));
+      }
+      return makeResult([{ pg_sleep: '' } as unknown as R]);
     }
     if (sql === 'BEGIN') {
       snapshot = structuredClone(state);
@@ -161,6 +168,12 @@ export function createInMemorySimDb(): SimDb & { state: InMemorySimState } {
     if (sql.startsWith('SELECT id, sku, name, price_cents, stock_qty FROM simulation.products WHERE id = $1')) {
       const [id] = values as [string];
       const rows = state.products.filter((p) => p.id === id);
+      return makeResult(rows as unknown as R[]);
+    }
+
+    if (sql.startsWith('SELECT id FROM simulation.products WHERE id = $1')) {
+      const [id] = values as [string];
+      const rows = state.products.filter((p) => p.id === id).map((p) => ({ id: p.id }));
       return makeResult(rows as unknown as R[]);
     }
 
@@ -300,10 +313,7 @@ export function createInMemorySimDb(): SimDb & { state: InMemorySimState } {
     throw new Error(`Unsupported in-memory query: ${sql}`);
   };
 
-  return {
-    get state() {
-      return state;
-    },
+  const baseDb: SimDb = {
     query: runQuery,
     async connect(): Promise<SimDbClient> {
       return {
@@ -316,5 +326,14 @@ export function createInMemorySimDb(): SimDb & { state: InMemorySimState } {
     async end() {
       // no-op
     }
+  };
+  const wrapped = wrapSimDbWithSpans(baseDb);
+  return {
+    get state() {
+      return state;
+    },
+    query: wrapped.query.bind(wrapped),
+    connect: wrapped.connect.bind(wrapped),
+    end: wrapped.end.bind(wrapped)
   };
 }

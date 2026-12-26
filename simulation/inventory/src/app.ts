@@ -7,7 +7,8 @@ import {
   sendJson,
   withTransaction,
   type Logger,
-  type SimDb
+  type SimDb,
+  type SpanRecorder
 } from '@incidentiq/sim-shared';
 
 export interface ProductRow {
@@ -32,7 +33,14 @@ interface ReserveItemInput {
   quantity: number;
 }
 
-export type InventoryFaultMode = 'none' | 'latency' | 'db_error' | 'pool_contention';
+export type InventoryFaultMode =
+  | 'none'
+  | 'latency'
+  | 'db_error'
+  | 'pool_contention'
+  | 'slow_query'
+  | 'deadlock'
+  | 'lock_wait';
 
 export interface InventoryFaultState {
   mode: InventoryFaultMode;
@@ -41,6 +49,8 @@ export interface InventoryFaultState {
   maxConcurrent: number;
   acquireTimeoutMs: number;
   holdMs: number;
+  queryDelaySeconds: number;
+  lockHoldMs: number;
   expiresAtMs: number | null;
 }
 
@@ -51,6 +61,8 @@ const DEFAULT_FAULT_STATE: InventoryFaultState = {
   maxConcurrent: 1,
   acquireTimeoutMs: 150,
   holdMs: 200,
+  queryDelaySeconds: 2,
+  lockHoldMs: 1500,
   expiresAtMs: null
 };
 
@@ -63,8 +75,24 @@ function clampInt(val: unknown, fallback: number, min: number, max: number): num
   return Math.min(Math.max(Math.trunc(val), min), max);
 }
 
-export function createInventoryServer(options: { db: SimDb; logger: Logger }): http.Server {
-  const { db, logger } = options;
+function clampFloat(val: unknown, fallback: number, min: number, max: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.min(Math.max(val, min), max);
+}
+
+function getPgErrorCode(err: unknown): string | undefined {
+  if (err && typeof err === 'object' && 'code' in err && typeof err.code === 'string') {
+    return err.code;
+  }
+  return undefined;
+}
+
+export function createInventoryServer(options: {
+  db: SimDb;
+  logger: Logger;
+  spanRecorder?: SpanRecorder;
+}): http.Server {
+  const { db, logger, spanRecorder } = options;
 
   let faultState: InventoryFaultState = { ...DEFAULT_FAULT_STATE };
   let inFlightPoolCount = 0;
@@ -90,8 +118,59 @@ export function createInventoryServer(options: { db: SimDb; logger: Logger }): h
       max_concurrent: state.maxConcurrent,
       acquire_timeout_ms: state.acquireTimeoutMs,
       hold_ms: state.holdMs,
+      query_delay_seconds: state.queryDelaySeconds,
+      lock_hold_ms: state.lockHoldMs,
       expires_at: state.expiresAtMs ? new Date(state.expiresAtMs).toISOString() : null
     };
+  }
+
+  async function triggerOppositeOrderDeadlock(
+    productA: string,
+    productB: string
+  ): Promise<void> {
+    let lockedCount = 0;
+    let releaseBarrier!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+    const barrierTimeout = setTimeout(() => releaseBarrier(), 500);
+    barrierTimeout.unref();
+
+    const waitAtBarrier = async () => {
+      lockedCount += 1;
+      if (lockedCount >= 2) {
+        releaseBarrier();
+      }
+      await barrier;
+    };
+
+    const runTx = (firstId: string, secondId: string) =>
+      withTransaction(db, async (client) => {
+        await client.query(
+          'SELECT id FROM simulation.products WHERE id = $1 FOR UPDATE',
+          [firstId]
+        );
+        await waitAtBarrier();
+        await client.query(
+          'SELECT id FROM simulation.products WHERE id = $1 FOR UPDATE',
+          [secondId]
+        );
+      });
+
+    try {
+      const results = await Promise.allSettled([
+        runTx(productA, productB),
+        runTx(productB, productA)
+      ]);
+      for (const r of results) {
+        if (r.status === 'rejected') {
+          throw r.reason;
+        }
+      }
+    } finally {
+      clearTimeout(barrierTimeout);
+      releaseBarrier();
+    }
   }
 
   async function withDbFaultGuard<T>(
@@ -100,19 +179,42 @@ export function createInventoryServer(options: { db: SimDb; logger: Logger }): h
   ): Promise<T> {
     const active = getActiveFault();
     if (active.mode === 'db_error') {
-      logger.warn('Inventory database query failed', traceCtx, {
+      logger.warn('Inventory database connection refused', traceCtx, {
         status_code: active.statusCode,
+        dependency: 'database',
+        dependency_status: 'unavailable',
         error_code: 'db_connection_unavailable'
       });
       throw new HttpError(
         active.statusCode,
         'db_connection_unavailable',
-        'Simulated database connectivity failure'
+        'Database connection refused'
       );
     }
 
     if (active.mode !== 'pool_contention') {
-      return fn();
+      try {
+        return await fn();
+      } catch (err) {
+        const code = getPgErrorCode(err);
+        if (code === '40P01') {
+          logger.error('Inventory database deadlock detected', traceCtx, {
+            dependency: 'database',
+            dependency_status: 'degraded',
+            error_code: '40P01'
+          });
+          throw new HttpError(409, 'deadlock_detected', 'Database transaction deadlock detected');
+        }
+        if (code === '55P03') {
+          logger.warn('Inventory database lock wait timeout', traceCtx, {
+            dependency: 'database',
+            dependency_status: 'degraded',
+            error_code: '55P03'
+          });
+          throw new HttpError(503, 'lock_wait_timeout', 'Database lock wait timeout');
+        }
+        throw err;
+      }
     }
 
     if (inFlightPoolCount >= active.maxConcurrent) {
@@ -131,15 +233,18 @@ export function createInventoryServer(options: { db: SimDb; logger: Logger }): h
       });
 
       if (!acquired) {
-        logger.warn('Simulated bounded connection pool acquire timeout', traceCtx, {
+        logger.warn('Database connection pool exhausted: acquire timeout', traceCtx, {
           status_code: active.statusCode,
+          dependency: 'database',
+          dependency_status: 'degraded',
+          error_code: 'pool_acquire_timeout',
           max_concurrent: active.maxConcurrent,
           acquire_timeout_ms: active.acquireTimeoutMs
         });
         throw new HttpError(
           active.statusCode,
           'pool_acquire_timeout',
-          'Simulated bounded connection pool contention: acquire timeout'
+          'Database connection pool exhausted: acquire timeout'
         );
       }
     } else {
@@ -164,6 +269,7 @@ export function createInventoryServer(options: { db: SimDb; logger: Logger }): h
   return createServiceServer({
     serviceName: 'sim-inventory',
     logger,
+    spanRecorder,
     readinessCheck: () => checkDbReady(db),
     handler: async ({ req, res, url, traceCtx }) => {
       if (req.method === 'GET' && url.pathname === '/internal/fault') {
@@ -179,6 +285,8 @@ export function createInventoryServer(options: { db: SimDb; logger: Logger }): h
           max_concurrent?: unknown;
           acquire_timeout_ms?: unknown;
           hold_ms?: unknown;
+          query_delay_seconds?: unknown;
+          lock_hold_ms?: unknown;
           duration_seconds?: unknown;
         }>(req);
 
@@ -187,12 +295,15 @@ export function createInventoryServer(options: { db: SimDb; logger: Logger }): h
           rawMode !== 'none' &&
           rawMode !== 'latency' &&
           rawMode !== 'db_error' &&
-          rawMode !== 'pool_contention'
+          rawMode !== 'pool_contention' &&
+          rawMode !== 'slow_query' &&
+          rawMode !== 'deadlock' &&
+          rawMode !== 'lock_wait'
         ) {
           throw new HttpError(
             400,
             'invalid_request',
-            'mode must be none, latency, db_error, or pool_contention'
+            'mode must be none, latency, db_error, pool_contention, slow_query, deadlock, or lock_wait'
           );
         }
 
@@ -202,6 +313,16 @@ export function createInventoryServer(options: { db: SimDb; logger: Logger }): h
         const maxConcurrent = clampInt(body.max_concurrent, 1, 1, 20);
         const acquireTimeoutMs = clampInt(body.acquire_timeout_ms, 150, 10, 5000);
         const holdMs = clampInt(body.hold_ms, 200, 0, 5000);
+        const queryDelaySeconds =
+          typeof body.query_delay_seconds === 'number'
+            ? clampFloat(body.query_delay_seconds, 2, 0.05, 5)
+            : clampFloat(
+                typeof body.latency_ms === 'number' ? body.latency_ms / 1000 : undefined,
+                2,
+                0.05,
+                5
+              );
+        const lockHoldMs = clampInt(body.lock_hold_ms, 1500, 50, 4500);
 
         faultState =
           rawMode === 'none'
@@ -213,10 +334,12 @@ export function createInventoryServer(options: { db: SimDb; logger: Logger }): h
                 maxConcurrent,
                 acquireTimeoutMs,
                 holdMs,
+                queryDelaySeconds,
+                lockHoldMs,
                 expiresAtMs: Date.now() + durationSeconds * 1000
               };
 
-        logger.info('Inventory simulation policy updated', traceCtx, {
+        logger.info('Inventory service configuration updated', traceCtx, {
           active: faultState.mode !== 'none'
         });
 
@@ -226,17 +349,28 @@ export function createInventoryServer(options: { db: SimDb; logger: Logger }): h
 
       if (req.method === 'DELETE' && url.pathname === '/internal/fault') {
         faultState = { ...DEFAULT_FAULT_STATE };
-        logger.info('Inventory simulation policy cleared', traceCtx, { active: false });
+        logger.info('Inventory service configuration reset', traceCtx, { active: false });
         sendJson(res, 200, { active: false, mode: 'none' }, traceCtx);
         return;
       }
 
       if (req.method === 'GET' && url.pathname === '/products') {
-        const result = await withDbFaultGuard(traceCtx, () =>
-          db.query<ProductRow>(
+        const activeFault = getActiveFault();
+        const result = await withDbFaultGuard(traceCtx, async () => {
+          if (activeFault.mode === 'slow_query') {
+            const started = Date.now();
+            await withTransaction(db, async (client) => {
+              await client.query('SELECT pg_sleep($1)', [activeFault.queryDelaySeconds]);
+            });
+            logger.warn('Slow inventory database query', traceCtx, {
+              duration_ms: Date.now() - started,
+              db_operation: 'SELECT'
+            });
+          }
+          return db.query<ProductRow>(
             'SELECT id, sku, name, price_cents, stock_qty, updated_at FROM simulation.products ORDER BY sku ASC'
-          )
-        );
+          );
+        });
         sendJson(res, 200, { products: result.rows }, traceCtx);
         return;
       }
@@ -257,7 +391,11 @@ export function createInventoryServer(options: { db: SimDb; logger: Logger }): h
             !Number.isInteger((item as ReserveItemInput).quantity) ||
             (item as ReserveItemInput).quantity <= 0
           ) {
-            throw new HttpError(400, 'invalid_request', 'Each item needs product_id and positive integer quantity');
+            throw new HttpError(
+              400,
+              'invalid_request',
+              'Each item needs product_id and positive integer quantity'
+            );
           }
           return item as ReserveItemInput;
         });
@@ -269,8 +407,30 @@ export function createInventoryServer(options: { db: SimDb; logger: Logger }): h
 
         const orderRef = body.order_ref.trim();
         const orderedItems = [...items].sort((a, b) => a.product_id.localeCompare(b.product_id));
-        const reservations = await withDbFaultGuard(traceCtx, () =>
-          withTransaction(db, async (client) => {
+        const reservations = await withDbFaultGuard(traceCtx, async () => {
+          if (activeFault.mode === 'deadlock') {
+            const productsRes = await db.query<ProductRow>(
+              'SELECT id, sku, name, price_cents, stock_qty, updated_at FROM simulation.products ORDER BY sku ASC'
+            );
+            const idA = orderedItems[0]?.product_id ?? productsRes.rows[0]?.id;
+            const idB =
+              orderedItems[1]?.product_id ??
+              productsRes.rows.find((p) => p.id !== idA)?.id;
+            if (idA && idB && idA !== idB) {
+              await triggerOppositeOrderDeadlock(idA, idB);
+            }
+          }
+
+          return withTransaction(db, async (client) => {
+            if (activeFault.mode === 'slow_query') {
+              const started = Date.now();
+              await client.query('SELECT pg_sleep($1)', [activeFault.queryDelaySeconds]);
+              logger.warn('Slow inventory database query', traceCtx, {
+                duration_ms: Date.now() - started,
+                db_operation: 'SELECT'
+              });
+            }
+
             const created: ReservationRow[] = [];
             for (const item of orderedItems) {
               const prodRes = await client.query<ProductRow>(
@@ -281,6 +441,16 @@ export function createInventoryServer(options: { db: SimDb; logger: Logger }): h
               if (!product) {
                 throw new HttpError(404, 'product_not_found', `Product ${item.product_id} not found`);
               }
+
+              if (activeFault.mode === 'lock_wait') {
+                const holdSec = activeFault.lockHoldMs / 1000;
+                logger.warn('Holding inventory row lock during reservation', traceCtx, {
+                  product_id: product.id,
+                  lock_hold_ms: activeFault.lockHoldMs
+                });
+                await client.query('SELECT pg_sleep($1)', [holdSec]);
+              }
+
               if (product.stock_qty < item.quantity) {
                 throw new HttpError(
                   409,
@@ -305,8 +475,8 @@ export function createInventoryServer(options: { db: SimDb; logger: Logger }): h
               }
             }
             return created;
-          })
-        );
+          });
+        });
 
         logger.info('Inventory reserved', traceCtx, {
           order_ref: orderRef,

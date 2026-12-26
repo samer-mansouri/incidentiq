@@ -145,4 +145,116 @@ describe('sim-inventory HTTP service', () => {
     const afterClear = await httpJson<{ active: boolean }>(`${baseUrl}/internal/fault`);
     assert.equal(afterClear.data.active, false);
   });
+
+  it('supports S06 slow_query (pg_sleep) and S07 deadlock (40P01) and lock_wait', async () => {
+    const target = DEMO_PRODUCTS[0]!;
+
+    // S06: slow_query via pg_sleep
+    const slowOn = await httpJson<{ mode: string }>(`${baseUrl}/internal/fault`, {
+      method: 'POST',
+      body: { mode: 'slow_query', query_delay_seconds: 0.08, duration_seconds: 30 }
+    });
+    assert.equal(slowOn.status, 200);
+    assert.equal(slowOn.data.mode, 'slow_query');
+
+    const t0 = Date.now();
+    const productsResp = await httpJson(`${baseUrl}/products`);
+    assert.equal(productsResp.status, 200);
+    assert.ok(Date.now() - t0 >= 70);
+
+    await httpJson(`${baseUrl}/internal/fault`, { method: 'DELETE' });
+
+    // lock_wait holds row lock with pg_sleep
+    const lockOn = await httpJson<{ mode: string }>(`${baseUrl}/internal/fault`, {
+      method: 'POST',
+      body: { mode: 'lock_wait', lock_hold_ms: 80, duration_seconds: 30 }
+    });
+    assert.equal(lockOn.status, 200);
+    const t1 = Date.now();
+    const lockedReserve = await httpJson(`${baseUrl}/inventory/reserve`, {
+      method: 'POST',
+      body: { order_ref: 'ord-inv-lock', items: [{ product_id: target.id, quantity: 1 }] }
+    });
+    assert.equal(lockedReserve.status, 201);
+    assert.ok(Date.now() - t1 >= 70);
+    await httpJson(`${baseUrl}/internal/fault`, { method: 'DELETE' });
+
+    // S07: deadlock with two concurrent transactions locking in opposite order -> 40P01
+    const baseDb = createInMemorySimDb();
+    await seedSimulationData(baseDb);
+    const lockedByClient = new Map<string, number>();
+    let clientSeq = 0;
+    const lockOrders: string[][] = [];
+    const deadlockDb = {
+      query: baseDb.query.bind(baseDb),
+      async connect() {
+        const cid = ++clientSeq;
+        const held: string[] = [];
+        const baseClient = await baseDb.connect();
+        return {
+          async query(text: string, values?: unknown[]) {
+            if (text.includes('FOR UPDATE') && values?.[0] && typeof values[0] === 'string') {
+              const rowId = values[0];
+              held.push(rowId);
+              const owner = lockedByClient.get(rowId);
+              if (owner !== undefined && owner !== cid) {
+                const err = Object.assign(new Error('deadlock detected'), { code: '40P01' });
+                throw err;
+              }
+              lockedByClient.set(rowId, cid);
+            }
+            return baseClient.query(text, values);
+          },
+          release() {
+            if (held.length > 0) lockOrders.push([...held]);
+            for (const rowId of held) {
+              if (lockedByClient.get(rowId) === cid) lockedByClient.delete(rowId);
+            }
+            baseClient.release();
+          }
+        };
+      },
+      end: baseDb.end.bind(baseDb)
+    };
+
+    const deadlockLogs: string[] = [];
+    const dlServer = createInventoryServer({
+      db: deadlockDb as never,
+      logger: createLogger('sim-inventory', {
+        stream: {
+          write: (chunk: string) => {
+            deadlockLogs.push(chunk);
+            return true;
+          }
+        }
+      })
+    });
+    await new Promise<void>((resolve) => dlServer.listen(0, '127.0.0.1', resolve));
+    const dlUrl = `http://127.0.0.1:${(dlServer.address() as AddressInfo).port}`;
+
+    try {
+      await httpJson(`${dlUrl}/internal/fault`, {
+        method: 'POST',
+        body: { mode: 'deadlock', duration_seconds: 30 }
+      });
+      const res = await httpJson<{ error: string }>(`${dlUrl}/inventory/reserve`, {
+        method: 'POST',
+        body: {
+          order_ref: 'ord-inv-dl',
+          items: [
+            { product_id: DEMO_PRODUCTS[0]!.id, quantity: 1 },
+            { product_id: DEMO_PRODUCTS[1]!.id, quantity: 1 }
+          ]
+        }
+      });
+      assert.equal(res.status, 409);
+      assert.equal(res.data.error, 'deadlock_detected');
+      assert.equal(lockOrders.length, 2);
+      assert.notEqual(lockOrders[0]![0], lockOrders[1]![0]);
+      assert.ok(deadlockLogs.join('\n').includes('40P01'));
+      assert.ok(!/simulated/i.test(deadlockLogs.join('\n')));
+    } finally {
+      await new Promise<void>((resolve) => dlServer.close(() => resolve()));
+    }
+  });
 });

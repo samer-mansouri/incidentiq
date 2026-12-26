@@ -98,6 +98,9 @@ jobs:
       - name: Run telemetry adapter tests
         run: pnpm --filter @incidentiq/telemetry-adapter test
 
+      - name: Run infrastructure collector tests
+        run: pnpm --filter @incidentiq/infra-collector test
+
       - name: Run simulator and controller tests
         run: pnpm --filter "./simulation/*" test
 
@@ -153,10 +156,11 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
 
-      - name: Run API queries against PostgreSQL
+      - name: Run API and detection queries against PostgreSQL
         run: |
-          pnpm install --frozen-lockfile --filter @incidentiq/api...
+          pnpm install --frozen-lockfile --filter @incidentiq/api... --filter @incidentiq/worker...
           pnpm --filter @incidentiq/api test:database
+          pnpm --filter @incidentiq/worker test:database
 
       - name: Tear down stores
         if: always()
@@ -194,7 +198,7 @@ jobs:
         if: failure()
         run: |
           docker compose -p incidentiq -f compose.yaml ps
-          docker compose -p incidentiq -f compose.yaml logs --tail 30 sim-inventory sim-order sim-controller
+          docker compose -p incidentiq -f compose.yaml logs --tail 60 sim-gateway sim-inventory sim-order sim-payment sim-controller postgres
 
       - name: Tear down Compose stack
         if: always()

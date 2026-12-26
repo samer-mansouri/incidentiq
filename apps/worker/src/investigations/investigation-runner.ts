@@ -12,6 +12,8 @@ export interface RetryExecuteOptions {
   deadlineMs: number;
   maxRetries?: number;
   baseDelayMs?: number;
+  /** Whether a request whose outcome is unknown may be sent again. Defaults to true. */
+  retryLostAnswers?: boolean;
   isCancelled?: () => Promise<boolean>;
 }
 
@@ -75,7 +77,9 @@ export async function executeAiEngineWithRetry(
         throw err;
       }
       lastError = err;
-      if (attempt === maxRetries) {
+      const refused = err instanceof Error && err.message.startsWith('AI Engine returned HTTP');
+      const neverSent = (err as { cause?: { code?: string } })?.cause?.code === 'ECONNREFUSED';
+      if (attempt === maxRetries || (opts.retryLostAnswers === false && !refused && !neverSent)) {
         throw err;
       }
     } finally {
