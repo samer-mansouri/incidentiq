@@ -6,10 +6,10 @@ set -euo pipefail
 
 COLLECTOR_URL="${COLLECTOR_URL:-http://127.0.0.1:4330}"
 
-docker exec incidentiq-lab-linux touch /tmp/trigger-failure
+docker exec "${LAB_CONTAINER_PREFIX:-incidentiq}-lab-linux" touch /tmp/trigger-failure
 sleep 4
 
-LOG_TAIL="$(docker exec incidentiq-lab-linux tail -n 10 /var/log/incidentiq-linux/journal.jsonl)"
+LOG_TAIL="$(docker exec "${LAB_CONTAINER_PREFIX:-incidentiq}-lab-linux" tail -n 10 /var/log/incidentiq-linux/journal.jsonl)"
 printf '%s\n' "$LOG_TAIL"
 
 if [ -n "${COLLECTOR_INBOUND_TOKEN:-}" ]; then

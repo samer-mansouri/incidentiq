@@ -87,7 +87,7 @@ Configured container limits total `1344m` (under 1.4 GB). `otel-collector` keeps
    export COLLECTOR_INBOUND_TOKEN="<generated-bearer-token>"
    export SOURCE_KEYS='{"docker":"<key>","kubernetes":"<key>","helm":"<key>","argocd":"<key>","terraform":"<key>","ansible":"<key>","nginx":"<key>","linux":"<key>","deployment":"<key>"}'
    ```
-   Optional: to tail `lab-nginx` logs directly from the shared volume, set `NGINX_LOG_FILES=/var/log/nginx/access.log,/var/log/nginx/error.log`.
+   Optional: to tail `lab-nginx` logs directly from the shared volume, set `NGINX_LOG_FILES=/var/log/nginx/lab-access.log,/var/log/nginx/lab-error.log`.
 4. Ensure `examples/reference-app` is present in the repository root before building `Dockerfile.reference-app` for `k8s`/`helm` profiles.
 5. For Argo CD, inspect and pin the manifest SHA-256 once before installing:
    ```bash

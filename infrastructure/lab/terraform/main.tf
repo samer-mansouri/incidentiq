@@ -15,6 +15,11 @@ resource "docker_network" "lab" {
   name   = var.lab_network_name
   driver = "bridge"
 
+  # A fixed range, because a host with many networks has no free default range left.
+  ipam_config {
+    subnet = var.lab_subnet
+  }
+
   labels {
     label = "incidentiq.lab"
     value = "true"

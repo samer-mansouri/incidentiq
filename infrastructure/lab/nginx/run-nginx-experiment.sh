@@ -15,10 +15,10 @@ for _ in 1 2 3; do
 done
 
 echo "Recent lab nginx logs:"
-docker exec incidentiq-lab-nginx sh -ec 'tail -n 10 /var/log/nginx/access.log; echo "---"; tail -n 10 /var/log/nginx/error.log'
+docker exec "${LAB_CONTAINER_PREFIX:-incidentiq}-lab-nginx" sh -ec 'tail -n 10 /var/log/nginx/lab-access.log; echo "---"; tail -n 10 /var/log/nginx/lab-error.log'
 
 if [ -n "${COLLECTOR_INBOUND_TOKEN:-}" ]; then
-  docker exec incidentiq-lab-nginx sh -ec 'cat /var/log/nginx/access.log; cat /var/log/nginx/error.log' \
+  docker exec "${LAB_CONTAINER_PREFIX:-incidentiq}-lab-nginx" sh -ec 'cat /var/log/nginx/lab-access.log; cat /var/log/nginx/lab-error.log' \
     | tail -n 50 \
     | curl -fsS -X POST "${COLLECTOR_URL%/}/v1/nginx" \
       -H "Authorization: Bearer ${COLLECTOR_INBOUND_TOKEN}" \
