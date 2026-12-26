@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiClient, DEFAULT_SIMULATOR_URL, clearStoredTokens, getSimulatorBaseUrl } from "@/lib/api-client";
+import { ApiClient, clearStoredTokens, setStoredTokens } from "@/lib/api-client";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -11,11 +11,6 @@ function jsonResponse(body: unknown, status = 200): Response {
 describe("ApiClient extended operations endpoints", () => {
   beforeEach(() => {
     clearStoredTokens();
-    delete process.env.NEXT_PUBLIC_SIMULATOR_URL;
-  });
-
-  it("uses http://127.0.0.1:4200 as the default simulator base URL", () => {
-    expect(getSimulatorBaseUrl()).toBe(DEFAULT_SIMULATOR_URL);
   });
 
   it("creates manual incident with Idempotency-Key and transitions state", async () => {
@@ -28,7 +23,13 @@ describe("ApiClient extended operations endpoints", () => {
 
     const created = await client.createIncident(
       "proj-1",
-      { title: "Payment 503", severity: "critical", affected_services: ["payment"], origin: "manual" },
+      {
+        title: "Payment 503",
+        severity: "critical",
+        affected_services: ["payment"],
+        origin: "manual",
+        fingerprint: "manual:payment-503",
+      },
       "idem-123"
     );
     expect(created.id).toBe("inc-1");
@@ -78,7 +79,6 @@ describe("ApiClient extended operations endpoints", () => {
 
     const client = new ApiClient({
       baseUrl: "http://127.0.0.1:4000/api/v1",
-      simulatorBaseUrl: "http://127.0.0.1:4200",
       fetchImpl: fetchMock,
     });
 
@@ -94,15 +94,54 @@ describe("ApiClient extended operations endpoints", () => {
     const evals = await client.listEvaluations();
     expect(evals).toEqual([]);
 
-    const simRun = await client.createDemoRun({ demo_project_id: "proj-1", seed: 42 });
+    const simRun = await client.createDemoRun("proj-1", {
+      seed: 42,
+      workload_config: {
+        target_rps: 5,
+        duration_seconds: 60,
+        warmup_seconds: 0,
+        mix: { browse: 0.55, auth: 0.15, checkout: 0.25, order_lookup: 0.05 },
+      },
+    });
     expect(simRun.id).toBe("sim-1");
-    expect(fetchMock.mock.calls[4]?.[0]).toBe("http://127.0.0.1:4200/demo/runs");
+    expect(fetchMock.mock.calls[4]?.[0]).toBe("http://127.0.0.1:4000/api/v1/projects/proj-1/simulation/runs");
 
-    const fault = await client.injectDemoFault("sim-1", {
+    const fault = await client.injectDemoFault("proj-1", "sim-1", {
       scenario_id: "S01",
       service: "payment",
       duration_seconds: 60,
     });
     expect(fault.active).toBe(true);
+    expect(fetchMock.mock.calls[5]?.[0]).toBe(
+      "http://127.0.0.1:4000/api/v1/projects/proj-1/simulation/runs/sim-1/faults"
+    );
+  });
+
+  it("passes list filters and sorting through to the incident endpoint", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ items: [], next_cursor: null, has_more: false }));
+    const client = new ApiClient({ baseUrl: "http://127.0.0.1:4000/api/v1", fetchImpl: fetchMock });
+    await client.listProjectIncidents("proj-1", { state: "active", sort: "severity", order: "asc", service: "payment" });
+    const url = new URL(String(fetchMock.mock.calls[0]?.[0]));
+    expect(Object.fromEntries(url.searchParams)).toEqual({ state: "active", sort: "severity", order: "asc", service: "payment" });
+  });
+
+  it("sends the refresh token on sign-out so the session is revoked", async () => {
+    setStoredTokens({ access_token: "access", refresh_token: "refresh-1" });
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const client = new ApiClient({ baseUrl: "http://127.0.0.1:4000/api/v1", fetchImpl: fetchMock });
+    await client.logout();
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ refresh_token: "refresh-1" });
+  });
+
+  it("asks follow-up questions on the documented route and returns plain citation ids", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ answer: "At 00:00Z.", citations: [{ local_id: "E1" }, { local_id: "E2" }] }));
+    const client = new ApiClient({ baseUrl: "http://127.0.0.1:4000/api/v1", fetchImpl: fetchMock });
+    const answer = await client.askIncidentQuestion("inc-1", "When?");
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/incidents\/inc-1\/follow-up$/);
+    expect(answer.citations).toEqual(["E1", "E2"]);
   });
 });

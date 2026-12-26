@@ -22,7 +22,7 @@ let mockAuthValue = {
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/incidents",
-  useRouter: () => ({ replace: replaceMock }),
+  useRouter: () => ({ replace: replaceMock, push: vi.fn() }),
 }));
 
 vi.mock("@/lib/auth-context", () => ({
@@ -86,6 +86,7 @@ describe("AppShell auth guard", () => {
     await user.selectOptions(screen.getByLabelText("Active project"), "proj-2");
     expect(setSelectedProjectIdMock).toHaveBeenCalledWith("proj-2");
 
+    await user.click(screen.getByRole("button", { name: "Account menu" }));
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     await waitFor(() => {
       expect(logoutMock).toHaveBeenCalledTimes(1);

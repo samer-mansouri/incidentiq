@@ -4,10 +4,132 @@
 
 :root {
   color-scheme: light;
+
+  /* Surfaces, back to front */
+  --canvas: 244 245 243;
+  --sunken: 236 238 235;
+  --surface: 255 255 255;
+  --raised: 255 255 255;
+  --line: 221 224 220;
+  --line-strong: 188 194 188;
+  --shadow: 20 28 26;
+
+  /* Text: primary, secondary, tertiary. All pass 4.5:1 on sunken. */
+  --ink: 22 26 25;
+  --ink-2: 70 80 77;
+  --ink-3: 91 101 98;
+
+  --accent: 11 98 107;
+  --accent-fg: 255 255 255;
+  --accent-soft: 222 238 239;
+
+  /* State. Always paired with a label or glyph. */
+  --critical: 173 32 25;
+  --critical-soft: 251 232 230;
+  --serious: 158 62 0;
+  --serious-soft: 252 235 222;
+  --warning: 120 78 0;
+  --warning-soft: 250 239 206;
+  --ok: 23 98 47;
+  --ok-soft: 225 241 229;
+  --info: 27 88 163;
+  --info-soft: 228 237 250;
+
+  /* Chart marks: fixed order, never cycled */
+  --chart-1: #257de0;
+  --chart-2: #f47230;
+  --chart-3: #00b894;
+  --chart-4: #f2a600;
+  --chart-critical: #dc3c3d;
+  --chart-serious: #f18a59;
+  --chart-warning: #fbb315;
+  --chart-good: #0aac23;
+  --chart-neutral: #a9b1ad;
 }
 
-body {
-  background-color: #f8fafc;
-  color: #0f172a;
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --canvas: 13 16 17;
+  --sunken: 9 11 12;
+  --surface: 19 23 24;
+  --raised: 28 33 34;
+  --line: 38 44 46;
+  --line-strong: 64 73 76;
+  --shadow: 0 0 0;
+
+  --ink: 229 233 231;
+  --ink-2: 171 180 177;
+  --ink-3: 139 149 146;
+
+  --accent: 92 190 198;
+  --accent-fg: 5 24 27;
+  --accent-soft: 19 44 47;
+
+  --critical: 245 146 138;
+  --critical-soft: 58 27 26;
+  --serious: 242 164 118;
+  --serious-soft: 54 33 17;
+  --warning: 229 183 74;
+  --warning-soft: 48 38 12;
+  --ok: 115 198 137;
+  --ok-soft: 20 45 28;
+  --info: 145 185 242;
+  --info-soft: 22 38 61;
+
+  --chart-1: #338ced;
+  --chart-2: #e76624;
+  --chart-3: #00a888;
+  --chart-4: #d28e05;
+  --chart-neutral: #5c6663;
+}
+
+@layer base {
+  body {
+    @apply bg-canvas font-sans text-base text-ink antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid rgb(var(--accent));
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: rgb(var(--accent) / 0.25);
+  }
+
+  summary {
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  .eyebrow {
+    @apply text-2xs font-medium text-ink-3;
+  }
+
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Unconfirmed model output is always outlined with a dashed rule. */
+  .inferred {
+    @apply rounded-md border border-dashed border-line-strong;
+  }
+
+  .thin-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--line-strong)) transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

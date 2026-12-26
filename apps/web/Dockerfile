@@ -12,8 +12,6 @@ FROM base AS builder
 WORKDIR /app/apps/web
 ARG NEXT_PUBLIC_API_URL=http://127.0.0.1:4000/api/v1
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
-ARG NEXT_PUBLIC_SIMULATOR_URL=http://127.0.0.1:4200
-ENV NEXT_PUBLIC_SIMULATOR_URL=${NEXT_PUBLIC_SIMULATOR_URL}
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/apps/web/node_modules ./node_modules
 COPY tsconfig.base.json /app/tsconfig.base.json

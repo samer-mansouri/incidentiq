@@ -1,573 +1,324 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, GitBranch, RefreshCw, Search, X } from "lucide-react";
-import { ApiClientError, apiClient } from "@/lib/api-client";
+import React, { Suspense, useMemo, useState } from "react";
+import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
-import type {
-  ProjectService,
-  TelemetryEvent,
-  TelemetrySeverity,
-  TraceCorrelationResult,
-} from "@/types/api";
+import { formatDateTime, formatNumber } from "@/lib/format";
+import { useQueryState } from "@/lib/query";
+import { buildTopology } from "@/lib/trace";
+import { type ResourceError, toResourceError, useResource } from "@/lib/use-resource";
+import type { CursorPage, LogSearchParams, TelemetryEvent } from "@/types/api";
 import { AppShell } from "@/components/AppShell";
+import { TimeChart } from "@/components/charts/TimeChart";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
-import { LoadingState } from "@/components/LoadingState";
+import { LogTable } from "@/components/telemetry/LogTable";
+import { ServiceGraph } from "@/components/telemetry/ServiceGraph";
+import { TraceDrawer } from "@/components/telemetry/TraceDrawer";
+import { Button } from "@/components/ui/Button";
+import { SearchField, SelectField } from "@/components/ui/Field";
+import { Notice, Panel } from "@/components/ui/Panel";
+import { SkeletonRows } from "@/components/ui/Skeleton";
+import { Table, Td, Th } from "@/components/ui/Table";
+import { TabPanel, Tabs } from "@/components/ui/Tabs";
+import { Time } from "@/components/ui/Time";
 
-const SEVERITIES: TelemetrySeverity[] = ["FATAL", "ERROR", "WARN", "INFO", "DEBUG", "TRACE"];
+const PAGE_SIZE = 100;
+const MAP_PAGES = 5;
 
-function severityClasses(severity: string): string {
-  switch (severity.toUpperCase()) {
-    case "FATAL":
-    case "ERROR":
-      return "border-red-300 bg-red-50 text-red-900";
-    case "WARN":
-      return "border-amber-300 bg-amber-50 text-amber-900";
-    case "INFO":
-      return "border-blue-300 bg-blue-50 text-blue-900";
-    default:
-      return "border-slate-300 bg-slate-100 text-slate-800";
-  }
+const WINDOWS: Record<string, { label: string; minutes: number }> = {
+  "15m": { label: "Last 15 minutes", minutes: 15 },
+  "1h": { label: "Last hour", minutes: 60 },
+  "24h": { label: "Last 24 hours", minutes: 1440 },
+  "7d": { label: "Last 7 days", minutes: 10_080 },
+};
+const WINDOW_OPTIONS = [{ value: "", label: "Any time" }, ...Object.entries(WINDOWS).map(([value, { label }]) => ({ value, label }))];
+
+const LEVEL_OPTIONS = [
+  { value: "", label: "All levels" },
+  { value: "WARN,ERROR,FATAL", label: "Warnings and errors" },
+  { value: "ERROR,FATAL", label: "Errors only" },
+  { value: "WARN", label: "Warnings" },
+  { value: "INFO", label: "Info" },
+  { value: "DEBUG,TRACE", label: "Debug and trace" },
+];
+
+type View = "logs" | "map";
+const TABS: Array<{ id: View; label: string }> = [
+  { id: "logs", label: "Logs" },
+  { id: "map", label: "Service map" },
+];
+
+const windowStart = (window_: string) => (WINDOWS[window_] ? new Date(Date.now() - WINDOWS[window_].minutes * 60_000).toISOString() : undefined);
+
+/** Counts the loaded events per time slice; it does not claim to cover events that are not loaded. */
+function volume(events: TelemetryEvent[]) {
+  const stamps = events.map((e) => new Date(e.event_time).getTime());
+  const first = Math.min(...stamps);
+  const step = Math.max(1000, Math.ceil((Math.max(...stamps) - first + 1) / 48));
+  const count = Math.floor((Math.max(...stamps) - first) / step) + 1;
+  const buckets = Array.from({ length: count }, () => ({ error: 0, warn: 0, other: 0 }));
+  events.forEach((event, i) => {
+    const bucket = buckets[Math.floor((stamps[i]! - first) / step)]!;
+    if (event.severity === "ERROR" || event.severity === "FATAL") bucket.error += 1;
+    else if (event.severity === "WARN") bucket.warn += 1;
+    else bucket.other += 1;
+  });
+  return { times: buckets.map((_, i) => new Date(first + i * step).toISOString()), buckets };
 }
 
-function formatTimestamp(value?: string | null): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString();
+function LogExplorer({ projectId, onTrace }: { projectId: string; onTrace: (id: string) => void }) {
+  const [params, setParams] = useQueryState();
+  const q = params.get("q") ?? "";
+  const service = params.get("service") ?? "";
+  const severity = params.get("severity") ?? "";
+  const window_ = params.get("window") ?? "";
+  const traceId = params.get("trace_id") ?? "";
+  const filtered = Boolean(q || service || severity || window_ || traceId);
+
+  const key = JSON.stringify([projectId, q, service, severity, window_, traceId]);
+  const query: LogSearchParams = useMemo(
+    () => ({ q: q || undefined, service: service || undefined, severity: severity || undefined, trace_id: traceId || undefined, from: windowStart(window_), limit: PAGE_SIZE }),
+    [q, service, severity, window_, traceId]
+  );
+  const logs = useResource<CursorPage<TelemetryEvent>>(key, () => apiClient.searchLogs(projectId, query));
+  const known = useResource(projectId, async () => {
+    // Measured names come first because logs are stored under them.
+    const [insights, registered] = await Promise.allSettled([apiClient.getProjectInsights(projectId, "7d"), apiClient.listProjectServices(projectId)]);
+    const measured = insights.status === "fulfilled" ? insights.value.services.map((s) => s.slug) : [];
+    const declared = registered.status === "fulfilled" ? registered.value.map((s) => s.slug ?? "") : [];
+    return measured.length > 0 ? measured : declared.filter(Boolean);
+  });
+  const [more, setMore] = useState<{ busy: boolean; error: ResourceError | null }>({ busy: false, error: null });
+
+  const services = [...new Set([...(known.data ?? []), ...(service ? [service] : [])])].sort();
+  const events = logs.data?.items ?? [];
+  const chart = events.length > 1 ? volume(events) : null;
+
+  const loadMore = async () => {
+    const page = logs.data;
+    if (!page?.next_cursor) return;
+    setMore({ busy: true, error: null });
+    try {
+      const next = await apiClient.searchLogs(projectId, { ...query, cursor: page.next_cursor });
+      logs.setData({ ...next, items: [...page.items, ...next.items] });
+      setMore({ busy: false, error: null });
+    } catch (err) {
+      setMore({ busy: false, error: toResourceError(err) });
+    }
+  };
+  const clear = () => setParams({ q: null, service: null, severity: null, window: null, trace_id: null });
+
+  return (
+    <Panel flush>
+      <div className="grid grid-cols-2 gap-2 border-b border-line p-3 lg:grid-cols-[minmax(12rem,1fr)_repeat(3,minmax(0,11rem))_auto_auto]">
+        <SearchField label="Search messages" placeholder="Search log messages" value={q} onCommit={(value) => setParams({ q: value })} className="col-span-2 lg:col-span-1" />
+        <SelectField label="Service" hideLabel value={service} onChange={(value) => setParams({ service: value })} options={[{ value: "", label: "All services" }, ...services.map((s) => ({ value: s, label: s }))]} />
+        <SelectField
+          label="Level"
+          hideLabel
+          value={severity}
+          onChange={(value) => setParams({ severity: value })}
+          options={LEVEL_OPTIONS.some((o) => o.value === severity) ? LEVEL_OPTIONS : [...LEVEL_OPTIONS, { value: severity, label: severity }]}
+        />
+        <SelectField label="Time" hideLabel value={window_} onChange={(value) => setParams({ window: value })} options={WINDOW_OPTIONS} />
+        <Button variant="ghost" onClick={clear} disabled={!filtered}>
+          Clear filters
+        </Button>
+        <Button onClick={() => void logs.reload()} disabled={logs.refreshing} className="col-span-2 lg:col-span-1">
+          Refresh
+        </Button>
+      </div>
+      {traceId && (
+        <div className="border-b border-line p-3">
+          <Notice
+            actions={
+              <>
+                <Button size="sm" onClick={() => onTrace(traceId)}>
+                  Open waterfall
+                </Button>
+                <Button size="sm" onClick={() => setParams({ trace_id: null })}>
+                  Remove filter
+                </Button>
+              </>
+            }
+          >
+            Only events in trace <span className="break-all font-mono text-xs">{traceId}</span>
+          </Notice>
+        </div>
+      )}
+      {logs.error && (
+        <div className="p-3">
+          <ErrorState title="Logs unavailable" {...logs.error} onRetry={() => void logs.reload()} />
+        </div>
+      )}
+      {logs.loading ? (
+        <SkeletonRows rows={12} label="Loading log events" />
+      ) : events.length === 0 && !logs.error ? (
+        <EmptyState
+          title={filtered ? "No events match these filters" : "No telemetry received yet"}
+          description={filtered ? "Try a longer time window or a different search term." : "Create an ingestion key in Settings and point a collector at this project."}
+          action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined}
+        />
+      ) : events.length > 0 ? (
+        <>
+          {chart && (
+            <div className="border-b border-line px-4 py-3">
+              <TimeChart
+                title={`Volume of the ${formatNumber(events.length)} loaded events`}
+                kind="columns"
+                height={92}
+                times={chart.times}
+                format={(v) => formatNumber(v === null ? null : Math.round(v))}
+                series={[
+                  { key: "other", label: "Info and below", color: "var(--chart-neutral)", values: chart.buckets.map((b) => b.other) },
+                  { key: "warn", label: "Warning", color: "var(--chart-warning)", values: chart.buckets.map((b) => b.warn) },
+                  { key: "error", label: "Error", color: "var(--chart-critical)", values: chart.buckets.map((b) => b.error) },
+                ]}
+              />
+            </div>
+          )}
+          <LogTable events={events} onTrace={onTrace} />
+          <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 text-xs text-ink-3">
+            <span className="num">
+              {formatNumber(events.length)} events, {formatDateTime(events[events.length - 1]!.event_time)} to {formatDateTime(events[0]!.event_time)}
+            </span>
+            {more.error && <span className="text-critical">{more.error.message}</span>}
+            {logs.data?.next_cursor && (
+              <Button size="sm" onClick={() => void loadMore()} disabled={more.busy}>
+                {more.busy ? "Loading…" : "Load older events"}
+              </Button>
+            )}
+          </div>
+        </>
+      ) : null}
+    </Panel>
+  );
 }
 
-function toIsoOrUndefined(localValue: string): string | undefined {
-  if (!localValue.trim()) return undefined;
-  const date = new Date(localValue);
-  if (Number.isNaN(date.getTime())) return undefined;
-  return date.toISOString();
+function ServiceMap({ projectId, onTrace }: { projectId: string; onTrace: (id: string) => void }) {
+  const [params, setParams] = useQueryState();
+  const window_ = params.get("window") ?? "";
+  const selected = params.get("service");
+  const sample = useResource(JSON.stringify([projectId, window_]), async () => {
+    const from = windowStart(window_);
+    const events: TelemetryEvent[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MAP_PAGES; page++) {
+      const result = await apiClient.searchLogs(projectId, { from, limit: 200, cursor });
+      events.push(...result.items);
+      if (!result.next_cursor) return events;
+      cursor = result.next_cursor;
+    }
+    // The oldest trace may be cut off by the sample limit, which would misplace its failure origin.
+    const cut = events[events.length - 1]?.trace_id;
+    return events.filter((e) => e.trace_id !== cut);
+  });
+  const topology = useMemo(() => buildTopology(sample.data ?? []), [sample.data]);
+
+  const traces = useMemo(() => {
+    const seen = new Map<string, { id: string; at: string; failed: boolean; label: string; longest: number }>();
+    for (const event of sample.data ?? []) {
+      if (!event.trace_id || (selected && event.service_slug !== selected)) continue;
+      const code = Number(event.attributes.status_code ?? NaN);
+      const entry = seen.get(event.trace_id) ?? { id: event.trace_id, at: event.event_time, failed: false, label: event.message, longest: -1 };
+      entry.failed ||= code >= 500;
+      // The longest request in a trace is the one the user made.
+      const duration = Number(event.attributes.duration_ms ?? NaN);
+      if (typeof event.attributes.path === "string" && duration > entry.longest) {
+        entry.longest = duration;
+        entry.label = `${event.attributes.method ?? ""} ${event.attributes.path}`.trim();
+      }
+      seen.set(event.trace_id, entry);
+    }
+    return [...seen.values()].filter((t) => !/\/(internal|health)/.test(t.label)).sort((a, b) => Number(b.failed) - Number(a.failed)).slice(0, 12);
+  }, [sample.data, selected]);
+
+  return (
+    <div className="space-y-4">
+      <Panel
+        title="Service map"
+        description="Built only from calls seen in recorded traces. Callers are inferred from request timing."
+        actions={<SelectField label="Time" hideLabel className="w-40" value={window_} onChange={(value) => setParams({ window: value })} options={WINDOW_OPTIONS} />}
+      >
+        {sample.error ? (
+          <ErrorState title="Traces unavailable" {...sample.error} onRetry={() => void sample.reload()} />
+        ) : sample.loading ? (
+          <SkeletonRows label="Loading traces" />
+        ) : topology.nodes.length === 0 ? (
+          <EmptyState title="No traces in this window" description="The map appears once services report requests that carry a trace ID." />
+        ) : (
+          <>
+            <ServiceGraph topology={topology} selected={selected} onSelect={(service) => setParams({ service: service === selected ? null : service })} />
+            <p className="num mt-3 text-xs text-ink-3">
+              {formatNumber(topology.traces)} traces from the {formatNumber(sample.data?.length)} most recent events. Red marks calls that returned a server error.
+            </p>
+          </>
+        )}
+      </Panel>
+      {traces.length > 0 && (
+        <Panel title={selected ? `Traces through ${selected}` : "Sampled traces"} description="Failed traces first" flush>
+          <Table label="Sampled traces">
+            <thead>
+              <tr>
+                <Th>Trace</Th>
+                <Th>Request</Th>
+                <Th>Outcome</Th>
+                <Th align="right">Time</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {traces.map((trace) => (
+                <tr key={trace.id} className="hover:bg-sunken">
+                  <Td>
+                    <button type="button" onClick={() => onTrace(trace.id)} className="rounded font-mono text-xs text-accent hover:underline">
+                      {trace.id.slice(0, 12)}
+                    </button>
+                  </Td>
+                  <Td className="font-mono text-xs">{trace.label}</Td>
+                  <Td className={trace.failed ? "text-critical" : undefined}>{trace.failed ? "Server error" : "Completed"}</Td>
+                  <Td align="right">
+                    <Time value={trace.at} />
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </Panel>
+      )}
+    </div>
+  );
+}
+
+function Telemetry() {
+  const { status, selectedProjectId } = useAuth();
+  const [params, setParams] = useQueryState();
+  const project = status === "authenticated" ? selectedProjectId : null;
+  const view: View = params.get("view") === "map" ? "map" : "logs";
+  const trace = params.get("trace");
+  const openTrace = (id: string) => setParams({ trace: id });
+
+  return (
+    <AppShell title="Telemetry" subtitle="Logs, traces and the calls between services">
+      {!project ? (
+        <EmptyState title="No project selected" description="Select a project to explore its telemetry." />
+      ) : (
+        <>
+          <Tabs label="Telemetry views" idBase="telemetry" items={TABS} value={view} onChange={(next) => setParams({ view: next === "logs" ? null : next })} />
+          <TabPanel idBase="telemetry" id={view} key={view}>
+            {view === "map" ? <ServiceMap projectId={project} onTrace={openTrace} /> : <LogExplorer projectId={project} onTrace={openTrace} />}
+          </TabPanel>
+          {trace && /^[0-9a-f]{32}$/i.test(trace) && <TraceDrawer projectId={project} traceId={trace} onClose={() => setParams({ trace: null })} />}
+        </>
+      )}
+    </AppShell>
+  );
 }
 
 export default function EvidencePage() {
-  const { status: authStatus, selectedProjectId, selectedProject } = useAuth();
-
-  const [services, setServices] = useState<ProjectService[]>([]);
-  const [events, setEvents] = useState<TelemetryEvent[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [hasMore, setHasMore] = useState(false);
-
-  const [serviceFilter, setServiceFilter] = useState("");
-  const [severityFilter, setSeverityFilter] = useState("");
-  const [traceFilter, setTraceFilter] = useState("");
-  const [fromFilter, setFromFilter] = useState("");
-  const [toFilter, setToFilter] = useState("");
-  const [queryText, setQueryText] = useState("");
-
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
-  const [loading, setLoading] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<{
-    message: string;
-    code?: string;
-    correlationId?: string;
-  } | null>(null);
-
-  const [selectedTrace, setSelectedTrace] = useState<TraceCorrelationResult | null>(null);
-  const [traceLoading, setTraceLoading] = useState(false);
-  const [traceError, setTraceError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (authStatus !== "authenticated" || !selectedProjectId) {
-      setServices([]);
-      return;
-    }
-    void apiClient
-      .listProjectServices(selectedProjectId)
-      .then(setServices)
-      .catch(() => setServices([]));
-  }, [authStatus, selectedProjectId]);
-
-  const loadLogs = useCallback(
-    async (cursor?: string) => {
-      if (!selectedProjectId) {
-        setEvents([]);
-        setNextCursor(null);
-        setHasMore(false);
-        return;
-      }
-
-      if (cursor) {
-        setLoadingMore(true);
-      } else {
-        setLoading(true);
-      }
-      setError(null);
-
-      try {
-        const page = await apiClient.searchLogs(selectedProjectId, {
-          service: serviceFilter || undefined,
-          severity: severityFilter || undefined,
-          trace_id: traceFilter.trim() || undefined,
-          from: toIsoOrUndefined(fromFilter),
-          to: toIsoOrUndefined(toFilter),
-          q: queryText.trim() || undefined,
-          cursor,
-          limit: 50,
-        });
-        setEvents((prev) => (cursor ? [...prev, ...page.items] : page.items));
-        setNextCursor(page.next_cursor);
-        setHasMore(page.has_more);
-      } catch (err) {
-        if (err instanceof ApiClientError) {
-          setError({
-            message: err.message,
-            code: err.code,
-            correlationId: err.correlationId,
-          });
-        } else {
-          setError({
-            message: err instanceof Error ? err.message : "Failed to search telemetry logs.",
-          });
-        }
-      } finally {
-        setLoading(false);
-        setLoadingMore(false);
-      }
-    },
-    [
-      selectedProjectId,
-      serviceFilter,
-      severityFilter,
-      traceFilter,
-      fromFilter,
-      toFilter,
-      queryText,
-    ]
-  );
-
-  useEffect(() => {
-    if (authStatus === "authenticated") {
-      void loadLogs();
-    }
-  }, [authStatus, loadLogs]);
-
-  const handleOpenTrace = async (traceId: string) => {
-    if (!selectedProjectId) return;
-    setTraceLoading(true);
-    setTraceError(null);
-    try {
-      const result = await apiClient.getTrace(selectedProjectId, traceId);
-      setSelectedTrace(result);
-    } catch (err) {
-      setTraceError(err instanceof Error ? err.message : "Failed to load trace correlation.");
-    } finally {
-      setTraceLoading(false);
-    }
-  };
-
-  const toggleExpand = (id: string) => {
-    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
-
-  const clearFilters = () => {
-    setServiceFilter("");
-    setSeverityFilter("");
-    setTraceFilter("");
-    setFromFilter("");
-    setToFilter("");
-    setQueryText("");
-  };
-
-  const serviceOptions = Array.from(
-    new Set(
-      services
-        .map((s) => s.slug ?? s.name)
-        .filter((v): v is string => typeof v === "string" && v.length > 0)
-    )
-  );
-
   return (
-    <AppShell
-      title="Evidence & Log Explorer"
-      subtitle={
-        selectedProject
-          ? `Correlated telemetry logs and traces for ${selectedProject.name}`
-          : "Select a project to explore telemetry evidence."
-      }
-    >
-      {!selectedProjectId ? (
-        <EmptyState
-          title="No project selected"
-          description="Select a project to search normalized telemetry logs and correlated traces."
-        />
-      ) : (
-        <div className="space-y-4">
-          {/* Filter Bar */}
-          <section
-            aria-label="Log filters"
-            className="rounded-lg border border-slate-200 bg-white p-4"
-          >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <div>
-                <label
-                  htmlFor="evidence-search"
-                  className="block text-xs font-medium text-slate-700"
-                >
-                  Message / Keyword
-                </label>
-                <div className="relative mt-1">
-                  <Search
-                    className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400"
-                    aria-hidden="true"
-                  />
-                  <input
-                    id="evidence-search"
-                    type="search"
-                    value={queryText}
-                    onChange={(e) => setQueryText(e.target.value)}
-                    placeholder="Search log message..."
-                    className="w-full rounded-md border border-slate-300 py-1.5 pl-8 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="evidence-service"
-                  className="block text-xs font-medium text-slate-700"
-                >
-                  Service
-                </label>
-                <select
-                  id="evidence-service"
-                  value={serviceFilter}
-                  onChange={(e) => setServiceFilter(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
-                >
-                  <option value="">All services</option>
-                  {serviceOptions.map((slug) => (
-                    <option key={slug} value={slug}>
-                      {slug}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="evidence-severity"
-                  className="block text-xs font-medium text-slate-700"
-                >
-                  Severity
-                </label>
-                <select
-                  id="evidence-severity"
-                  value={severityFilter}
-                  onChange={(e) => setSeverityFilter(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
-                >
-                  <option value="">All severities</option>
-                  {SEVERITIES.map((sev) => (
-                    <option key={sev} value={sev}>
-                      {sev}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="evidence-trace-id"
-                  className="block text-xs font-medium text-slate-700"
-                >
-                  Trace ID
-                </label>
-                <input
-                  id="evidence-trace-id"
-                  type="text"
-                  value={traceFilter}
-                  onChange={(e) => setTraceFilter(e.target.value)}
-                  placeholder="32-char hex trace ID"
-                  className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-1.5 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="evidence-from"
-                  className="block text-xs font-medium text-slate-700"
-                >
-                  From Time
-                </label>
-                <input
-                  id="evidence-from"
-                  type="datetime-local"
-                  value={fromFilter}
-                  onChange={(e) => setFromFilter(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="evidence-to" className="block text-xs font-medium text-slate-700">
-                  To Time
-                </label>
-                <input
-                  id="evidence-to"
-                  type="datetime-local"
-                  value={toFilter}
-                  onChange={(e) => setToFilter(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
-                />
-              </div>
-            </div>
-
-            <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-              >
-                Clear filters
-              </button>
-              <button
-                type="button"
-                onClick={() => void loadLogs()}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
-              >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                Refresh
-              </button>
-            </div>
-          </section>
-
-          {/* Correlated Trace Drawer / Panel */}
-          {(traceLoading || traceError || selectedTrace) && (
-            <section
-              aria-label="Correlated trace timeline"
-              className="rounded-lg border border-slate-300 bg-white p-4"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-950">
-                    <GitBranch className="h-4 w-4 text-slate-700" aria-hidden="true" />
-                    <span>Correlated Trace Timeline</span>
-                  </h2>
-                  {selectedTrace && (
-                    <p className="mt-0.5 font-mono text-xs text-slate-600">
-                      trace_id: {selectedTrace.trace_id} • services:{" "}
-                      {selectedTrace.services.join(", ") || "—"}
-                    </p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedTrace(null);
-                    setTraceError(null);
-                  }}
-                  aria-label="Close trace timeline"
-                  className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              {traceLoading ? (
-                <div className="mt-3">
-                  <LoadingState compact label="Loading correlated trace events" />
-                </div>
-              ) : traceError ? (
-                <div className="mt-3">
-                  <ErrorState title="Trace lookup failed" message={traceError} />
-                </div>
-              ) : selectedTrace && selectedTrace.events.length === 0 ? (
-                <div className="mt-3">
-                  <EmptyState
-                    title="No events in trace"
-                    description="No telemetry events matched this trace ID."
-                  />
-                </div>
-              ) : selectedTrace ? (
-                <ol className="mt-3 space-y-2 border-l-2 border-slate-200 pl-4">
-                  {selectedTrace.events.map((ev) => (
-                    <li key={ev.event_id} className="rounded border border-slate-200 bg-slate-50 p-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`inline-flex rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold ${severityClasses(
-                              ev.severity
-                            )}`}
-                          >
-                            {ev.severity}
-                          </span>
-                          <span className="font-mono text-xs font-semibold text-slate-900">
-                            {ev.service_slug}
-                          </span>
-                          {ev.span_id && (
-                            <span className="font-mono text-[11px] text-slate-500">
-                              span:{ev.span_id}
-                            </span>
-                          )}
-                        </div>
-                        <span className="font-mono text-[11px] text-slate-600">
-                          {formatTimestamp(ev.event_time)}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs text-slate-800">{ev.message}</p>
-                    </li>
-                  ))}
-                </ol>
-              ) : null}
-            </section>
-          )}
-
-          {/* Log Results */}
-          {loading ? (
-            <LoadingState
-              label="Searching telemetry logs"
-              description="Querying normalized events from the Platform API."
-            />
-          ) : error ? (
-            <ErrorState
-              title="Failed to load telemetry logs"
-              message={error.message}
-              code={error.code}
-              correlationId={error.correlationId}
-              onRetry={() => void loadLogs()}
-            />
-          ) : events.length === 0 ? (
-            <EmptyState
-              title="No matching telemetry events"
-              description="Adjust your filters or ingest telemetry events into this project."
-            />
-          ) : (
-            <div className="space-y-3">
-              <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-                <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-                  <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-600">
-                    <tr>
-                      <th scope="col" className="w-8 px-3 py-3">
-                        <span className="sr-only">Expand</span>
-                      </th>
-                      <th scope="col" className="px-3 py-3">
-                        Timestamp
-                      </th>
-                      <th scope="col" className="px-3 py-3">
-                        Severity
-                      </th>
-                      <th scope="col" className="px-3 py-3">
-                        Service
-                      </th>
-                      <th scope="col" className="px-3 py-3">
-                        Message
-                      </th>
-                      <th scope="col" className="px-3 py-3">
-                        Trace ID
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {events.map((ev) => {
-                      const expanded = Boolean(expandedIds[ev.event_id]);
-                      return (
-                        <React.Fragment key={ev.event_id}>
-                          <tr className="hover:bg-slate-50">
-                            <td className="px-3 py-2.5 align-top">
-                              <button
-                                type="button"
-                                onClick={() => toggleExpand(ev.event_id)}
-                                aria-expanded={expanded}
-                                aria-label={
-                                  expanded
-                                    ? `Collapse raw values for ${ev.event_id}`
-                                    : `Expand raw values for ${ev.event_id}`
-                                }
-                                className="rounded p-0.5 text-slate-600 hover:bg-slate-200 hover:text-slate-900"
-                              >
-                                {expanded ? (
-                                  <ChevronDown className="h-4 w-4" />
-                                ) : (
-                                  <ChevronRight className="h-4 w-4" />
-                                )}
-                              </button>
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 align-top font-mono text-xs text-slate-600">
-                              {formatTimestamp(ev.event_time)}
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 align-top">
-                              <span
-                                className={`inline-flex rounded border px-2 py-0.5 font-mono text-xs font-semibold ${severityClasses(
-                                  ev.severity
-                                )}`}
-                              >
-                                {ev.severity}
-                              </span>
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 align-top font-mono text-xs font-medium text-slate-900">
-                              {ev.service_slug}
-                            </td>
-                            <td className="max-w-md px-3 py-2.5 align-top text-xs text-slate-800">
-                              <p className="break-words">{ev.message}</p>
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 align-top font-mono text-xs">
-                              {ev.trace_id ? (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleOpenTrace(ev.trace_id!)}
-                                  className="text-blue-700 underline-offset-2 hover:underline"
-                                >
-                                  {ev.trace_id.slice(0, 12)}...
-                                </button>
-                              ) : (
-                                <span className="text-slate-400">—</span>
-                              )}
-                            </td>
-                          </tr>
-                          {expanded && (
-                            <tr className="bg-slate-50">
-                              <td colSpan={6} className="px-4 py-3">
-                                <div className="space-y-2 text-xs">
-                                  <div className="flex flex-wrap gap-x-6 gap-y-1 font-mono text-slate-700">
-                                    <span>event_id: {ev.event_id}</span>
-                                    <span>environment: {ev.environment}</span>
-                                    <span>version: {ev.service_version ?? "—"}</span>
-                                    <span>span_id: {ev.span_id ?? "—"}</span>
-                                    <span>request_id: {ev.request_id ?? "—"}</span>
-                                    <span>observed_time: {formatTimestamp(ev.observed_time)}</span>
-                                  </div>
-                                  <div>
-                                    <p className="font-semibold text-slate-700">
-                                      Raw Normalized Attributes
-                                    </p>
-                                    <pre className="mt-1 overflow-x-auto rounded border border-slate-200 bg-white p-2.5 font-mono text-[11px] text-slate-900">
-                                      {JSON.stringify(ev.attributes ?? {}, null, 2)}
-                                    </pre>
-                                  </div>
-                                </div>
-                              </td>
-                            </tr>
-                          )}
-                        </React.Fragment>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              {hasMore && nextCursor && (
-                <div className="flex justify-center">
-                  <button
-                    type="button"
-                    disabled={loadingMore}
-                    onClick={() => void loadLogs(nextCursor)}
-                    className="rounded-md border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
-                  >
-                    {loadingMore ? "Loading more..." : "Load more events"}
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-    </AppShell>
+    <Suspense>
+      <Telemetry />
+    </Suspense>
   );
 }

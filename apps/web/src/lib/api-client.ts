@@ -29,22 +29,21 @@ import type {
   TraceCorrelationResult,
   TransitionIncidentStateRequest,
   User,
+  AuditEvent,
+  IncidentReport,
+  IngestionKey,
+  InsightRange,
+  KnowledgeSourceDetail,
+  ProjectInsights,
 } from "@/types/api";
 
 export const DEFAULT_API_URL = "http://127.0.0.1:4000/api/v1";
-export const DEFAULT_SIMULATOR_URL = "http://127.0.0.1:4200";
 
 const STORAGE_KEY = "incidentiq_auth_tokens";
 
 export function getApiBaseUrl(): string {
   const configured = process.env.NEXT_PUBLIC_API_URL?.trim();
   const base = configured && configured.length > 0 ? configured : DEFAULT_API_URL;
-  return base.replace(/\/+$/, "");
-}
-
-export function getSimulatorBaseUrl(): string {
-  const configured = process.env.NEXT_PUBLIC_SIMULATOR_URL?.trim();
-  const base = configured && configured.length > 0 ? configured : DEFAULT_SIMULATOR_URL;
   return base.replace(/\/+$/, "");
 }
 
@@ -151,21 +150,18 @@ function normalizeCursorPage<T>(payload: unknown): CursorPage<T> {
 
 export interface ApiClientOptions {
   baseUrl?: string;
-  simulatorBaseUrl?: string;
   fetchImpl?: typeof fetch;
   onUnauthorized?: () => void;
 }
 
 export class ApiClient {
   private readonly baseUrlOverride?: string;
-  private readonly simulatorBaseUrlOverride?: string;
   private readonly fetchImpl?: typeof fetch;
   private onUnauthorizedHandler?: () => void;
   private refreshPromise: Promise<boolean> | null = null;
 
   constructor(options: ApiClientOptions = {}) {
     this.baseUrlOverride = options.baseUrl?.replace(/\/+$/, "");
-    this.simulatorBaseUrlOverride = options.simulatorBaseUrl?.replace(/\/+$/, "");
     this.fetchImpl = options.fetchImpl;
     this.onUnauthorizedHandler = options.onUnauthorized;
   }
@@ -178,10 +174,6 @@ export class ApiClient {
     return this.baseUrlOverride ?? getApiBaseUrl();
   }
 
-  private getSimulatorUrl(): string {
-    return this.simulatorBaseUrlOverride ?? getSimulatorBaseUrl();
-  }
-
   private getFetch(): typeof fetch {
     return this.fetchImpl ?? fetch;
   }
@@ -189,10 +181,9 @@ export class ApiClient {
   private async request<T>(
     path: string,
     init: RequestInit = {},
-    options: { skipAuthRefresh?: boolean; baseUrl?: string; rawText?: boolean } = {}
+    options: { skipAuthRefresh?: boolean; rawText?: boolean } = {}
   ): Promise<T> {
-    const root = options.baseUrl ?? this.getBaseUrl();
-    const url = `${root}${path.startsWith("/") ? path : `/${path}`}`;
+    const url = `${this.getBaseUrl()}${path.startsWith("/") ? path : `/${path}`}`;
     const headers = new Headers(init.headers);
     if (!headers.has("Accept")) {
       headers.set("Accept", options.rawText ? "text/markdown, text/plain, application/json" : "application/json");
@@ -221,7 +212,7 @@ export class ApiClient {
       });
     }
 
-    if (response.status === 401 && !options.skipAuthRefresh && !options.baseUrl) {
+    if (response.status === 401 && !options.skipAuthRefresh) {
       const refreshed = await this.tryRefresh();
       if (refreshed) {
         return this.request<T>(path, init, { ...options, skipAuthRefresh: true });
@@ -330,11 +321,14 @@ export class ApiClient {
   }
 
   async logout(): Promise<void> {
+    const refreshToken = getStoredTokens()?.refresh_token;
     try {
       await this.request<void>(
         "/auth/logout",
         {
           method: "POST",
+          // The API revokes the session identified by this token.
+          body: refreshToken ? JSON.stringify({ refresh_token: refreshToken }) : undefined,
         },
         { skipAuthRefresh: true }
       );
@@ -389,6 +383,9 @@ export class ApiClient {
     if (params.severity) searchParams.set("severity", params.severity);
     if (params.service) searchParams.set("service", params.service);
     if (params.search) searchParams.set("search", params.search);
+    if (params.from) searchParams.set("from", params.from);
+    if (params.sort) searchParams.set("sort", params.sort);
+    if (params.order) searchParams.set("order", params.order);
     if (params.cursor) searchParams.set("cursor", params.cursor);
     if (typeof params.limit === "number") searchParams.set("limit", String(params.limit));
 
@@ -527,24 +524,32 @@ export class ApiClient {
     return this.normalizeInvestigationRun(raw);
   }
 
-  async retryInvestigation(runId: string): Promise<InvestigationRun> {
-    const raw = await this.request<unknown>(
-      `/investigations/${encodeURIComponent(runId)}/retry`,
-      { method: "POST" }
-    );
-    return this.normalizeInvestigationRun(raw);
+  /** Starts a fresh attempt. The failed run stays in the incident's history. */
+  async retryInvestigation(incidentId: string): Promise<InvestigationRun> {
+    return this.triggerInvestigation(incidentId, { force: true });
   }
 
   async askIncidentQuestion(
     incidentId: string,
     question: string
   ): Promise<FollowUpQuestionResponse> {
-    return this.request<FollowUpQuestionResponse>(
-      `/incidents/${encodeURIComponent(incidentId)}/questions`,
-      {
-        method: "POST",
-        body: JSON.stringify({ question }),
-      }
+    const data = await this.request<
+      Omit<FollowUpQuestionResponse, "citations"> & { citations?: Array<{ local_id: string }> }
+    >(`/incidents/${encodeURIComponent(incidentId)}/follow-up`, {
+      method: "POST",
+      body: JSON.stringify({ question }),
+    });
+    return { ...data, citations: (data.citations ?? []).map((citation) => citation.local_id) };
+  }
+
+  async listIncidentReviews(incidentId: string): Promise<ReviewDecisionRecord[]> {
+    const data = await this.request<unknown>(`/incidents/${encodeURIComponent(incidentId)}/reviews`);
+    return normalizeCollection<ReviewDecisionRecord>(data);
+  }
+
+  async getIncidentReport(incidentId: string): Promise<IncidentReport> {
+    return this.request<IncidentReport>(
+      `/incidents/${encodeURIComponent(incidentId)}/report?format=json`
     );
   }
 
@@ -629,62 +634,106 @@ export class ApiClient {
     return normalizeCollection<EvaluationSummaryItem>(data);
   }
 
-  // Simulator Controller
-  async createDemoRun(payload: CreateDemoRunRequest): Promise<DemoRun> {
-    return this.request<DemoRun>(
-      "/demo/runs",
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
-        credentials: "omit",
-      },
-      { baseUrl: this.getSimulatorUrl(), skipAuthRefresh: true }
-    );
+  // Simulator (authorized and forwarded by the platform API)
+  private simulationPath(projectId: string, suffix = ""): string {
+    return `/projects/${encodeURIComponent(projectId)}/simulation/runs${suffix}`;
   }
 
-  async getDemoRun(runId: string): Promise<DemoRun> {
-    return this.request<DemoRun>(
-      `/demo/runs/${encodeURIComponent(runId)}`,
-      { credentials: "omit" },
-      { baseUrl: this.getSimulatorUrl(), skipAuthRefresh: true }
-    );
+  async createDemoRun(projectId: string, payload: CreateDemoRunRequest): Promise<DemoRun> {
+    return this.request<DemoRun>(this.simulationPath(projectId), {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getDemoRun(projectId: string, runId: string): Promise<DemoRun> {
+    return this.request<DemoRun>(this.simulationPath(projectId, `/${encodeURIComponent(runId)}`));
   }
 
   async injectDemoFault(
+    projectId: string,
     runId: string,
     payload: InjectFaultRequest
   ): Promise<FaultInjectionResponse> {
     return this.request<FaultInjectionResponse>(
-      `/demo/runs/${encodeURIComponent(runId)}/faults`,
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
-        credentials: "omit",
-      },
-      { baseUrl: this.getSimulatorUrl(), skipAuthRefresh: true }
+      this.simulationPath(projectId, `/${encodeURIComponent(runId)}/faults`),
+      { method: "POST", body: JSON.stringify(payload) }
     );
   }
 
-  async clearDemoFault(runId: string, faultId: string): Promise<ClearFaultResponse> {
+  async clearDemoFault(
+    projectId: string,
+    runId: string,
+    faultId: string
+  ): Promise<ClearFaultResponse> {
     return this.request<ClearFaultResponse>(
-      `/demo/runs/${encodeURIComponent(runId)}/faults/${encodeURIComponent(faultId)}`,
-      {
-        method: "DELETE",
-        credentials: "omit",
-      },
-      { baseUrl: this.getSimulatorUrl(), skipAuthRefresh: true }
+      this.simulationPath(
+        projectId,
+        `/${encodeURIComponent(runId)}/faults/${encodeURIComponent(faultId)}`
+      ),
+      { method: "DELETE" }
     );
   }
 
-  async stopDemoRun(runId: string): Promise<DemoRun> {
+  async stopDemoRun(projectId: string, runId: string): Promise<DemoRun> {
     return this.request<DemoRun>(
-      `/demo/runs/${encodeURIComponent(runId)}/stop`,
-      {
-        method: "POST",
-        credentials: "omit",
-      },
-      { baseUrl: this.getSimulatorUrl(), skipAuthRefresh: true }
+      this.simulationPath(projectId, `/${encodeURIComponent(runId)}/stop`),
+      { method: "POST" }
     );
+  }
+
+  // Insights
+  async getProjectInsights(projectId: string, range: InsightRange): Promise<ProjectInsights> {
+    return this.request<ProjectInsights>(
+      `/projects/${encodeURIComponent(projectId)}/insights?range=${range}`
+    );
+  }
+
+  async getKnowledgeSource(projectId: string, sourceId: string): Promise<KnowledgeSourceDetail> {
+    return this.request<KnowledgeSourceDetail>(
+      `/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}`
+    );
+  }
+
+  // Administration
+  async listIngestionKeys(projectId: string): Promise<IngestionKey[]> {
+    const data = await this.request<unknown>(
+      `/projects/${encodeURIComponent(projectId)}/ingestion-keys`
+    );
+    return normalizeCollection<IngestionKey>(data);
+  }
+
+  async createIngestionKey(projectId: string, name: string): Promise<IngestionKey> {
+    return this.request<IngestionKey>(`/projects/${encodeURIComponent(projectId)}/ingestion-keys`, {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    });
+  }
+
+  async revokeIngestionKey(projectId: string, keyId: string): Promise<void> {
+    await this.request<unknown>(
+      `/projects/${encodeURIComponent(projectId)}/ingestion-keys/${encodeURIComponent(keyId)}`,
+      { method: "DELETE" }
+    );
+  }
+
+  async listAuditEvents(projectId: string, cursor?: string): Promise<CursorPage<AuditEvent>> {
+    const query = new URLSearchParams({ limit: "25" });
+    if (cursor) query.set("cursor", cursor);
+    const data = await this.request<unknown>(
+      `/projects/${encodeURIComponent(projectId)}/audit?${query.toString()}`
+    );
+    return normalizeCursorPage<AuditEvent>(data);
+  }
+
+  async createProjectService(
+    projectId: string,
+    payload: { slug: string; display_name: string; environment: string }
+  ): Promise<ProjectService> {
+    return this.request<ProjectService>(`/projects/${encodeURIComponent(projectId)}/services`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   }
 }
 

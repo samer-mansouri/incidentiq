@@ -1,344 +1,399 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { Suspense } from "react";
 import Link from "next/link";
-import { RefreshCw } from "lucide-react";
-import { ApiClientError, apiClient } from "@/lib/api-client";
+import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
-import type { Incident, ProjectService, TelemetryEvent } from "@/types/api";
+import { formatCompact, formatDuration, formatNumber, formatPercent, formatUsd, humanize } from "@/lib/format";
+import { useQueryState } from "@/lib/query";
+import { useResource } from "@/lib/use-resource";
+import type { IncidentSeverity, InsightRange, ProjectInsights, ProjectService, RequestTotals } from "@/types/api";
 import { AppShell } from "@/components/AppShell";
+import { BarList } from "@/components/charts/Bars";
+import { TimeChart } from "@/components/charts/TimeChart";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
-import { LoadingState } from "@/components/LoadingState";
-import { SeverityBadge } from "@/components/SeverityBadge";
+import { LogLevel, SeverityBadge } from "@/components/SeverityBadge";
 import { StatusBadge } from "@/components/StatusBadge";
+import { Button, buttonClass } from "@/components/ui/Button";
+import { Notice, Panel } from "@/components/ui/Panel";
+import { Skeleton, SkeletonRows } from "@/components/ui/Skeleton";
+import { Table, Td, Th } from "@/components/ui/Table";
+import { Segmented } from "@/components/ui/Tabs";
+import { Time } from "@/components/ui/Time";
 
-function formatTimestamp(value?: string | null): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString();
+const RANGES: Array<{ value: InsightRange; label: string }> = [
+  { value: "1h", label: "1h" },
+  { value: "6h", label: "6h" },
+  { value: "24h", label: "24h" },
+  { value: "7d", label: "7d" },
+];
+
+const SEVERITIES: Array<{ key: IncidentSeverity; color: string }> = [
+  { key: "critical", color: "var(--chart-critical)" },
+  { key: "high", color: "var(--chart-serious)" },
+  { key: "medium", color: "var(--chart-warning)" },
+  { key: "low", color: "var(--chart-1)" },
+];
+
+const errorRate = (totals: RequestTotals) => (totals.requests > 0 ? totals.errors_5xx / totals.requests : null);
+
+/** Relative change against the preceding period, or null when there is nothing to compare with. */
+function change(current: number | null, previous: number | null): number | null {
+  return current === null || previous === null || previous === 0 ? null : (current - previous) / previous;
 }
 
-export default function OverviewPage() {
-  const { status: authStatus, selectedProjectId, selectedProject } = useAuth();
-  const [services, setServices] = useState<ProjectService[]>([]);
-  const [incidents, setIncidents] = useState<Incident[]>([]);
-  const [recentLogs, setRecentLogs] = useState<TelemetryEvent[]>([]);
-  const [logsError, setLogsError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<{
-    message: string;
-    code?: string;
-    correlationId?: string;
-  } | null>(null);
+function Kpi({ label, value, detail, href }: { label: string; value: string; detail: React.ReactNode; href?: string }) {
+  const body = (
+    <>
+      <p className="eyebrow">{label}</p>
+      <p className="num mt-0.5 text-2xl font-semibold tracking-tight text-ink">{value}</p>
+      <p className="num mt-0.5 text-xs text-ink-3">{detail}</p>
+    </>
+  );
+  const shared = "block min-w-0 bg-surface px-4 py-3";
+  return href ? (
+    <Link href={href} className={`${shared} transition-colors -outline-offset-2 hover:bg-sunken`}>
+      {body}
+    </Link>
+  ) : (
+    <div className={shared}>{body}</div>
+  );
+}
 
-  const loadOverview = useCallback(async () => {
-    if (!selectedProjectId) {
-      setServices([]);
-      setIncidents([]);
-      setRecentLogs([]);
-      setLogsError(null);
-      setError(null);
-      return;
-    }
+function Trend({ current, previous, range }: { current: number | null; previous: number | null; range: string }) {
+  const delta = change(current, previous);
+  if (delta === null) return <>No earlier {range} to compare</>;
+  const sign = delta > 0 ? "+" : "";
+  return (
+    <>
+      {sign}
+      {formatPercent(delta, 0)} vs previous {range}
+    </>
+  );
+}
 
-    setLoading(true);
-    setError(null);
-    setLogsError(null);
-    try {
-      const [servicesData, incidentsPage, logsResult] = await Promise.all([
-        apiClient.listProjectServices(selectedProjectId),
-        apiClient.listProjectIncidents(selectedProjectId, { limit: 10 }),
-        apiClient.searchLogs(selectedProjectId, { limit: 100 }).catch((err) => {
-          setLogsError(err instanceof Error ? err.message : "Telemetry query failed.");
-          return { items: [], next_cursor: null, has_more: false };
-        }),
-      ]);
-      setServices(servicesData);
-      setIncidents(incidentsPage.items);
-      setRecentLogs(logsResult.items);
-    } catch (err) {
-      if (err instanceof ApiClientError) {
-        setError({
-          message: err.message,
-          code: err.code,
-          correlationId: err.correlationId,
-        });
-      } else {
-        setError({
-          message: err instanceof Error ? err.message : "Failed to load project overview.",
-        });
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedProjectId]);
+function Kpis({ insights }: { insights: ProjectInsights }) {
+  const { incidents, totals, previous, range } = insights;
+  const states = incidents.by_state;
+  const active = Object.values(incidents.active_by_severity).reduce((sum, n) => sum + (n ?? 0), 0);
+  return (
+    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-line bg-line md:grid-cols-3 xl:grid-cols-6">
+      <Kpi label="Active incidents" value={formatNumber(active)} detail={`${formatNumber(incidents.opened_in_range)} opened in ${range}`} href="/incidents?state=active" />
+      <Kpi label="Critical and active" value={formatNumber(incidents.active_by_severity.critical ?? 0)} detail="Highest severity" href="/incidents?state=active&severity=critical" />
+      <Kpi label="Awaiting review" value={formatNumber(states.REVIEW_REQUIRED ?? 0)} detail={`${formatNumber(states.INVESTIGATION_FAILED ?? 0)} failed investigations`} href="/incidents?state=REVIEW_REQUIRED" />
+      <Kpi label="Requests" value={formatCompact(totals.requests)} detail={<Trend current={totals.requests} previous={previous.requests} range={range} />} />
+      <Kpi label="Server error rate" value={formatPercent(errorRate(totals))} detail={<Trend current={errorRate(totals)} previous={errorRate(previous)} range={range} />} />
+      <Kpi label="p95 latency" value={formatDuration(totals.p95_ms)} detail={<Trend current={totals.p95_ms} previous={previous.p95_ms} range={range} />} />
+    </div>
+  );
+}
 
-  useEffect(() => {
-    if (authStatus === "authenticated") {
-      void loadOverview();
-    }
-  }, [authStatus, loadOverview]);
+function ServiceHealth({ services, insights }: { services: ProjectService[]; insights: ProjectInsights | null }) {
+  // Simulated services report telemetry under a `sim-` prefix of their registered slug.
+  const measured = new Map(insights?.services.map((s) => [s.slug, s]) ?? []);
+  const rows = services.map((service) => {
+    const slug = service.slug ?? "";
+    const match = measured.get(slug)?.requests ? measured.get(slug) : (measured.get(`sim-${slug}`) ?? measured.get(slug));
+    if (match) measured.delete(match.slug);
+    return { key: service.id, name: service.display_name ?? service.name ?? slug, slug: match?.slug ?? slug, match };
+  });
+  const unregistered = [...measured.values()].map((match) => ({ key: match.slug, name: match.slug, slug: match.slug, match }));
+  const all = [...rows, ...unregistered];
 
-  const healthyCount = services.filter((s) => s.status === "healthy").length;
-  const degradedOrDownCount = services.filter(
-    (s) => s.status === "degraded" || s.status === "down"
-  ).length;
-  const activeIncidentsCount = incidents.filter(
-    (i) => i.state !== "RESOLVED" && i.state !== "DISMISSED"
-  ).length;
+  if (all.length === 0) {
+    return <EmptyState title="No services registered" description="Register services in Settings, or send telemetry to see them here." />;
+  }
+  return (
+    <Table label="Service health">
+      <thead>
+        <tr>
+          <Th>Service</Th>
+          <Th>Detector</Th>
+          <Th align="right">Requests</Th>
+          <Th align="right">5xx rate</Th>
+          <Th align="right">p95</Th>
+          <Th align="right">Last event</Th>
+        </tr>
+      </thead>
+      <tbody>
+        {all.map(({ key, name, slug, match }) => (
+          <tr key={key} className="hover:bg-sunken">
+            <Td>
+              <Link href={`/evidence?service=${encodeURIComponent(slug)}`} className="font-medium text-ink hover:underline">
+                {name}
+              </Link>
+              {name !== slug && <span className="ml-2 font-mono text-2xs text-ink-3">{slug}</span>}
+            </Td>
+            <Td>
+              <StatusBadge status={match?.detector_result ?? "no_data"} />
+            </Td>
+            <Td align="right">{match ? formatNumber(match.requests) : "—"}</Td>
+            <Td align="right">{match ? formatPercent(errorRate(match)) : "—"}</Td>
+            <Td align="right">{formatDuration(match?.p95_ms)}</Td>
+            <Td align="right">
+              <Time value={match?.last_event_at} format="relative" />
+            </Td>
+          </tr>
+        ))}
+      </tbody>
+    </Table>
+  );
+}
 
-  const errorLogCount = recentLogs.filter(
-    (e) => e.severity === "ERROR" || e.severity === "FATAL"
-  ).length;
-  const warnLogCount = recentLogs.filter((e) => e.severity === "WARN").length;
+function InvestigationActivity({ insights }: { insights: ProjectInsights }) {
+  if (insights.investigations.length === 0) {
+    return <EmptyState title="No investigations in this range" description="Runs appear here with their model, token use and estimated cost." />;
+  }
+  return (
+    <>
+      <Table label="Investigation activity by model">
+        <thead>
+          <tr>
+            <Th>Model</Th>
+            <Th align="right">Runs</Th>
+            <Th align="right">Failed</Th>
+            <Th align="right">Avg latency</Th>
+            <Th align="right">Tokens</Th>
+            <Th align="right">Est. cost</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {insights.investigations.map((row) => (
+            <tr key={`${row.provider_mode}-${row.model_id}`}>
+              <Td>
+                <span className="font-medium text-ink">{row.model_id ?? "Never started"}</span>
+                <span className="ml-2 text-xs text-ink-3">{row.provider_mode === "fixture" ? "fixture, no model call" : row.provider_mode}</span>
+              </Td>
+              <Td align="right">{formatNumber(row.runs)}</Td>
+              <Td align="right">{formatNumber(row.failed)}</Td>
+              <Td align="right">{row.succeeded > 0 ? formatDuration(row.avg_latency_ms) : "—"}</Td>
+              <Td align="right">
+                <span title={`Reported by ${row.runs_with_usage} of ${row.runs} runs`}>{formatCompact(row.total_tokens)}</span>
+              </Td>
+              <Td align="right">{formatUsd(row.estimated_cost_usd)}</Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+      <p className="px-4 py-2 text-xs text-ink-3">Cost is estimated from reported tokens and published rates. It is not a billed amount.</p>
+    </>
+  );
+}
+
+function Overview() {
+  const { status, selectedProjectId } = useAuth();
+  const [params, setParams] = useQueryState();
+  const range = RANGES.find((r) => r.value === params.get("range"))?.value ?? "24h";
+  const project = status === "authenticated" ? selectedProjectId : null;
+
+  const insights = useResource(project && `${project}:${range}`, () => apiClient.getProjectInsights(project!, range), { pollMs: 30_000 });
+  const services = useResource(project, () => apiClient.listProjectServices(project!));
+  const incidents = useResource(project, () => apiClient.listProjectIncidents(project!, { limit: 8 }), { pollMs: 30_000 });
+  const events = useResource(project, () => apiClient.searchLogs(project!, { limit: 8, severity: "WARN,ERROR,FATAL" }), { pollMs: 30_000 });
+
+  const data = insights.data;
+  const times = data?.series.map((p) => p.t) ?? [];
+  const idle = data !== null && data.totals.events === 0;
+  const refresh = () => void Promise.all([insights.reload(), services.reload(), incidents.reload(), events.reload()]);
 
   return (
     <AppShell
-      title="Operations Overview"
-      subtitle={
-        selectedProject
-          ? `Project: ${selectedProject.name}${selectedProject.environment ? ` (${selectedProject.environment})` : ""}`
-          : "Select a project to inspect service health, telemetry, and recent incidents."
+      title="Overview"
+      subtitle="Service health, incidents and investigation activity"
+      actions={
+        <>
+          <Segmented label="Time range" options={RANGES} value={range} onChange={(value) => setParams({ range: value === "24h" ? null : value })} />
+          <Button onClick={refresh} disabled={insights.refreshing || !project}>
+            Refresh
+          </Button>
+        </>
       }
     >
-      {!selectedProjectId ? (
-        <EmptyState
-          title="No project selected"
-          description="Your account does not have an active project assigned yet. Contact an administrator or configure project membership."
-        />
-      ) : loading ? (
-        <LoadingState
-          label="Loading operations overview"
-          description="Fetching service health, telemetry counts, and recent incidents from the Platform API."
-        />
-      ) : error ? (
-        <ErrorState
-          title="Failed to load overview"
-          message={error.message}
-          code={error.code}
-          correlationId={error.correlationId}
-          onRetry={() => void loadOverview()}
-        />
+      {!project ? (
+        <EmptyState title="No project selected" description="You need access to a project to see its operations." />
       ) : (
-        <div className="space-y-6">
-          {/* Toolbar & Real Counts */}
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="grid w-full grid-cols-1 gap-4 sm:grid-cols-2 lg:flex-1 lg:grid-cols-4">
-              <div className="rounded-lg border border-slate-200 bg-white p-4">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-600">
-                  Registered Services
-                </p>
-                <p className="mt-1 font-mono text-2xl font-semibold text-slate-950">
-                  {services.length}
-                </p>
-                <p className="mt-1 text-xs text-slate-600">
-                  {services.length > 0
-                    ? `${healthyCount} healthy, ${degradedOrDownCount} degraded/down`
-                    : "No services registered"}
-                </p>
-              </div>
-
-              <div className="rounded-lg border border-slate-200 bg-white p-4">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-600">
-                  Recent Incidents
-                </p>
-                <p className="mt-1 font-mono text-2xl font-semibold text-slate-950">
-                  {incidents.length}
-                </p>
-                <p className="mt-1 text-xs text-slate-600">
-                  {incidents.length > 0
-                    ? `${activeIncidentsCount} active in latest page`
-                    : "No incidents recorded"}
-                </p>
-              </div>
-
-              <div className="rounded-lg border border-slate-200 bg-white p-4">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-600">
-                  Sampled Events
-                </p>
-                <p className="mt-1 font-mono text-2xl font-semibold text-slate-950">
-                  {logsError ? "—" : recentLogs.length}
-                </p>
-                <p className="mt-1 text-xs text-slate-600">
-                  {logsError
-                    ? logsError
-                    : recentLogs.length > 0
-                      ? "Latest window (up to 100 events)"
-                      : "No telemetry ingested yet"}
-                </p>
-              </div>
-
-              <div className="rounded-lg border border-slate-200 bg-white p-4">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-600">
-                  Error / Warn Events
-                </p>
-                <p className="mt-1 font-mono text-2xl font-semibold text-slate-950">
-                  {logsError ? "—" : errorLogCount}
-                </p>
-                <p className="mt-1 text-xs text-slate-600">
-                  {logsError
-                    ? "Unavailable"
-                    : recentLogs.length > 0
-                      ? `${errorLogCount} error/fatal, ${warnLogCount} warn in sample`
-                      : "Awaiting telemetry ingestion"}
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void loadOverview()}
-              className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900"
+        <div className="space-y-4">
+          {insights.error && <ErrorState title="Activity metrics unavailable" {...insights.error} onRetry={() => void insights.reload()} />}
+          {insights.loading && <Skeleton className="h-[5.5rem]" />}
+          {data && <Kpis insights={data} />}
+          {idle && (
+            <Notice
+              title={`No telemetry in the last ${range}`}
+              actions={
+                <>
+                  {range !== "7d" && (
+                    <Button size="sm" onClick={() => setParams({ range: "7d" })}>
+                      Show 7 days
+                    </Button>
+                  )}
+                  <Link href="/simulator" className={buttonClass("secondary", "sm")}>
+                    Generate traffic
+                  </Link>
+                </>
+              }
             >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              Refresh
-            </button>
+              Charts stay empty until services report again. Incident counts below cover all time.
+            </Notice>
+          )}
+
+          {data && (
+            <Panel title="Traffic" description="Requests handled by every service, excluding health checks">
+              <div className="grid gap-x-8 gap-y-5 lg:grid-cols-3">
+                <TimeChart
+                  title="Requests"
+                  kind="columns"
+                  times={times}
+                  format={formatCompact}
+                  series={[
+                    { key: "ok", label: "Succeeded", color: "var(--chart-1)", values: data.series.map((p) => p.requests - p.errors_5xx) },
+                    { key: "err", label: "Server errors", color: "var(--chart-critical)", values: data.series.map((p) => p.errors_5xx) },
+                  ]}
+                />
+                <TimeChart
+                  title="Server error rate"
+                  times={times}
+                  format={(v) => formatPercent(v, 0)}
+                  series={[{ key: "rate", label: "5xx rate", color: "var(--chart-critical)", values: data.series.map(errorRate) }]}
+                />
+                <TimeChart
+                  title="p95 latency"
+                  times={times}
+                  format={formatDuration}
+                  series={[{ key: "p95", label: "p95", color: "var(--chart-1)", values: data.series.map((p) => p.p95_ms) }]}
+                />
+              </div>
+            </Panel>
+          )}
+
+          <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <Panel title="Service health" description="From telemetry and the latest conclusive detector window" flush>
+              {services.error ? (
+                <div className="p-4">
+                  <ErrorState title="Services unavailable" {...services.error} onRetry={() => void services.reload()} />
+                </div>
+              ) : services.data ? (
+                <ServiceHealth services={services.data} insights={data} />
+              ) : (
+                <SkeletonRows label="Loading services" />
+              )}
+            </Panel>
+
+            <Panel
+              title="Recent incidents"
+              flush
+              actions={
+                <Link href="/incidents" className={buttonClass("ghost", "sm")}>
+                  All incidents
+                </Link>
+              }
+            >
+              {incidents.error ? (
+                <div className="p-4">
+                  <ErrorState title="Incidents unavailable" {...incidents.error} onRetry={() => void incidents.reload()} />
+                </div>
+              ) : !incidents.data ? (
+                <SkeletonRows label="Loading incidents" />
+              ) : incidents.data.items.length === 0 ? (
+                <EmptyState title="No incidents recorded" description="Detected and manually reported incidents appear here." />
+              ) : (
+                <ul className="divide-y divide-line">
+                  {incidents.data.items.map((incident) => (
+                    <li key={incident.id}>
+                      <Link href={`/incidents/${incident.id}`} className="block px-4 py-2 -outline-offset-2 hover:bg-sunken">
+                        <span className="block truncate text-sm font-medium text-ink">{incident.title}</span>
+                        <span className="mt-0.5 flex flex-wrap items-center gap-x-4 gap-y-1">
+                          <SeverityBadge severity={incident.severity} />
+                          <StatusBadge status={incident.state} />
+                          <span className="ml-auto text-xs text-ink-3">
+                            <Time value={incident.last_seen_at} format="relative" />
+                          </span>
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Panel>
           </div>
 
-          {/* Service Health Section */}
-          <section aria-labelledby="service-health-heading" className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 id="service-health-heading" className="text-base font-semibold text-slate-950">
-                Service Health
-              </h2>
-              <Link
-                href="/settings"
-                className="text-xs font-semibold text-slate-700 underline-offset-4 hover:text-slate-950 hover:underline"
-              >
-                Project settings
-              </Link>
+          {data && (
+            <div className="grid items-start gap-4 xl:grid-cols-3">
+              <Panel title="Active incidents by severity">
+                <BarList
+                  labelWidth="5.5rem"
+                  max={Math.max(1, ...SEVERITIES.map((s) => data.incidents.active_by_severity[s.key] ?? 0))}
+                  format={formatNumber}
+                  rows={SEVERITIES.map((s) => ({ key: s.key, label: humanize(s.key), value: data.incidents.active_by_severity[s.key] ?? 0, color: s.color }))}
+                />
+              </Panel>
+              <Panel title="Detection" description={`${formatNumber(data.detection.windows)} windows checked, ${formatNumber(data.detection.insufficient_sample)} with too little traffic`} className="xl:col-span-2">
+                <TimeChart
+                  title="Detector windows"
+                  kind="columns"
+                  height={120}
+                  times={data.detection.series.map((p) => p.t)}
+                  format={formatCompact}
+                  emptyLabel="No conclusive windows in this range"
+                  series={[
+                    { key: "healthy", label: "Healthy", color: "var(--chart-neutral)", values: data.detection.series.map((p) => p.healthy) },
+                    { key: "breached", label: "Breached", color: "var(--chart-critical)", values: data.detection.series.map((p) => p.breached) },
+                  ]}
+                />
+              </Panel>
             </div>
+          )}
 
-            {services.length === 0 ? (
-              <EmptyState
-                title="No services registered"
-                description="No telemetry or service heartbeats have been reported for this project yet."
-              />
-            ) : (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {services.map((service) => {
-                  const label = service.display_name ?? service.name ?? service.slug ?? service.id;
-                  const slug = service.slug;
-                  const status = service.status ?? "unknown";
-                  return (
-                    <div
-                      key={service.id}
-                      className="rounded-lg border border-slate-200 bg-white p-4"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <h3 className="truncate text-sm font-semibold text-slate-950">
-                            {label}
-                          </h3>
-                          <p className="mt-0.5 font-mono text-xs text-slate-600">
-                            {slug ? `${slug} • ` : ""}
-                            {service.environment ?? "default"}
-                            {service.version ? ` • v${service.version}` : ""}
-                          </p>
-                        </div>
-                        <StatusBadge status={status} />
-                      </div>
-                      <dl className="mt-3 border-t border-slate-100 pt-2.5 text-xs text-slate-600">
-                        <div className="flex justify-between gap-2">
-                          <dt>Last heartbeat</dt>
-                          <dd className="font-mono text-slate-800">
-                            {formatTimestamp(service.last_heartbeat_at ?? service.created_at)}
-                          </dd>
-                        </div>
-                      </dl>
-                    </div>
-                  );
-                })}
-              </div>
+          <div className="grid items-start gap-4 xl:grid-cols-2">
+            {data && (
+              <Panel title="Investigation activity" description={`Runs started in the last ${range}`} flush>
+                <InvestigationActivity insights={data} />
+              </Panel>
             )}
-          </section>
-
-          {/* Recent Incidents Section */}
-          <section aria-labelledby="recent-incidents-heading" className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 id="recent-incidents-heading" className="text-base font-semibold text-slate-950">
-                Recent Incidents
-              </h2>
-              <div className="flex items-center gap-4">
-                <Link
-                  href="/evidence"
-                  className="text-xs font-semibold text-slate-700 underline-offset-4 hover:text-slate-950 hover:underline"
-                >
-                  Explore evidence
+            <Panel
+              title="Recent warnings and errors"
+              flush
+              actions={
+                <Link href="/evidence?severity=WARN,ERROR,FATAL" className={buttonClass("ghost", "sm")}>
+                  Open in Telemetry
                 </Link>
-                <Link
-                  href="/incidents"
-                  className="text-xs font-semibold text-slate-700 underline-offset-4 hover:text-slate-950 hover:underline"
-                >
-                  View all incidents
-                </Link>
-              </div>
-            </div>
-
-            {incidents.length === 0 ? (
-              <EmptyState
-                title="No incidents recorded"
-                description="No open or historical incidents have been reported for this project."
-              />
-            ) : (
-              <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-                <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-                  <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-600">
-                    <tr>
-                      <th scope="col" className="px-4 py-3">
-                        Incident
-                      </th>
-                      <th scope="col" className="px-4 py-3">
-                        Severity
-                      </th>
-                      <th scope="col" className="px-4 py-3">
-                        State
-                      </th>
-                      <th scope="col" className="px-4 py-3">
-                        Services
-                      </th>
-                      <th scope="col" className="px-4 py-3">
-                        Last Seen
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {incidents.map((incident) => (
-                      <tr key={incident.id} className="hover:bg-slate-50">
-                        <td className="px-4 py-3">
-                          <Link
-                            href={`/incidents/${encodeURIComponent(incident.id)}`}
-                            className="font-medium text-slate-950 hover:underline"
-                          >
-                            {incident.title}
-                          </Link>
-                          <p className="mt-0.5 font-mono text-xs text-slate-500">{incident.id}</p>
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <SeverityBadge severity={incident.severity} />
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <StatusBadge status={incident.state} />
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-700">
-                          {incident.affected_services.length > 0
-                            ? incident.affected_services.join(", ")
-                            : "—"}
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap font-mono text-xs text-slate-600">
-                          {formatTimestamp(incident.last_seen_at)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+              }
+            >
+              {events.error ? (
+                <div className="p-4">
+                  <ErrorState title="Events unavailable" {...events.error} onRetry={() => void events.reload()} />
+                </div>
+              ) : !events.data ? (
+                <SkeletonRows label="Loading events" />
+              ) : events.data.items.length === 0 ? (
+                <EmptyState title="No warnings or errors" description="Nothing at warning level or above has been reported." />
+              ) : (
+                <ul className="divide-y divide-line">
+                  {events.data.items.map((event) => (
+                    <li key={event.id} className="grid grid-cols-[3rem_minmax(0,1fr)_auto] items-baseline gap-3 px-4 py-1.5">
+                      <LogLevel level={event.severity} />
+                      <Link href={event.trace_id ? `/evidence?trace=${event.trace_id}` : `/evidence?service=${event.service_slug}`} className="truncate text-sm text-ink hover:underline">
+                        <span className="text-ink-3">{event.service_slug}</span> {event.message}
+                      </Link>
+                      <span className="text-xs text-ink-3">
+                        <Time value={event.event_time} format="relative" />
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Panel>
+          </div>
         </div>
       )}
     </AppShell>
+  );
+}
+
+export default function OverviewPage() {
+  return (
+    <Suspense>
+      <Overview />
+    </Suspense>
   );
 }
