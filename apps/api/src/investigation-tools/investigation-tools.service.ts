@@ -8,7 +8,8 @@ import { redactText, redactUnknown } from '../telemetry/redact';
 import { type Topology, TopologyService } from '../topology/topology.service';
 import { type Args, type ArgSpecs, clampRange, parseArgs } from './tool-args';
 import {
-  deployments, describeStats, groupedLogs, incidentOnset, infraEvents, iso, memory, type Range, requestStats, searchChunks, type ToolItem,
+  deployments, describeStats, groupedLogs, incidentOnset, infraEvents, iso, memory, type Range, requestStats, searchChunks, type ServiceStats,
+  type ToolItem,
 } from './tool-queries';
 
 export type SessionKind = 'investigation' | 'conversation';
@@ -462,9 +463,12 @@ export class InvestigationToolsService {
   private async affectedServices(s: Session) {
     const [graph, stats] = await Promise.all([this.topology.build(s.projectId, s.onsetAt, s.telemetry.to), this.serviceStats(s)]);
     const affected = stats.items.filter((i) => {
-      const { during: n, before: b } = i.data as { during: { requests: number; errors: number; p95: number | null } | null; before: { requests: number; p95: number | null } | null };
+      const { during: n, before: b } = i.data as { during: ServiceStats | null; before: ServiceStats | null };
       if (!n) return Boolean(b && b.requests >= 5);
-      return n.errors > 0 || Boolean(n.p95 && b?.p95 && b.requests >= 5 && n.p95 > 3 * b.p95 && n.p95 > 100);
+      if (n.errors > 0) return true;
+      if (!n.p95 || n.p95 <= 100 || !b?.p95 || b.requests < 5) return false;
+      // A few slow requests before the incident raise the earlier p95 but not the earlier median.
+      return n.p95 > 3 * b.p95 || (n.p50 !== null && b.p50 !== null && n.p50 > 100 && n.p50 > 3 * b.p50);
     });
     return {
       items: affected.map((i) => ({ ...i, source_ref: `affected:${i.service}`, excerpt: `${i.excerpt} Callers: ${this.callers(graph, i.service!).join(', ') || 'none traced'}.` })),

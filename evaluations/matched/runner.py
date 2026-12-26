@@ -341,6 +341,7 @@ class RunnerConfig:
     model_id: str | None = None
     deadline_ms: int = 60_000
     detector_wait_seconds: float = 90.0
+    settle_seconds: float = 20.0
     case_timeout_seconds: float = 300.0
     ingestion_key_file: str | None = None
     overlap: bool = False
@@ -704,6 +705,7 @@ def run_matched_eval(
         while pending_futures:
             _collect_future(pending_futures.pop(0))
 
+    last_cleared: datetime | None = None
     try:
         for idx, case in enumerate(selected_cases):
             pending_strategies = [s for s in cfg.strategies if (case.case_id, s) not in done_pairs]
@@ -713,6 +715,12 @@ def run_matched_eval(
 
             if budget_stopped:
                 break
+
+            # Services export telemetry in batches. Without this pause the last batch of a case reaches the next project.
+            if last_cleared is not None:
+                pause = cfg.settle_seconds - (now_fn() - last_cleared).total_seconds()
+                if pause > 0:
+                    sleep_fn(pause)
 
             project = create_case_project(
                 db,
@@ -793,6 +801,7 @@ def run_matched_eval(
                 finally:
                     fault_cleared_at = now_fn()
                     traffic.stop()
+                    last_cleared = now_fn()
             # A fault that survives its case would spoil every case after it.
             left = [k for k, ok in active_injector.watchdog.verify_all_cleared(handles).items() if not ok]
             if left:

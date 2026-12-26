@@ -142,7 +142,21 @@ def test_origin_is_the_deepest_failing_service() -> None:
 
 
 def test_slow_link_to_a_healthy_service_is_a_network_problem() -> None:
-    assert top(stat("order", 50, 0, 2100), stat("payment", 50, 0, 10), edge("order", "payment", 50, 0, 2050)) == ("payment", "network_degradation")
+    assert top(stat("order", 50, 0, 2100), stat("payment", 50, 0, 10), edge("order", "payment", 50, 0, 2050)) == ("order", "network_degradation")
+
+
+def test_an_unfamiliar_error_of_the_failing_service_supports_the_finding() -> None:
+    error = log("ledger", "Failed to open ledger data file", error_code="ENOENT")
+    items = [stat("storefront", 190, 139, 4), stat("ledger", 190, 139, 2), edge("storefront", "ledger", 190, 139, 4), error]
+    best = analyse(facts(*items))["candidates"][0]
+    assert (best["service"], best["category"]) == ("ledger", "dependency_outage")
+    assert set(best["evidence"]) == {"E2", "E3", "E4"}
+
+
+def test_a_few_slow_requests_before_the_incident_do_not_hide_a_slow_service() -> None:
+    payment = stat("payment", 50, 0, 230, before_p95=315)
+    payment["data"]["during"]["p50"], payment["data"]["before"]["p50"] = 218, 1
+    assert top(stat("order", 50, 0, 240), payment, edge("order", "payment", 50, 0, 235)) == ("payment", "latency_degradation")
 
 
 @pytest.mark.parametrize(

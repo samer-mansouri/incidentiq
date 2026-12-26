@@ -21,7 +21,7 @@ CATEGORIES: dict[str, str] = {
     "config_regression": "a configuration change shortly before the incident caused the failure",
     "cpu_pressure": "the service is short of CPU or throttled",
     "memory_pressure": "the service is short of memory or was killed for it",
-    "network_degradation": "calls between two services are slow or fail while the called service answers normally",
+    "network_degradation": "calls between two services are slow or fail while the called service answers normally; the affected service is the caller",
     "infrastructure_failure": "a container, pod, node, proxy or provisioning operation failed",
     "auth_failure": "credentials or tokens are rejected",
     "telemetry_loss": "telemetry stopped, so health cannot be judged",
@@ -119,7 +119,9 @@ def _is_slow(stat: dict[str, Any]) -> bool:
     if not p95 or p95 < 100:
         return False
     if before.get("p95") and before.get("requests", 0) >= 5:
-        return p95 >= 3 * before["p95"]
+        # The median also counts: a few slow requests before the incident raise the earlier p95 but not the earlier median.
+        median, earlier = now.get("p50"), before.get("p50")
+        return p95 >= 3 * before["p95"] or bool(median and earlier is not None and median >= 100 and median >= 3 * earlier)
     return p95 >= 1000
 
 
@@ -173,15 +175,19 @@ def analyse(facts: Facts) -> dict[str, Any]:
                 candidate(dst, "dependency_outage").add(1.5, f"{what}, and {dst} recorded no request", edge["id"])
         elif carries_errors or carries_delay:
             explained.setdefault(src, set()).add(dst)
-            candidate(dst, "network_degradation").add(1.5, f"{what}, while {dst} itself answered normally", edge["id"], facts.stats[dst]["id"])
+            # The called service is healthy, so the problem belongs to the caller and its link.
+            candidate(src, "network_degradation").add(1.5, f"{what}, while {dst} itself answered normally", edge["id"], facts.stats[dst]["id"])
 
     origins = [s for s in sorted(set(failing) | slow | silent) if s not in explained]
+    own_failure: dict[str, _Candidate] = {}
     for name in origins:
         stat = facts.stats[name]
         if name in failing:
             rate = failing[name]
             category = "dependency_outage" if rate >= 0.5 else "transient_error_rate"
-            candidate(name, category).add(1.0 + rate, f"{name} failed {rate:.0%} of its requests and no failing downstream service explains it", stat["id"])
+            own_failure[name] = candidate(name, category)
+            callers = [e["id"] for (_, to), e in traced.items() if to == name and bad_edge(e)]
+            own_failure[name].add(1.0 + rate, f"{name} failed {rate:.0%} of its requests and no failing downstream service explains it", stat["id"], *callers[:2])
         elif name in slow:
             candidate(name, "latency_degradation").add(1.5, f"{name} became slow and no slow downstream service explains it", stat["id"])
         else:
@@ -212,6 +218,9 @@ def analyse(facts: Facts) -> dict[str, Any]:
             candidate(service, "cache_failure").add(3.0 * weight(service), note, log["id"])
         elif not matched and _REFUSED.search(text) and (kinds.get(dependency) == "database" or "database" in f"{dependency} {text}".lower()):
             candidate(service, "database_connectivity").add(3.0 * weight(service), note, log["id"])
+        elif not matched and service in own_failure and len(own_failure[service].reasons) < 3:
+            # An error that names no known mechanism still shows that the service failed by itself.
+            own_failure[service].add(0.1, note, log["id"])
 
     for (src, dst), edge in traced.items():
         requests = ((facts.stats.get(src) or {}).get("during") or {}).get("requests") or 0
@@ -224,7 +233,7 @@ def analyse(facts: Facts) -> dict[str, Any]:
         if service and points and "throttl" in name and max(points) >= 0.2:
             candidate(service, "cpu_pressure").add(2.0, f"{service} was CPU-throttled up to {max(points):.0%}", metric["id"])
         if service and points and "memory_limit_ratio" in name and (max(points) >= 0.85 or max(points) - min(points) >= 0.25):
-            candidate(service, "memory_pressure").add(2.0, f"{service} memory went from {min(points):.0%} to {max(points):.0%} of its limit", metric["id"])
+            candidate(service, "memory_pressure").add(2.0 + max(points) - min(points), f"{service} memory went from {min(points):.0%} to {max(points):.0%} of its limit", metric["id"])
 
     impaired = set(failing) | slow | silent
     related, queue = set(impaired), list(impaired)

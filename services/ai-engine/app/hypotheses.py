@@ -10,7 +10,7 @@ from app.causal import CATEGORIES, Facts
 _EVIDENCE = re.compile(r"\bE[0-9]+\b")
 _CHANGE = {"bad_release", "config_regression"}
 # These start at the caller even when a downstream service also fails.
-_CALLER_CAUSES = _CHANGE | {"retry_storm", "cache_failure", "infrastructure_failure"}
+_CALLER_CAUSES = _CHANGE | {"retry_storm", "cache_failure", "infrastructure_failure", "network_degradation"}
 _WEAK_KINDS = {"knowledge_chunk", "similar_incident", "causal_analysis"}
 
 
