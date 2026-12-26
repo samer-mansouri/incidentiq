@@ -7,8 +7,10 @@ import json
 import os
 import re
 import subprocess
+import urllib.request
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
@@ -104,6 +106,55 @@ def write_ingestion_key_file(path: str | Path, key: str) -> None:
     os.replace(tmp, dest)
 
 
+class VectorCopier:
+    """Copies the stored vectors of one knowledge revision to a case project, without new embedding calls."""
+
+    def __init__(self, base_url: str, collection: str, api_key: str = "") -> None:
+        self.url = f"{base_url.rstrip('/')}/collections/{collection}/points"
+        self.headers = {"Content-Type": "application/json", **({"api-key": api_key} if api_key else {})}
+
+    def _send(self, method: str, suffix: str, body: dict[str, Any]) -> dict[str, Any]:
+        req = urllib.request.Request(self.url + suffix, data=json.dumps(body).encode(), headers=self.headers, method=method)
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read())
+
+    def copy(
+        self,
+        *,
+        source_project_id: str,
+        source_revision_id: str,
+        project_id: str,
+        source_id: str,
+        revision_id: str,
+        chunk_ids: dict[str, str],
+    ) -> None:
+        points: list[dict[str, Any]] = []
+        offset: Any = None
+        while True:
+            page = self._send("POST", "/scroll", {
+                "filter": {"must": [
+                    {"key": "project_id", "match": {"value": source_project_id}},
+                    {"key": "revision_id", "match": {"value": source_revision_id}},
+                ]},
+                "limit": 128, "with_payload": True, "with_vector": True, **({"offset": offset} if offset else {}),
+            })["result"]
+            for point in page["points"]:
+                new_id = chunk_ids.get(str(point["id"]))
+                if new_id is None:
+                    continue
+                payload = {**point["payload"], "project_id": project_id, "source_id": source_id, "revision_id": revision_id}
+                if "chunk_id" in payload:
+                    payload["chunk_id"] = new_id
+                points.append({"id": new_id, "vector": point["vector"], "payload": payload})
+            offset = page.get("next_page_offset")
+            if not offset:
+                break
+        if len(points) != len(chunk_ids):
+            raise RuntimeError(f"The vector store holds {len(points)} of {len(chunk_ids)} chunks of the template project")
+        for i in range(0, len(points), 128):
+            self._send("PUT", "?wait=true", {"points": points[i : i + 128]})
+
+
 def create_case_project(
     db: SqlExecutor,
     *,
@@ -113,6 +164,7 @@ def create_case_project(
     source_project_id: str,
     ingestion_key_file: str | Path | None = None,
     forbidden_case_ids: tuple[str, ...] = (),
+    vectors: "VectorCopier | None" = None,
 ) -> ProjectContext:
     """Create a fresh isolated project with services, keys, and cloned active knowledge."""
     if not _UUID_RE.fullmatch(source_project_id):
@@ -242,19 +294,37 @@ def create_case_project(
             """,
             (new_rev_id, project_id, new_ks_id),
         )
-        db.execute(
-            """
-            INSERT INTO platform.chunks (
-                id, project_id, source_id, revision_id, service_slug, source_type,
-                path, line_start, line_end, symbol, heading, text_hash, text
+        # The new chunk id is derived from the old one, so the copied vector can carry the same id.
+        chunk_ids = {
+            str(r["id"]): str(uuid.uuid5(uuid.UUID(new_rev_id), str(r["id"])))
+            for r in db.query(
+                "SELECT id::text AS id FROM platform.chunks WHERE project_id = %s AND revision_id = %s",
+                (source_project_id, ks["active_revision_id"]),
             )
-            SELECT gen_random_uuid(), %s, %s, %s, service_slug, source_type,
-                   path, line_start, line_end, symbol, heading, text_hash, text
-            FROM platform.chunks
-            WHERE project_id = %s AND revision_id = %s
-            """,
-            (project_id, new_ks_id, new_rev_id, source_project_id, ks["active_revision_id"]),
-        )
+        }
+        for old_id, new_id in chunk_ids.items():
+            db.execute(
+                """
+                INSERT INTO platform.chunks (
+                    id, project_id, source_id, revision_id, service_slug, source_type,
+                    path, line_start, line_end, symbol, heading, text_hash, text
+                )
+                SELECT %s, %s, %s, %s, service_slug, source_type,
+                       path, line_start, line_end, symbol, heading, text_hash, text
+                FROM platform.chunks
+                WHERE project_id = %s AND id = %s
+                """,
+                (new_id, project_id, new_ks_id, new_rev_id, source_project_id, old_id),
+            )
+        if vectors is not None and chunk_ids:
+            vectors.copy(
+                source_project_id=source_project_id,
+                source_revision_id=ks["active_revision_id"],
+                project_id=project_id,
+                source_id=new_ks_id,
+                revision_id=new_rev_id,
+                chunk_ids=chunk_ids,
+            )
         pinned.append(new_rev_id)
 
     if ingestion_key_file:
@@ -436,47 +506,52 @@ def list_validated_memories(db: SqlExecutor, project_id: str) -> list[str]:
     return [str(r["id"]) for r in rows]
 
 
-def record_dev_memory(
+def load_history(path: str | Path) -> list[dict[str, Any]]:
+    """Reviewed past incidents. They come from the dev split only and are written before any run."""
+    entries = json.loads(Path(path).read_text(encoding="utf-8"))["incidents"]
+    for entry in entries:
+        if not str(entry["from_case"]).startswith("mc-d"):
+            raise PermissionError(f"History entry {entry['from_case']!r} is not from the dev split")
+        assert_no_leaks({"summary": entry["summary"], "signals": entry["signals"], "resolution": entry["resolution"]})
+    return entries
+
+
+def seed_history(
     db: SqlExecutor,
     *,
-    split: str,
     project_id: str,
-    incident_id: str,
-    investigation_id: str | None,
-    cause_category: str,
-    origin_service: str,
-    affected_services: list[str],
-    signals: list[str],
-    summary: str,
-    resolution: str,
-    occurred_at_iso: str,
-) -> str:
-    """Record a validated memory entry. Strictly forbidden outside the dev split."""
-    if split != "dev":
-        raise PermissionError(
-            f"Refusing to record incident_memory for split {split!r}; only 'dev' cases may be remembered."
+    entries: list[dict[str, Any]],
+    current_case_id: str,
+    now: datetime | None = None,
+) -> int:
+    """Give a case project its reviewed past incidents, leaving out the case that is being evaluated."""
+    base = now or datetime.now(timezone.utc)
+    kept = [e for e in entries if e["from_case"] != current_case_id]
+    for idx, entry in enumerate(kept):
+        occurred = (base - timedelta(days=7 + idx)).isoformat()
+        incident_id = str(uuid.uuid4())
+        db.execute(
+            """
+            INSERT INTO platform.incidents (
+                id, project_id, fingerprint, title, state, severity, origin,
+                affected_services, occurrence_count, version, opened_at, last_seen_at
+            ) VALUES (%s, %s, %s, %s, 'RESOLVED', 'medium', 'manual', %s, 1, 1, %s, %s)
+            """,
+            (
+                incident_id, project_id, make_incident_fingerprint(project_id, -1 - idx), make_incident_title(-1 - idx),
+                entry["affected_services"], occurred, occurred,
+            ),
         )
-    mem_id = str(uuid.uuid4())
-    db.execute(
-        """
-        INSERT INTO platform.incident_memory (
-            id, project_id, incident_id, investigation_id, revision, trust,
-            cause_category, origin_service, affected_services, signals,
-            summary, resolution, reviewed_at, occurred_at
-        ) VALUES (%s, %s, %s, %s, 1, 'validated', %s, %s, %s, %s, %s, %s, now(), %s)
-        """,
-        (
-            mem_id,
-            project_id,
-            incident_id,
-            investigation_id,
-            cause_category,
-            origin_service,
-            affected_services,
-            signals,
-            summary,
-            resolution,
-            occurred_at_iso,
-        ),
-    )
-    return mem_id
+        db.execute(
+            """
+            INSERT INTO platform.incident_memory (
+                id, project_id, incident_id, revision, trust, cause_category, origin_service,
+                affected_services, signals, summary, resolution, reviewed_at, occurred_at
+            ) VALUES (%s, %s, %s, 1, 'validated', %s, %s, %s, %s, %s, %s, now(), %s)
+            """,
+            (
+                str(uuid.uuid4()), project_id, incident_id, entry["cause_category"], entry["origin_service"],
+                entry["affected_services"], entry["signals"], entry["summary"], entry["resolution"], occurred,
+            ),
+        )
+    return len(kept)

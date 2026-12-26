@@ -13,9 +13,9 @@ import pytest
 from evaluations.matched.budget import BudgetExhausted, BudgetLedger
 from evaluations.matched.freeze import check_and_record_paid_run, verify_manifest, write_manifest
 from evaluations.matched.injectors import ChangeRecordInjector, CompositeInjector, FaultWatchdog
-from evaluations.matched.runner import RunnerConfig, load_existing_results, run_matched_eval
+from evaluations.matched.runner import DEFAULT_HISTORY_PATH, RunnerConfig, load_existing_results, run_matched_eval
 from evaluations.matched.schema import validate_matched_dataset
-from evaluations.matched.store import record_dev_memory
+from evaluations.matched.store import VectorCopier, create_case_project, load_history, seed_history
 
 
 class _FakeDb:
@@ -245,16 +245,60 @@ def test_freeze_refuses_tampered_manifest_and_second_paid_run(tmp_path: Path) ->
         verify_manifest(manifest_path, root=tmp_path)
 
 
-def test_agent_memory_only_allows_dev_split() -> None:
+def test_history_comes_from_dev_only_and_leaves_out_the_current_case(tmp_path: Path) -> None:
+    entries = load_history(DEFAULT_HISTORY_PATH)
+    dev = json.loads((DEFAULT_HISTORY_PATH.parent / "dev.json").read_text(encoding="utf-8"))["cases"]
+    causes = {c["case_id"]: [(x["category"], x["service"]) for x in c["expected"]["causes"]] for c in dev}
+    assert all((e["cause_category"], e["origin_service"]) in causes[e["from_case"]] for e in entries)
+
     db = _FakeDb()
-    for split in ("validation", "independent"):
-        with pytest.raises(PermissionError, match="only 'dev'"):
-            record_dev_memory(
-                db, split=split, project_id="p1", incident_id="i1", investigation_id=None,
-                cause_category="dependency_outage", origin_service="sim-payment",
-                affected_services=["sim-payment"], signals=[], summary="s", resolution="r",
-                occurred_at_iso="2026-01-01T00:00:00Z",
-            )
+    assert seed_history(db, project_id="p1", entries=entries, current_case_id="mc-d03") == len(entries) - 1
+    assert seed_history(db, project_id="p2", entries=entries, current_case_id="mc-i017") == len(entries)
+    memories = [p for sql, p in db.executed if "INSERT INTO platform.incident_memory" in sql]
+    incidents = {p[0] for sql, p in db.executed if "INSERT INTO platform.incidents" in sql}
+    assert all(m[2] in incidents for m in memories)
+
+    for case in ("mc-v01", "mc-i001"):
+        path = tmp_path / f"{case}.json"
+        path.write_text(json.dumps({"incidents": [{**entries[0], "from_case": case}]}), encoding="utf-8")
+        with pytest.raises(PermissionError, match="dev split"):
+            load_history(path)
+
+
+class _KnowledgeDb(_FakeDb):
+    def query(self, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+        if "FROM platform.knowledge_sources" in sql:
+            return [{"id": "s", "type": "runbook", "uri": "u", "display_name": "d", "active_revision_id": "22222222-2222-4222-8222-222222222222"}]
+        if "FROM platform.chunks" in sql:
+            return [{"id": "33333333-3333-4333-8333-333333333333"}]
+        return super().query(sql, params)
+
+
+def test_case_project_copies_vectors_under_its_own_scope() -> None:
+    sent: list[tuple[str, str, dict[str, Any]]] = []
+    stored = [{"id": "33333333-3333-4333-8333-333333333333", "vector": [0.1], "payload": {"project_id": "old", "revision_id": "old", "path": "a.md"}}]
+
+    class _Copier(VectorCopier):
+        def _send(self, method: str, suffix: str, body: dict[str, Any]) -> dict[str, Any]:
+            sent.append((method, suffix, body))
+            return {"result": {"points": stored, "next_page_offset": None}}
+
+    db = _KnowledgeDb()
+    copier = _Copier("http://q", "c")
+    project = create_case_project(
+        db, run_tag="r", case_index=0, seed=1, source_project_id="11111111-1111-4111-8111-111111111111", vectors=copier,
+    )
+    point = sent[-1][2]["points"][0]
+    chunk_insert = next(p for sql, p in db.executed if "INSERT INTO platform.chunks" in sql)
+    assert point["id"] == chunk_insert[0] != stored[0]["id"]
+    assert point["payload"]["project_id"] == project.project_id
+    assert point["payload"]["revision_id"] == project.pinned_revisions[0]
+
+    stored.clear()
+    with pytest.raises(RuntimeError, match="0 of 1"):
+        create_case_project(
+            db, run_tag="r", case_index=1, seed=1, source_project_id="11111111-1111-4111-8111-111111111111", vectors=copier,
+        )
 
 
 def test_overlap_caps_engine_concurrency_at_two(tmp_path: Path) -> None:

@@ -38,6 +38,9 @@ def collect_manifest_files(
     files: list[Path] = []
     if dataset_path.is_file():
         files.append(dataset_path.resolve())
+        history = dataset_path.parent / "history.json"
+        if history.is_file():
+            files.append(history.resolve())
     if engine_dir.is_dir():
         files.extend(sorted(p.resolve() for p in engine_dir.rglob("*.py") if p.is_file()))
     if prompts_dir is not None and prompts_dir.is_dir():

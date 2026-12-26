@@ -54,9 +54,13 @@ from evaluations.matched.store import (
     finish_investigation,
     insert_running_investigation,
     list_validated_memories,
-    record_dev_memory,
+    load_history,
+    seed_history,
+    VectorCopier,
     wait_for_active_revisions,
 )
+
+DEFAULT_HISTORY_PATH = Path(__file__).resolve().parent.parent / "datasets" / "matched" / "history.json"
 
 # Deterministic Mulberry32 PRNG matching simulation/traffic/lib.js
 def _mulberry32(seed: int) -> Callable[[], float]:
@@ -322,6 +326,10 @@ class RunnerConfig:
     toxiproxy_url: str = ""
     sim_dsn: str = ""
     service_fault_urls: dict[str, str] = field(default_factory=dict)
+    qdrant_url: str = ""
+    qdrant_collection: str = ""
+    qdrant_api_key: str = ""
+    history_path: str = ""
 
     @classmethod
     def from_env(cls, **overrides: Any) -> "RunnerConfig":
@@ -344,6 +352,10 @@ class RunnerConfig:
             "toxiproxy_url": os.environ.get("TOXIPROXY_URL", ""),
             "sim_dsn": os.environ.get("DATABASE_URL_SIMULATION", ""),
             "service_fault_urls": svc_urls,
+            "qdrant_url": os.environ.get("QDRANT_URL", ""),
+            "qdrant_collection": os.environ.get("EVAL_QDRANT_COLLECTION", ""),
+            "qdrant_api_key": os.environ.get("QDRANT_API_KEY", ""),
+            "history_path": str(DEFAULT_HISTORY_PATH),
         }
         data.update(overrides)
         return cls(**data)
@@ -406,9 +418,9 @@ def _execute_strategy(
         "provider_mode": cfg.provider,
         "strategy": strategy,
         "max_query_rewrites": 1,
-        "max_input_tokens": 6000,
-        "max_output_tokens": 1024,
-        "max_tool_calls": 24 if strategy in {"agent", "agent_memory"} else 12,
+        "max_input_tokens": 9000,
+        "max_output_tokens": 1800,
+        "max_tool_calls": 24,
         "max_generations": 3 if strategy in {"agent", "agent_memory"} else 1,
         "max_cost_usd": min(0.25, cfg.max_cost_per_run_usd),
     }
@@ -552,8 +564,9 @@ def _default_poll_incidents(
             headers=headers,
             timeout_seconds=10.0,
         )
-        if st == 200 and body.get("items"):
-            return list(body["items"])
+        found = [i for i in body.get("items") or [] if i.get("state") != "RESOLVED"] if st == 200 else []
+        if found:
+            return found
         sleep_fn(2.0)
     return []
 
@@ -625,7 +638,8 @@ def run_matched_eval(
     pending_futures: list[concurrent.futures.Future[dict[str, Any]]] = []
     budget_stopped = False
     recorded_results: list[dict[str, Any]] = []
-    dev_memories_recorded: list[dict[str, Any]] = []
+    history = load_history(cfg.history_path) if cfg.history_path else []
+    vectors = VectorCopier(cfg.qdrant_url, cfg.qdrant_collection, cfg.qdrant_api_key) if cfg.qdrant_url else None
     skipped_pairs = 0
 
     def _collect_future(fut: concurrent.futures.Future[dict[str, Any]]) -> dict[str, Any]:
@@ -656,6 +670,7 @@ def run_matched_eval(
                 source_project_id=cfg.source_project_id,
                 ingestion_key_file=cfg.ingestion_key_file,
                 forbidden_case_ids=forbidden_case_ids,
+                vectors=vectors,
             )
             wait_for_active_revisions(
                 db,
@@ -665,23 +680,8 @@ def run_matched_eval(
                 sleep_fn=sleep_fn,
             )
 
-            # Seed validated dev memories into dev case projects only (never validation/independent).
-            if dataset.split == "dev":
-                for mem in dev_memories_recorded:
-                    record_dev_memory(
-                        db,
-                        split="dev",
-                        project_id=project.project_id,
-                        incident_id=mem["incident_id"],
-                        investigation_id=mem.get("investigation_id"),
-                        cause_category=mem["cause_category"],
-                        origin_service=mem["origin_service"],
-                        affected_services=mem["affected_services"],
-                        signals=mem["signals"],
-                        summary=mem["summary"],
-                        resolution=mem["resolution"],
-                        occurred_at_iso=mem["occurred_at_iso"],
-                    )
+            # Every split gets the same reviewed history; only the memory strategy may read it.
+            seed_history(db, project_id=project.project_id, entries=history, current_case_id=case.case_id)
             available_memories = list_validated_memories(db, project.project_id)
 
             traffic = (
@@ -740,6 +740,10 @@ def run_matched_eval(
                 finally:
                     fault_cleared_at = now_fn()
                     traffic.stop()
+            # A fault that survives its case would spoil every case after it.
+            left = [k for k, ok in active_injector.watchdog.verify_all_cleared(handles).items() if not ok]
+            if left:
+                raise RuntimeError(f"Faults are still active: {', '.join(left)}")
 
             if poll_incidents_fn is not None:
                 incidents = poll_incidents_fn(project.project_id)
@@ -752,6 +756,10 @@ def run_matched_eval(
                     sleep_fn=sleep_fn,
                 )
 
+            incidents = sorted(
+                (i for i in incidents if (_parse_iso(i.get("opened_at")) or window_start) >= window_start - timedelta(seconds=30)),
+                key=lambda i: str(i.get("opened_at") or ""),
+            )
             detected = len(incidents) > 0
             incident_count = len(incidents)
             detection_latency_ms: float | None = None
@@ -842,40 +850,6 @@ def run_matched_eval(
             if cfg.overlap and budget_stopped:
                 _drain_pending()
                 break
-
-            # Only dev split cases may ever be recorded into reviewed incident_memory.
-            if dataset.split == "dev" and case.expected.incident and case.expected.causes and not cfg.overlap:
-                primary = case.expected.causes[0]
-                inv_ref = recorded_results[-1]["investigation_id"] if recorded_results else None
-                aff = sorted({c.service for c in case.expected.causes})
-                occurred_iso = _to_iso(fault_started_at)
-                record_dev_memory(
-                    db,
-                    split=dataset.split,
-                    project_id=project.project_id,
-                    incident_id=incident_id,
-                    investigation_id=inv_ref,
-                    cause_category=primary.category,
-                    origin_service=primary.service,
-                    affected_services=aff,
-                    signals=[],
-                    summary=case.label_note,
-                    resolution="Reviewed dev case outcome",
-                    occurred_at_iso=occurred_iso,
-                )
-                dev_memories_recorded.append(
-                    {
-                        "incident_id": incident_id,
-                        "investigation_id": inv_ref,
-                        "cause_category": primary.category,
-                        "origin_service": primary.service,
-                        "affected_services": aff,
-                        "signals": [],
-                        "summary": case.label_note,
-                        "resolution": "Reviewed dev case outcome",
-                        "occurred_at_iso": occurred_iso,
-                    }
-                )
 
         _drain_pending()
     finally:

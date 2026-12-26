@@ -622,7 +622,7 @@ class FaultWatchdog:
         errors: list[str] = []
         for handle in handles:
             inj = self.injectors.get(handle.injector)
-            if inj is None:
+            if inj is None or handle.cleared:
                 continue
             try:
                 inj.clear(handle)
