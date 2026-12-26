@@ -24,6 +24,7 @@ import {
   KnowledgeIndexer,
   type SourceFileInput,
 } from './knowledge/indexer';
+import { serviceForPath } from './knowledge/service-slug';
 import { HttpQdrantClient } from './knowledge/qdrant';
 import { NotificationDispatcher } from './notifications';
 import { OutboxPoller } from './outbox/outbox-poller';
@@ -215,15 +216,17 @@ export class WorkerRuntimeService implements OnModuleInit, OnModuleDestroy {
         if (files.length === 0) {
           return { skipped: true, reason: 'no_files_resolved' };
         }
+        const services = await this.pool!.query<{ slug: string }>(
+          `SELECT DISTINCT slug FROM platform.services WHERE project_id = $1`,
+          [job.data.project_id],
+        );
+        const slugs = services.rows.map((r) => r.slug);
         return indexer.indexSource({
           projectId: job.data.project_id,
           sourceId: payload.source_id,
           sourceType: payload.source_type ?? payload.type ?? 'runbook',
           revision: payload.revision ?? `rev-${Date.now()}`,
-          files,
-          collectionName:
-            process.env.QDRANT_COLLECTION_NAME ??
-            'knowledge_chunks__fixture_fixture_hash_dim64',
+          files: files.map((f) => ({ ...f, service_slug: f.service_slug ?? serviceForPath(f.path, slugs) })),
         });
       },
       { connection },
@@ -336,27 +339,6 @@ const TEXT_EXTENSIONS = new Set([
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', '.venv', 'coverage']);
 
-const KNOWN_SERVICES = [
-  'payment',
-  'order',
-  'inventory',
-  'auth',
-  'gateway',
-  'api',
-  'worker',
-  'ai-engine',
-  'telemetry-adapter',
-  'sim-controller',
-];
-
-function inferServiceSlug(relPath: string): string | null {
-  const lower = relPath.toLowerCase();
-  for (const svc of KNOWN_SERVICES) {
-    if (lower.includes(svc)) return svc;
-  }
-  return null;
-}
-
 async function loadFilesFromUri(rawUri: string): Promise<SourceFileInput[]> {
   const repoRoot = process.env.KNOWLEDGE_ROOT_DIR
     ? path.resolve(process.env.KNOWLEDGE_ROOT_DIR)
@@ -377,7 +359,7 @@ async function loadFilesFromUri(rawUri: string): Promise<SourceFileInput[]> {
   if (stat.isFile()) {
     const rel = path.relative(repoRoot, target).replace(/\\/g, '/');
     const content = await fs.readFile(target, 'utf8');
-    return [{ path: rel, content, service_slug: inferServiceSlug(rel) }];
+    return [{ path: rel, content, service_slug: null }];
   }
 
   if (!stat.isDirectory()) {
@@ -395,7 +377,7 @@ async function loadFilesFromUri(rawUri: string): Promise<SourceFileInput[]> {
       } else if (entry.isFile() && TEXT_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
         const rel = path.relative(repoRoot, full).replace(/\\/g, '/');
         const content = await fs.readFile(full, 'utf8');
-        results.push({ path: rel, content, service_slug: inferServiceSlug(rel) });
+        results.push({ path: rel, content, service_slug: null });
       }
     }
   }

@@ -26,6 +26,8 @@ export interface QdrantClient {
   upsertPoints(collectionName: string, points: QdrantPoint[]): Promise<void>;
 }
 
+const UPSERT_BATCH = 128;
+
 export class HttpQdrantClient implements QdrantClient {
   private readonly baseUrl: string;
 
@@ -78,8 +80,12 @@ export class HttpQdrantClient implements QdrantClient {
     collectionName: string,
     points: QdrantPoint[],
   ): Promise<void> {
-    if (points.length === 0) return;
+    for (let i = 0; i < points.length; i += UPSERT_BATCH) {
+      await this.upsertBatch(collectionName, points.slice(i, i + UPSERT_BATCH));
+    }
+  }
 
+  private async upsertBatch(collectionName: string, points: QdrantPoint[]): Promise<void> {
     const res = await fetch(
       `${this.baseUrl}/collections/${encodeURIComponent(collectionName)}/points?wait=true`,
       {
