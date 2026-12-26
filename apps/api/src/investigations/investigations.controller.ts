@@ -72,6 +72,18 @@ export class InvestigationsController {
     );
   }
 
+  @Get('investigations/:id/steps')
+  @UseGuards(JwtAuthGuard, InvestigationRbacGuard)
+  async listSteps(
+    @Param('id') investigationId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.investigationsService.listSteps(
+      investigationId,
+      req.projectContext!.projectId,
+    );
+  }
+
   @Post('investigations/:id/cancel')
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard, InvestigationRbacGuard)

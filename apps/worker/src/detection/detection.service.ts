@@ -13,19 +13,25 @@ import {
   evaluateLatencyWindow,
   extractDependencyName,
   getWindowBounds,
+  INFRASTRUCTURE_RULE_ID,
+  INFRASTRUCTURE_RULE_VERSION,
   isDependencyFailureEvent,
   isRecoveryObserved,
   isWindowFinalized,
   LATENCY_RULE_ID,
   LATENCY_RULE_VERSION,
   LATE_EVENT_GRACE_MS,
+  latencyThreshold,
   RECOVERY_CONSECUTIVE_WINDOWS,
+  SILENCE_RULE_ID,
+  SILENCE_RULE_VERSION,
   WINDOW_DURATION_MS,
 } from './detection.rules';
 import type {
   AlertRecord,
   DetectionEvaluationOutcome,
   DetectorWindowRecord,
+  IncidentRecord,
   TelemetryEventRecord,
 } from './detection.types';
 
@@ -184,6 +190,11 @@ export class DetectionService {
         windowEndIso: params.windowEndIso,
         events: svcEvents,
         previousWindow: prevLatencyWindow,
+        thresholdMs: latencyThreshold(
+          (await this.repo.listRecentDetectorWindows(params.projectId, LATENCY_RULE_ID, LATENCY_RULE_VERSION, scopeKey, 20)).filter(
+            (w) => Date.parse(w.window_start) < Date.parse(prevWindowStartIso),
+          ),
+        ),
       });
 
       this.validators.assertValid(
@@ -212,11 +223,14 @@ export class DetectionService {
           scopeKey,
           RECOVERY_CONSECUTIVE_WINDOWS,
         );
-        if (isRecoveryObserved(recent)) {
-          const activeIncidents = await this.repo.findActiveIncidentsForService(
-            params.projectId,
-            serviceSlug,
-          );
+        if (
+          isRecoveryObserved(recent) &&
+          !(await this.repo.hasBreachSince(params.projectId, serviceSlug, recent[recent.length - 1]!.window_start))
+        ) {
+          const activeIncidents: IncidentRecord[] = [];
+          for (const incident of await this.repo.findActiveIncidentsForService(params.projectId, serviceSlug)) {
+            if (!(await this.repo.hasRecoveryRecorded(incident))) activeIncidents.push(incident);
+          }
           if (activeIncidents.length > 0) {
             await this.repo.withTransaction(async (client) => {
               for (const incident of activeIncidents) {
@@ -274,7 +288,51 @@ export class DetectionService {
       );
     }
 
+    await this.evaluateInfrastructure(params, outcome);
     return outcome;
+  }
+
+  private async evaluateInfrastructure(
+    params: { projectId: string; windowStartIso: string; windowEndIso: string },
+    outcome: DetectionEvaluationOutcome,
+  ): Promise<void> {
+    const base = { project_id: params.projectId, window_start: params.windowStartIso, window_end: params.windowEndIso };
+    for (const f of await this.repo.infrastructureFailures(params.projectId, params.windowStartIso, params.windowEndIso)) {
+      await this.persistAndDispatch(
+        {
+          window: {
+            ...base,
+            rule_id: INFRASTRUCTURE_RULE_ID,
+            rule_version: INFRASTRUCTURE_RULE_VERSION,
+            scope_key: `${f.environment}:${f.target}:${f.source_type}`,
+            metrics: { request_count: 0, error_count: f.events, error_ratio: null, p95_latency_ms: null },
+            result: 'breached',
+          },
+          environment: f.environment,
+          target: f.target,
+          affectedServices: [f.target],
+          signature: `${INFRASTRUCTURE_RULE_ID}:${f.source_type}`,
+          title: `${f.source_type} reported ${f.operation} for ${f.target} (${f.environment})`,
+        },
+        outcome,
+      );
+    }
+    // Silence is recorded so that it is never read as health, but quiet traffic alone does not open an incident.
+    const silent = await this.repo.silentServices(params.projectId, params.windowStartIso, params.windowEndIso);
+    if (silent.length === 0) return;
+    await this.repo.withTransaction(async (client) => {
+      for (const s of silent) {
+        await this.repo.upsertDetectorWindow(client, {
+          ...base,
+          rule_id: SILENCE_RULE_ID,
+          rule_version: SILENCE_RULE_VERSION,
+          scope_key: `${s.environment}:${s.service_slug}`,
+          metrics: { request_count: 0, error_count: 0, error_ratio: null, p95_latency_ms: null },
+          result: 'silence',
+        });
+        outcome.windowsPersisted += 1;
+      }
+    });
   }
 
   private async persistAndDispatch(
@@ -338,14 +396,23 @@ export class DetectionService {
       }
       outcome.alertsCreated += 1;
 
-      const { incident, isNew } = await this.repo.upsertActiveIncident(client, {
+      const related = await this.repo.joinRelatedIncident(client, {
         projectId: params.window.project_id,
         fingerprint,
-        title: params.title.slice(0, 256),
-        severity,
         affectedServices: params.affectedServices,
-        seenAtIso: params.window.window_end,
+        windowStartIso: params.window.window_start,
+        windowEndIso: params.window.window_end,
       });
+      const { incident, isNew } = related
+        ? { incident: related, isNew: false }
+        : await this.repo.upsertActiveIncident(client, {
+            projectId: params.window.project_id,
+            fingerprint,
+            title: params.title.slice(0, 256),
+            severity,
+            affectedServices: params.affectedServices,
+            seenAtIso: params.window.window_end,
+          });
 
       await this.repo.linkIncidentAlert(
         client,

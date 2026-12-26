@@ -156,10 +156,11 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
 
-      - name: Run API queries against PostgreSQL
+      - name: Run API and detection queries against PostgreSQL
         run: |
-          pnpm install --frozen-lockfile --filter @incidentiq/api...
+          pnpm install --frozen-lockfile --filter @incidentiq/api... --filter @incidentiq/worker...
           pnpm --filter @incidentiq/api test:database
+          pnpm --filter @incidentiq/worker test:database
 
       - name: Tear down stores
         if: always()
