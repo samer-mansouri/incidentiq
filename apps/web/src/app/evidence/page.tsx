@@ -3,7 +3,7 @@
 import React, { Suspense, useMemo, useState } from "react";
 import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
-import { formatDateTime, formatNumber } from "@/lib/format";
+import { formatDateTime, formatDuration, formatNumber } from "@/lib/format";
 import { useQueryState } from "@/lib/query";
 import { buildTopology } from "@/lib/trace";
 import { type ResourceError, toResourceError, useResource } from "@/lib/use-resource";
@@ -16,7 +16,7 @@ import { LogTable } from "@/components/telemetry/LogTable";
 import { ServiceGraph } from "@/components/telemetry/ServiceGraph";
 import { TraceDrawer } from "@/components/telemetry/TraceDrawer";
 import { Button } from "@/components/ui/Button";
-import { SearchField, SelectField } from "@/components/ui/Field";
+import { SearchField, SelectField, TextField } from "@/components/ui/Field";
 import { Notice, Panel } from "@/components/ui/Panel";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { Table, Td, Th } from "@/components/ui/Table";
@@ -43,9 +43,10 @@ const LEVEL_OPTIONS = [
   { value: "DEBUG,TRACE", label: "Debug and trace" },
 ];
 
-type View = "logs" | "map";
+type View = "logs" | "traces" | "map";
 const TABS: Array<{ id: View; label: string }> = [
   { id: "logs", label: "Logs" },
+  { id: "traces", label: "Traces" },
   { id: "map", label: "Service map" },
 ];
 
@@ -290,11 +291,144 @@ function ServiceMap({ projectId, onTrace }: { projectId: string; onTrace: (id: s
   );
 }
 
+function TraceExplorer({ projectId, onTrace }: { projectId: string; onTrace: (id: string) => void }) {
+  const [params, setParams] = useQueryState();
+  const service = params.get("service") ?? "";
+  const outcome = params.get("outcome") === "error" ? "error" : "all";
+  const minDuration = params.get("min_duration_ms") ?? "";
+  const window_ = params.get("window") ?? "1h";
+  const filtered = Boolean(service || outcome === "error" || minDuration);
+
+  const key = JSON.stringify([projectId, service, outcome, minDuration, window_]);
+  const traces = useResource(key, () =>
+    apiClient.searchTraces(projectId, {
+      from: windowStart(window_),
+      service: service || undefined,
+      outcome,
+      min_duration_ms: Number(minDuration) > 0 ? Number(minDuration) : undefined,
+      limit: 50,
+    })
+  );
+  const services = useResource(projectId, () => apiClient.listProjectServices(projectId));
+  const serviceOptions = [
+    { value: "", label: "All services" },
+    ...[
+      ...new Set([
+        ...(services.data?.map((s) => s.slug ?? "").filter(Boolean) ?? []),
+        ...(traces.data?.flatMap((t) => t.services) ?? []),
+        ...(service ? [service] : []),
+      ]),
+    ]
+      .sort()
+      .map((s) => ({ value: s, label: s })),
+  ];
+  const clear = () => setParams({ service: null, outcome: null, min_duration_ms: null, window: null });
+
+  return (
+    <Panel flush>
+      <div className="grid grid-cols-2 gap-2 border-b border-line p-3 lg:grid-cols-[repeat(4,minmax(0,12rem))_auto_auto]">
+        <SelectField
+          label="Service"
+          hideLabel
+          value={service}
+          onChange={(v) => setParams({ service: v || null })}
+          options={serviceOptions}
+        />
+        <SelectField
+          label="Outcome"
+          hideLabel
+          value={outcome}
+          onChange={(v) => setParams({ outcome: v === "error" ? "error" : null })}
+          options={[
+            { value: "all", label: "All outcomes" },
+            { value: "error", label: "Errors only" },
+          ]}
+        />
+        <TextField
+          label="Min duration (ms)"
+          hideLabel
+          inputMode="numeric"
+          placeholder="Min duration (ms)"
+          value={minDuration}
+          onChange={(v) => setParams({ min_duration_ms: v || null })}
+        />
+        <SelectField
+          label="Time"
+          hideLabel
+          value={window_}
+          onChange={(v) => setParams({ window: v === "1h" ? null : v })}
+          options={WINDOW_OPTIONS.filter((o) => o.value !== "")}
+        />
+        <Button variant="ghost" onClick={clear} disabled={!filtered}>
+          Clear filters
+        </Button>
+        <Button onClick={() => void traces.reload()} disabled={traces.refreshing} className="col-span-2 lg:col-span-1">
+          Refresh
+        </Button>
+      </div>
+      {traces.error && (
+        <div className="p-3">
+          <ErrorState title="Traces unavailable" {...traces.error} onRetry={() => void traces.reload()} />
+        </div>
+      )}
+      {traces.loading ? (
+        <SkeletonRows rows={8} label="Searching traces" />
+      ) : !traces.data || traces.data.length === 0 ? (
+        <EmptyState
+          title={filtered ? "No traces match these filters" : "No traces recorded in this window"}
+          description={filtered ? "Try a lower minimum duration or wider window." : "Traces appear once services send span batches."}
+          action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined}
+        />
+      ) : (
+        <Table label="Recorded traces">
+          <thead>
+            <tr>
+              <Th>Trace</Th>
+              <Th>Operation</Th>
+              <Th className="hidden md:table-cell">Services</Th>
+              <Th>Outcome</Th>
+              <Th align="right">Spans</Th>
+              <Th align="right">Duration</Th>
+              <Th align="right" className="hidden sm:table-cell">Started</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {traces.data.map((trace) => (
+              <tr key={trace.trace_id} className="hover:bg-sunken">
+                <Td>
+                  <button
+                    type="button"
+                    onClick={() => onTrace(trace.trace_id)}
+                    className="rounded font-mono text-xs text-accent hover:underline"
+                  >
+                    {trace.trace_id.slice(0, 12)}
+                  </button>
+                </Td>
+                <Td className="font-mono text-xs">{trace.operation}</Td>
+                <Td className="hidden font-mono text-xs md:table-cell">{trace.services.join(", ")}</Td>
+                <Td className={trace.error_spans > 0 ? "font-medium text-critical" : "text-ok"}>
+                  {trace.error_spans > 0 ? `${trace.error_spans} error` : "OK"}
+                </Td>
+                <Td align="right">{formatNumber(trace.spans)}</Td>
+                <Td align="right">{formatDuration(trace.duration_ms)}</Td>
+                <Td align="right" className="hidden sm:table-cell">
+                  <Time value={trace.started_at} format="clock" />
+                </Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+    </Panel>
+  );
+}
+
 function Telemetry() {
   const { status, selectedProjectId } = useAuth();
   const [params, setParams] = useQueryState();
   const project = status === "authenticated" ? selectedProjectId : null;
-  const view: View = params.get("view") === "map" ? "map" : "logs";
+  const viewParam = params.get("view");
+  const view: View = viewParam === "map" ? "map" : viewParam === "traces" ? "traces" : "logs";
   const trace = params.get("trace");
   const openTrace = (id: string) => setParams({ trace: id });
 
@@ -306,7 +440,13 @@ function Telemetry() {
         <>
           <Tabs label="Telemetry views" idBase="telemetry" items={TABS} value={view} onChange={(next) => setParams({ view: next === "logs" ? null : next })} />
           <TabPanel idBase="telemetry" id={view} key={view}>
-            {view === "map" ? <ServiceMap projectId={project} onTrace={openTrace} /> : <LogExplorer projectId={project} onTrace={openTrace} />}
+            {view === "map" ? (
+              <ServiceMap projectId={project} onTrace={openTrace} />
+            ) : view === "traces" ? (
+              <TraceExplorer projectId={project} onTrace={openTrace} />
+            ) : (
+              <LogExplorer projectId={project} onTrace={openTrace} />
+            )}
           </TabPanel>
           {trace && /^[0-9a-f]{32}$/i.test(trace) && <TraceDrawer projectId={project} traceId={trace} onClose={() => setParams({ trace: null })} />}
         </>

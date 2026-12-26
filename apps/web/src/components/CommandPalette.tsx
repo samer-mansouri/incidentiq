@@ -55,7 +55,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     const go = (href: string) => () => router.push(href);
     const fixed: Command[] = [
       ...NAV_ITEMS.map((item) => ({ id: item.href, group: "Go to", label: item.label, hint: item.hint, icon: item.icon, run: go(item.href) })),
-      { id: "map", group: "Go to", label: "Service map", hint: "Dependencies observed in traces", icon: Waypoints, run: go("/evidence?view=map") },
+      { id: "traces", group: "Go to", label: "Trace search", hint: "Search recorded spans and waterfalls", icon: Waypoints, run: go("/evidence?view=traces") },
+      { id: "infra-events", group: "Go to", label: "Infrastructure events", hint: "Filter collector and platform events", icon: Waypoints, run: go("/infrastructure?view=events") },
+      { id: "notifications", group: "Go to", label: "Notification channels", hint: "Alert routing and delivery history", icon: Waypoints, run: go("/reliability?view=notifications") },
       ...projects
         .filter((project) => project.id !== selectedProjectId)
         .map((project) => ({ id: project.id, group: "Switch project", label: project.name, hint: project.environment, icon: FolderKanban, run: () => setSelectedProjectId(project.id) })),

@@ -2,32 +2,66 @@ import type {
   ApiError,
   AuthTokens,
   ClearFaultResponse,
+  ConversationMessage,
+  ConversationSendResponse,
+  CreatedEventSourceKey,
   CreateDemoRunRequest,
+  CreateEventSourceRequest,
   CreateIncidentRequest,
   CreateKnowledgeSourceRequest,
+  CreateNotificationChannelRequest,
   CreateReviewRequest,
+  CreateSloRequest,
   CursorPage,
   DemoRun,
+  DeploymentFilters,
+  DeploymentRecord,
+  EvaluationComparison,
   EvaluationSummaryItem,
+  EventSource,
   FaultInjectionResponse,
   FollowUpQuestionResponse,
   Incident,
+  IncidentConversation,
   IncidentListParams,
+  IncidentMemoryRecord,
   InjectFaultRequest,
+  InfraEvent,
+  InfraEventFilters,
   InvestigationRun,
+  InvestigationStep,
   KnowledgeSearchParams,
   KnowledgeSearchResponse,
   KnowledgeSource,
   LoginRequest,
   LoginResponse,
   LogSearchParams,
+  MemoryTrust,
+  MetricName,
+  MetricResult,
+  NotificationChannelRecord,
+  NotificationDeliveryRecord,
+  PostmortemBody,
+  PostmortemRecord,
   Project,
   ProjectService,
+  RecordMemoryRequest,
   RefreshResponse,
+  ReliabilityRange,
+  ReliabilitySummary,
   ReviewDecisionRecord,
+  RotatedEventSourceKey,
+  SloRecord,
+  SloReportItem,
   TelemetryEvent,
+  TimeRange,
+  Topology,
   TraceCorrelationResult,
+  TraceSearchParams,
+  TraceSpansResponse,
+  TraceSummary,
   TransitionIncidentStateRequest,
+  UpdateNotificationChannelRequest,
   User,
   AuditEvent,
   IncidentReport,
@@ -456,6 +490,11 @@ export class ApiClient {
       (rec.result as InvestigationRun["result"]) ??
       (findings?.structured_output as InvestigationRun["result"]) ??
       null;
+    const rawEvidence = Array.isArray(rec.evidence) ? rec.evidence : null;
+    const enrichedResult =
+      result && !result.evidence_registry && rawEvidence
+        ? { ...result, evidence_registry: rawEvidence as NonNullable<InvestigationRun["result"]>["evidence_registry"] }
+        : result;
     return {
       ...(rec as unknown as InvestigationRun),
       status,
@@ -465,7 +504,7 @@ export class ApiClient {
           : typeof rec.stage === "string"
             ? rec.stage
             : null,
-      result,
+      result: enrichedResult,
     };
   }
 
@@ -734,6 +773,333 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  }
+
+  // Infrastructure & Event Sources
+  async listEventSources(projectId: string): Promise<EventSource[]> {
+    const data = await this.request<unknown>(`/projects/${encodeURIComponent(projectId)}/event-sources`);
+    return normalizeCollection<EventSource>(data);
+  }
+
+  async createEventSource(
+    projectId: string,
+    payload: CreateEventSourceRequest
+  ): Promise<CreatedEventSourceKey> {
+    return this.request<CreatedEventSourceKey>(
+      `/projects/${encodeURIComponent(projectId)}/event-sources`,
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  }
+
+  async rotateEventSourceKey(projectId: string, sourceId: string): Promise<RotatedEventSourceKey> {
+    return this.request<RotatedEventSourceKey>(
+      `/projects/${encodeURIComponent(projectId)}/event-sources/${encodeURIComponent(sourceId)}/rotate`,
+      { method: "POST" }
+    );
+  }
+
+  async revokeEventSource(projectId: string, sourceId: string): Promise<{ id: string; revoked: boolean }> {
+    return this.request<{ id: string; revoked: boolean }>(
+      `/projects/${encodeURIComponent(projectId)}/event-sources/${encodeURIComponent(sourceId)}`,
+      { method: "DELETE" }
+    );
+  }
+
+  async listInfraEvents(
+    projectId: string,
+    params: InfraEventFilters = {}
+  ): Promise<CursorPage<InfraEvent>> {
+    const searchParams = new URLSearchParams();
+    if (params.source_type) searchParams.set("source_type", params.source_type);
+    if (params.service) searchParams.set("service", params.service);
+    if (params.severity) searchParams.set("severity", params.severity);
+    if (params.category) searchParams.set("category", params.category);
+    if (params.q) searchParams.set("q", params.q);
+    if (params.from) searchParams.set("from", params.from);
+    if (params.to) searchParams.set("to", params.to);
+    if (params.cursor) searchParams.set("cursor", params.cursor);
+    if (typeof params.limit === "number") searchParams.set("limit", String(params.limit));
+    const query = searchParams.toString();
+    const data = await this.request<unknown>(
+      `/projects/${encodeURIComponent(projectId)}/infrastructure/events${query ? `?${query}` : ""}`
+    );
+    return normalizeCursorPage<InfraEvent>(data);
+  }
+
+  async listDeployments(
+    projectId: string,
+    params: DeploymentFilters = {}
+  ): Promise<DeploymentRecord[]> {
+    const searchParams = new URLSearchParams();
+    if (params.service) searchParams.set("service", params.service);
+    if (params.from) searchParams.set("from", params.from);
+    if (params.to) searchParams.set("to", params.to);
+    const query = searchParams.toString();
+    const data = await this.request<unknown>(
+      `/projects/${encodeURIComponent(projectId)}/deployments${query ? `?${query}` : ""}`
+    );
+    return normalizeCollection<DeploymentRecord>(data);
+  }
+
+  async queryMetric(
+    projectId: string,
+    params: { metric: MetricName; service?: string; range?: TimeRange; from?: string; to?: string }
+  ): Promise<MetricResult> {
+    const searchParams = new URLSearchParams({ metric: params.metric });
+    if (params.service) searchParams.set("service", params.service);
+    if (params.from) searchParams.set("from", params.from);
+    if (params.to) searchParams.set("to", params.to);
+    if (!params.from && !params.to && params.range) searchParams.set("range", params.range);
+    return this.request<MetricResult>(
+      `/projects/${encodeURIComponent(projectId)}/metrics?${searchParams.toString()}`
+    );
+  }
+
+  // Topology
+  async getTopology(
+    projectId: string,
+    params: { range?: TimeRange; from?: string; to?: string } = {}
+  ): Promise<Topology> {
+    const searchParams = new URLSearchParams();
+    if (params.from) searchParams.set("from", params.from);
+    if (params.to) searchParams.set("to", params.to);
+    if (!params.from && !params.to) searchParams.set("range", params.range ?? "1h");
+    return this.request<Topology>(
+      `/projects/${encodeURIComponent(projectId)}/topology?${searchParams.toString()}`
+    );
+  }
+
+  // Trace Spans
+  async searchTraces(
+    projectId: string,
+    params: TraceSearchParams = {}
+  ): Promise<TraceSummary[]> {
+    const searchParams = new URLSearchParams();
+    if (params.from) searchParams.set("from", params.from);
+    if (params.to) searchParams.set("to", params.to);
+    if (params.service) searchParams.set("service", params.service);
+    if (params.outcome === "error") searchParams.set("outcome", "error");
+    if (typeof params.min_duration_ms === "number" && params.min_duration_ms > 0) {
+      searchParams.set("min_duration_ms", String(params.min_duration_ms));
+    }
+    if (typeof params.limit === "number") searchParams.set("limit", String(params.limit));
+    const query = searchParams.toString();
+    const data = await this.request<unknown>(
+      `/projects/${encodeURIComponent(projectId)}/traces${query ? `?${query}` : ""}`
+    );
+    return normalizeCollection<TraceSummary>(data);
+  }
+
+  async getTraceSpans(projectId: string, traceId: string): Promise<TraceSpansResponse> {
+    return this.request<TraceSpansResponse>(
+      `/projects/${encodeURIComponent(projectId)}/traces/${encodeURIComponent(traceId)}/spans`
+    );
+  }
+
+  // Investigation steps
+  async getInvestigationSteps(investigationId: string): Promise<InvestigationStep[]> {
+    const data = await this.request<unknown>(
+      `/investigations/${encodeURIComponent(investigationId)}/steps`
+    );
+    return normalizeCollection<InvestigationStep>(data);
+  }
+
+  // Incident Conversations
+  async listIncidentConversations(incidentId: string): Promise<IncidentConversation[]> {
+    const data = await this.request<unknown>(
+      `/incidents/${encodeURIComponent(incidentId)}/conversations`
+    );
+    return normalizeCollection<IncidentConversation>(data);
+  }
+
+  async createIncidentConversation(incidentId: string): Promise<IncidentConversation> {
+    return this.request<IncidentConversation>(
+      `/incidents/${encodeURIComponent(incidentId)}/conversations`,
+      { method: "POST" }
+    );
+  }
+
+  async listConversationMessages(
+    incidentId: string,
+    conversationId: string
+  ): Promise<ConversationMessage[]> {
+    const data = await this.request<unknown>(
+      `/incidents/${encodeURIComponent(incidentId)}/conversations/${encodeURIComponent(conversationId)}/messages`
+    );
+    return normalizeCollection<ConversationMessage>(data);
+  }
+
+  async sendConversationMessage(
+    incidentId: string,
+    conversationId: string,
+    content: string
+  ): Promise<ConversationSendResponse> {
+    return this.request<ConversationSendResponse>(
+      `/incidents/${encodeURIComponent(incidentId)}/conversations/${encodeURIComponent(conversationId)}/messages`,
+      { method: "POST", body: JSON.stringify({ content }) }
+    );
+  }
+
+  // Memory
+  async recordIncidentMemory(
+    incidentId: string,
+    payload: RecordMemoryRequest = {}
+  ): Promise<IncidentMemoryRecord> {
+    return this.request<IncidentMemoryRecord>(
+      `/incidents/${encodeURIComponent(incidentId)}/memory`,
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  }
+
+  async listProjectMemory(
+    projectId: string,
+    params: { trust?: MemoryTrust | ""; service?: string; limit?: number } = {}
+  ): Promise<IncidentMemoryRecord[]> {
+    const searchParams = new URLSearchParams();
+    if (params.trust) searchParams.set("trust", params.trust);
+    if (params.service) searchParams.set("service", params.service);
+    if (typeof params.limit === "number") searchParams.set("limit", String(params.limit));
+    const query = searchParams.toString();
+    const data = await this.request<unknown>(
+      `/projects/${encodeURIComponent(projectId)}/memory${query ? `?${query}` : ""}`
+    );
+    return normalizeCollection<IncidentMemoryRecord>(data);
+  }
+
+  async updateMemoryTrust(
+    projectId: string,
+    memoryId: string,
+    payload: { trust: "superseded" | "rejected"; reason: string }
+  ): Promise<IncidentMemoryRecord> {
+    return this.request<IncidentMemoryRecord>(
+      `/projects/${encodeURIComponent(projectId)}/memory/${encodeURIComponent(memoryId)}`,
+      { method: "PATCH", body: JSON.stringify(payload) }
+    );
+  }
+
+  // Postmortems
+  async listPostmortems(incidentId: string): Promise<PostmortemRecord[]> {
+    const data = await this.request<unknown>(
+      `/incidents/${encodeURIComponent(incidentId)}/postmortems`
+    );
+    return normalizeCollection<PostmortemRecord>(data);
+  }
+
+  async generatePostmortem(incidentId: string): Promise<PostmortemRecord> {
+    return this.request<PostmortemRecord>(
+      `/incidents/${encodeURIComponent(incidentId)}/postmortems`,
+      { method: "POST" }
+    );
+  }
+
+  async savePostmortem(incidentId: string, body: PostmortemBody): Promise<PostmortemRecord> {
+    return this.request<PostmortemRecord>(
+      `/incidents/${encodeURIComponent(incidentId)}/postmortems`,
+      { method: "PUT", body: JSON.stringify(body) }
+    );
+  }
+
+  async exportPostmortem(
+    incidentId: string,
+    version: number,
+    format: "markdown" | "json"
+  ): Promise<string> {
+    return this.request<string>(
+      `/incidents/${encodeURIComponent(incidentId)}/postmortems/${version}/export?format=${encodeURIComponent(format)}`,
+      {},
+      { rawText: true }
+    );
+  }
+
+  // SLOs & Reliability
+  async listSlos(projectId: string): Promise<SloRecord[]> {
+    const data = await this.request<unknown>(`/projects/${encodeURIComponent(projectId)}/slos`);
+    return normalizeCollection<SloRecord>(data);
+  }
+
+  async getSlosReport(projectId: string): Promise<SloReportItem[]> {
+    const data = await this.request<unknown>(`/projects/${encodeURIComponent(projectId)}/slos/report`);
+    return normalizeCollection<SloReportItem>(data);
+  }
+
+  async createSlo(projectId: string, payload: CreateSloRequest): Promise<SloRecord> {
+    return this.request<SloRecord>(`/projects/${encodeURIComponent(projectId)}/slos`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteSlo(projectId: string, sloId: string): Promise<{ deleted: true; id: string }> {
+    return this.request<{ deleted: true; id: string }>(
+      `/projects/${encodeURIComponent(projectId)}/slos/${encodeURIComponent(sloId)}`,
+      { method: "DELETE" }
+    );
+  }
+
+  async getReliabilitySummary(
+    projectId: string,
+    range: ReliabilityRange = "24h"
+  ): Promise<ReliabilitySummary> {
+    return this.request<ReliabilitySummary>(
+      `/projects/${encodeURIComponent(projectId)}/reliability?range=${encodeURIComponent(range)}`
+    );
+  }
+
+  // Notifications
+  async listNotificationChannels(projectId: string): Promise<NotificationChannelRecord[]> {
+    const data = await this.request<unknown>(
+      `/projects/${encodeURIComponent(projectId)}/notification-channels`
+    );
+    return normalizeCollection<NotificationChannelRecord>(data);
+  }
+
+  async createNotificationChannel(
+    projectId: string,
+    payload: CreateNotificationChannelRequest
+  ): Promise<NotificationChannelRecord> {
+    return this.request<NotificationChannelRecord>(
+      `/projects/${encodeURIComponent(projectId)}/notification-channels`,
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  }
+
+  async updateNotificationChannel(
+    projectId: string,
+    channelId: string,
+    payload: UpdateNotificationChannelRequest
+  ): Promise<NotificationChannelRecord> {
+    return this.request<NotificationChannelRecord>(
+      `/projects/${encodeURIComponent(projectId)}/notification-channels/${encodeURIComponent(channelId)}`,
+      { method: "PATCH", body: JSON.stringify(payload) }
+    );
+  }
+
+  async deleteNotificationChannel(
+    projectId: string,
+    channelId: string
+  ): Promise<{ deleted: true; id: string }> {
+    return this.request<{ deleted: true; id: string }>(
+      `/projects/${encodeURIComponent(projectId)}/notification-channels/${encodeURIComponent(channelId)}`,
+      { method: "DELETE" }
+    );
+  }
+
+  async listNotificationDeliveries(
+    projectId: string,
+    limit = 50
+  ): Promise<NotificationDeliveryRecord[]> {
+    const data = await this.request<unknown>(
+      `/projects/${encodeURIComponent(projectId)}/notification-deliveries?limit=${limit}`
+    );
+    return normalizeCollection<NotificationDeliveryRecord>(data);
+  }
+
+  // Evaluation comparisons
+  async listEvaluationComparisons(projectId: string): Promise<EvaluationComparison[]> {
+    const data = await this.request<unknown>(
+      `/projects/${encodeURIComponent(projectId)}/evaluations/comparisons`
+    );
+    return normalizeCollection<EvaluationComparison>(data);
   }
 }
 

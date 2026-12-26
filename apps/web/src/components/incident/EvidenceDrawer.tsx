@@ -14,23 +14,44 @@ export const traceIdIn = (excerpt: string): string | null => /trace_id=([0-9a-f]
 
 export interface EvidenceDrawerProps {
   evidenceId: string;
-  result: InvestigationResponsePayload;
+  result: InvestigationResponsePayload | null;
+  extraEntries?: EvidenceRegistryEntry[];
   onSelect: (id: string) => void;
   onTrace: (traceId: string) => void;
   onClose: () => void;
 }
 
-export function EvidenceDrawer({ evidenceId, result, onSelect, onTrace, onClose }: EvidenceDrawerProps) {
-  const registry = result.evidence_registry ?? [];
+export function EvidenceDrawer({
+  evidenceId,
+  result,
+  extraEntries = [],
+  onSelect,
+  onTrace,
+  onClose,
+}: EvidenceDrawerProps) {
+  const baseRegistry = result?.evidence_registry ?? [];
+  const seen = new Set(baseRegistry.map((entry) => entry.local_id));
+  const registry = [
+    ...baseRegistry,
+    ...extraEntries.filter((entry) => !seen.has(entry.local_id)),
+  ];
   const index = registry.findIndex((entry) => entry.local_id === evidenceId);
   const entry: EvidenceRegistryEntry | undefined = registry[index];
   const trace = entry ? traceIdIn(entry.excerpt) : null;
 
-  const uses = [
-    ...result.observations.filter((o) => o.evidence_ids.includes(evidenceId)).map((o) => ({ role: "Cited by observation", text: o.statement })),
-    ...result.hypotheses.filter((h) => h.supporting_evidence.includes(evidenceId)).map((h) => ({ role: `Supports hypothesis ${h.rank}`, text: h.summary })),
-    ...result.hypotheses.filter((h) => h.contradicting_evidence.includes(evidenceId)).map((h) => ({ role: `Contradicts hypothesis ${h.rank}`, text: h.summary })),
-  ];
+  const uses = result
+    ? [
+        ...result.observations
+          .filter((o) => o.evidence_ids.includes(evidenceId))
+          .map((o) => ({ role: "Cited by observation", text: o.statement })),
+        ...result.hypotheses
+          .filter((h) => h.supporting_evidence.includes(evidenceId))
+          .map((h) => ({ role: `Supports hypothesis ${h.rank}`, text: h.summary })),
+        ...result.hypotheses
+          .filter((h) => h.contradicting_evidence.includes(evidenceId))
+          .map((h) => ({ role: `Contradicts hypothesis ${h.rank}`, text: h.summary })),
+      ]
+    : [];
 
   return (
     <Drawer

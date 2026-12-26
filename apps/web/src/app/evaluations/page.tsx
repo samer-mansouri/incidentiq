@@ -5,7 +5,7 @@ import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { formatDateTime, formatDuration, formatNumber, formatPercent, formatUsd } from "@/lib/format";
 import { useResource } from "@/lib/use-resource";
-import type { EvaluationScenarioOutcome, EvaluationSummaryItem } from "@/types/api";
+import type { EvaluationComparison, EvaluationScenarioOutcome, EvaluationSummaryItem } from "@/types/api";
 import { AppShell } from "@/components/AppShell";
 import { BarList } from "@/components/charts/Bars";
 import { EmptyState } from "@/components/EmptyState";
@@ -386,34 +386,165 @@ function Results({ items }: { items: EvaluationSummaryItem[] }) {
   );
 }
 
+function fmtRatioWithN(value: number | null, cases: number): React.ReactNode {
+  if (value === null) return <span className="text-ink-3">Not measured</span>;
+  const count = Math.round(value * cases);
+  return (
+    <>
+      <span className="font-medium text-ink">{formatPercent(value, 0)}</span>
+      <span className="ml-1 text-2xs text-ink-3">({count}/{cases})</span>
+    </>
+  );
+}
+
+function StrategyComparisons({ items, loading, error, onRetry }: { items: EvaluationComparison[] | null; loading: boolean; error: { message: string; code?: string; correlationId?: string } | null; onRetry: () => void }) {
+  if (error) {
+    return <ErrorState title="Strategy comparisons unavailable" {...error} onRetry={onRetry} />;
+  }
+  if (loading) {
+    return <Skeleton className="h-44" />;
+  }
+  if (!items || items.length === 0) {
+    return (
+      <Panel title="Strategy comparison" description="Side-by-side accuracy, abstention, latency, and cost">
+        <EmptyState
+          title="No strategy comparisons recorded"
+          description="Run the comparison benchmark suite to publish side-by-side strategy results for this project."
+        />
+      </Panel>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {items.map((comp) => (
+        <Panel
+          key={comp.id}
+          title={comp.name}
+          description={
+            <span className="num">
+              {comp.dataset} · {comp.split} · n={formatNumber(comp.case_count)} cases · {formatDateTime(comp.created_at)}
+            </span>
+          }
+          flush
+        >
+          <div className="grid gap-4 border-b border-line p-4 lg:grid-cols-2">
+            <div>
+              <p className="eyebrow mb-2">Top-1 accuracy (n={formatNumber(comp.case_count)})</p>
+              <BarList
+                max={1}
+                format={(v) => formatPercent(v, 0)}
+                rows={comp.strategies.map((s) => ({
+                  key: `${s.strategy}-top1`,
+                  label: `${s.strategy} (n=${s.cases})`,
+                  value: s.top1_accuracy,
+                  color: "var(--chart-1)",
+                }))}
+              />
+            </div>
+            <div>
+              <p className="eyebrow mb-2">Recall@5 (n={formatNumber(comp.case_count)})</p>
+              <BarList
+                max={1}
+                format={(v) => formatPercent(v, 0)}
+                rows={comp.strategies.map((s) => ({
+                  key: `${s.strategy}-r5`,
+                  label: `${s.strategy} (n=${s.cases})`,
+                  value: s.recall_at_5,
+                  color: "var(--chart-3)",
+                }))}
+              />
+            </div>
+          </div>
+          <Table label={`Strategy comparison ${comp.name}`}>
+            <thead>
+              <tr>
+                <Th>Strategy</Th>
+                <Th align="right">Cases</Th>
+                <Th align="right">Top-1</Th>
+                <Th align="right">Recall@5</Th>
+                <Th align="right">Service acc.</Th>
+                <Th align="right">Abst. ok / bad</Th>
+                <Th align="right">Citations</Th>
+                <Th align="right">Median latency</Th>
+                <Th align="right">Cost</Th>
+                <Th align="right">Tokens</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {comp.strategies.map((s) => (
+                <tr key={s.strategy}>
+                  <Td className="font-mono text-xs font-medium text-ink">{s.strategy}</Td>
+                  <Td align="right">n={formatNumber(s.cases)}</Td>
+                  <Td align="right">{fmtRatioWithN(s.top1_accuracy, s.cases)}</Td>
+                  <Td align="right">{fmtRatioWithN(s.recall_at_5, s.cases)}</Td>
+                  <Td align="right">{fmtRatioWithN(s.service_accuracy, s.cases)}</Td>
+                  <Td align="right" className="whitespace-nowrap">
+                    {s.abstention_correct ?? "—"} / {s.abstention_incorrect ?? "—"}
+                  </Td>
+                  <Td align="right">
+                    {s.citation_validity === null ? "—" : formatPercent(s.citation_validity, 0)}
+                  </Td>
+                  <Td align="right">{formatDuration(s.median_latency_ms)}</Td>
+                  <Td align="right">{formatUsd(s.total_cost_usd)}</Td>
+                  <Td align="right">{formatNumber(s.tokens)}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+          {comp.notes && <p className="px-4 py-2.5 text-xs text-ink-3">{comp.notes}</p>}
+        </Panel>
+      ))}
+    </div>
+  );
+}
+
 export default function EvaluationsPage() {
-  const { status } = useAuth();
+  const { status, selectedProjectId } = useAuth();
   const evaluations = useResource(status === "authenticated" ? "evaluations" : null, () => apiClient.listEvaluations());
+  const comparisons = useResource<EvaluationComparison[]>(
+    status === "authenticated" && selectedProjectId ? `eval-comparisons:${selectedProjectId}` : null,
+    () => apiClient.listEvaluationComparisons(selectedProjectId!)
+  );
   return (
     <AppShell
       title="Evaluations"
       subtitle="How well detection, retrieval and investigation perform on known faults"
       actions={
-        <Button onClick={() => void evaluations.reload()} disabled={evaluations.refreshing}>
+        <Button
+          onClick={() => {
+            void evaluations.reload();
+            void comparisons.reload();
+          }}
+          disabled={evaluations.refreshing || comparisons.refreshing}
+        >
           Refresh
         </Button>
       }
     >
-      {evaluations.error ? (
-        <ErrorState title="Evaluations unavailable" {...evaluations.error} onRetry={() => void evaluations.reload()} />
-      ) : !evaluations.data ? (
-        <div role="status" className="space-y-4">
-          <span className="sr-only">Loading evaluations</span>
-          <Skeleton className="h-24" />
-          <Skeleton className="h-64" />
-        </div>
-      ) : evaluations.data.length === 0 ? (
-        <Panel>
-          <EmptyState title="No evaluation runs recorded" description="Run the evaluation harness to publish results here." />
-        </Panel>
-      ) : (
-        <Results items={evaluations.data} />
-      )}
+      <div className="space-y-6">
+        <StrategyComparisons
+          items={comparisons.data}
+          loading={comparisons.loading}
+          error={comparisons.error}
+          onRetry={() => void comparisons.reload()}
+        />
+        {evaluations.error ? (
+          <ErrorState title="Evaluations unavailable" {...evaluations.error} onRetry={() => void evaluations.reload()} />
+        ) : !evaluations.data ? (
+          <div role="status" className="space-y-4">
+            <span className="sr-only">Loading evaluations</span>
+            <Skeleton className="h-24" />
+            <Skeleton className="h-64" />
+          </div>
+        ) : evaluations.data.length === 0 ? (
+          <Panel>
+            <EmptyState title="No evaluation runs recorded" description="Run the evaluation harness to publish results here." />
+          </Panel>
+        ) : (
+          <Results items={evaluations.data} />
+        )}
+      </div>
     </AppShell>
   );
 }
