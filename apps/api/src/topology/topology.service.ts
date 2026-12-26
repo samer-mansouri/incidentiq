@@ -41,48 +41,55 @@ export class TopologyService {
 
   async build(projectId: string, from: string, to: string): Promise<Topology> {
     const window = [projectId, from, to];
-    const [calls, peers, nodes, declared] = await Promise.all([
-      this.db.query(
-        `SELECT p.service_slug AS "from", c.service_slug AS "to", count(*)::int AS calls,
-                count(*) FILTER (WHERE c.status = 'error' OR p.status = 'error')::int AS errors,
-                percentile_cont(0.95) WITHIN GROUP (ORDER BY p.duration_ms) AS p95_ms
-         FROM platform.trace_spans c
-         JOIN platform.trace_spans p
-           ON p.project_id = c.project_id AND p.trace_id = c.trace_id AND p.span_id = c.parent_span_id
-         WHERE c.project_id = $1 AND c.start_time >= $2::timestamptz AND c.start_time <= $3::timestamptz
-           AND c.service_slug <> p.service_slug
-         GROUP BY 1, 2`,
-        window,
-      ),
-      this.db.query(
-        `SELECT s.service_slug AS "from", s.peer_service AS "to", s.peer_kind AS kind, count(*)::int AS calls,
-                count(*) FILTER (WHERE s.status = 'error')::int AS errors,
-                percentile_cont(0.95) WITHIN GROUP (ORDER BY s.duration_ms) AS p95_ms
-         FROM platform.trace_spans s
-         WHERE s.project_id = $1 AND s.start_time >= $2::timestamptz AND s.start_time <= $3::timestamptz
-           AND s.kind IN ('client', 'producer') AND s.peer_service IS NOT NULL AND s.peer_service <> s.service_slug
-           AND NOT EXISTS (
-             SELECT 1 FROM platform.trace_spans c
-             WHERE c.project_id = s.project_id AND c.trace_id = s.trace_id AND c.parent_span_id = s.span_id
-               AND c.service_slug <> s.service_slug)
-         GROUP BY 1, 2, 3`,
-        window,
-      ),
-      this.db.query(
-        `SELECT service_slug AS id, count(*)::int AS requests,
-                count(*) FILTER (WHERE status = 'error' OR http_status >= 500)::int AS errors,
-                percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95_ms
-         FROM platform.trace_spans
-         WHERE project_id = $1 AND start_time >= $2::timestamptz AND start_time <= $3::timestamptz
-           AND kind IN ('server', 'consumer')
-         GROUP BY 1`,
-        window,
-      ),
-      this.db.query<{ slug: string; dependencies: string[] }>(
-        `SELECT slug, dependencies FROM platform.services WHERE project_id = $1`,
-        [projectId],
-      ),
-    ]);
+    const [calls, peers, nodes, declared] = await this.db.withTransaction(async (db) => {
+      // A new project has no table statistics yet. The planner then expects one row and compares every span with
+      // every other one, which takes minutes for a few thousand spans.
+      await db.query('SET LOCAL enable_nestloop = off');
+      return [
+        await db.query(
+          `SELECT p.service_slug AS "from", c.service_slug AS "to", count(*)::int AS calls,
+                  count(*) FILTER (WHERE c.status = 'error' OR p.status = 'error')::int AS errors,
+                  percentile_cont(0.95) WITHIN GROUP (ORDER BY p.duration_ms) AS p95_ms
+           FROM platform.trace_spans c
+           JOIN platform.trace_spans p
+             ON p.project_id = c.project_id AND p.trace_id = c.trace_id AND p.span_id = c.parent_span_id
+            AND p.start_time >= $2::timestamptz - interval '10 minutes' AND p.start_time <= $3::timestamptz + interval '1 minute'
+           WHERE c.project_id = $1 AND c.start_time >= $2::timestamptz AND c.start_time <= $3::timestamptz
+             AND c.service_slug <> p.service_slug
+           GROUP BY 1, 2`,
+          window,
+        ),
+        await db.query(
+          `SELECT s.service_slug AS "from", s.peer_service AS "to", s.peer_kind AS kind, count(*)::int AS calls,
+                  count(*) FILTER (WHERE s.status = 'error')::int AS errors,
+                  percentile_cont(0.95) WITHIN GROUP (ORDER BY s.duration_ms) AS p95_ms
+           FROM platform.trace_spans s
+           WHERE s.project_id = $1 AND s.start_time >= $2::timestamptz AND s.start_time <= $3::timestamptz
+             AND s.kind IN ('client', 'producer') AND s.peer_service IS NOT NULL AND s.peer_service <> s.service_slug
+             AND NOT EXISTS (
+               SELECT 1 FROM platform.trace_spans c
+               WHERE c.project_id = s.project_id AND c.trace_id = s.trace_id AND c.parent_span_id = s.span_id
+                 AND c.service_slug <> s.service_slug
+                 AND c.start_time >= $2::timestamptz - interval '1 minute' AND c.start_time <= $3::timestamptz + interval '10 minutes')
+           GROUP BY 1, 2, 3`,
+          window,
+        ),
+        await db.query(
+          `SELECT service_slug AS id, count(*)::int AS requests,
+                  count(*) FILTER (WHERE status = 'error' OR http_status >= 500)::int AS errors,
+                  percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95_ms
+           FROM platform.trace_spans
+           WHERE project_id = $1 AND start_time >= $2::timestamptz AND start_time <= $3::timestamptz
+             AND kind IN ('server', 'consumer')
+           GROUP BY 1`,
+          window,
+        ),
+        await db.query<{ slug: string; dependencies: string[] }>(
+          `SELECT slug, dependencies FROM platform.services WHERE project_id = $1`,
+          [projectId],
+        ),
+      ] as const;
+    });
 
     const edges = new Map<string, TopologyEdge>();
     for (const row of [...calls.rows, ...peers.rows]) {

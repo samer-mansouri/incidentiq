@@ -71,6 +71,7 @@ export class DetectionRepository implements OnModuleDestroy {
         max: 10,
         idleTimeoutMillis: 30_000,
         connectionTimeoutMillis: 5_000,
+        statement_timeout: 30_000,
       });
       this.ownedPool.on('connect', (client) => {
         void client.query('SET search_path TO platform');
@@ -292,10 +293,13 @@ export class DetectionRepository implements OnModuleDestroy {
     client: DetectionDbClient,
     params: { projectId: string; affectedServices: string[]; windowStartIso: string; windowEndIso: string },
   ): Promise<Set<string>> {
+    // Without table statistics, as in a new project, the planner would compare every span with every other one.
+    await client.query('SET LOCAL enable_nestloop = off');
     const edges = await client.query<{ a: string; b: string }>(
       `SELECT p.service_slug AS a, c.service_slug AS b
        FROM platform.trace_spans c
        JOIN platform.trace_spans p ON p.project_id = c.project_id AND p.trace_id = c.trace_id AND p.span_id = c.parent_span_id
+         AND p.start_time >= $2::timestamptz - interval '6 minutes' AND p.start_time < $3::timestamptz + interval '1 minute'
        WHERE c.project_id = $1 AND c.start_time >= $2::timestamptz - interval '1 minute' AND c.start_time < $3::timestamptz
          AND c.service_slug <> p.service_slug
        GROUP BY 1, 2
@@ -303,6 +307,7 @@ export class DetectionRepository implements OnModuleDestroy {
            OR percentile_cont(0.95) WITHIN GROUP (ORDER BY p.duration_ms) >= $4`,
       [params.projectId, params.windowStartIso, params.windowEndIso, LATENCY_RELATIVE_FLOOR_MS],
     );
+    await client.query('SET LOCAL enable_nestloop = on');
     // "database" or "cache" names a kind of dependency, not one shared system, so it does not connect two services.
     const generic = new Set(['database', 'cache']);
     const reach = new Set(params.affectedServices.filter((s) => !generic.has(s)));
