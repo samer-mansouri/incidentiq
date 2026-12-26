@@ -1,0 +1,26 @@
+{
+  "created_at": "2026-12-26T05:18:11.933408Z",
+  "dataset": "evaluations/datasets/matched/independent.json",
+  "files": {
+    "evaluations/datasets/matched/independent.json": "2289c6ee3763b29c1a54f3b80fb237f010e5a301f15f0873c2a08ddae2e793fb",
+    "services/ai-engine/app/__init__.py": "9afd6a5d2e3885fbde08e1a987227cbdcc9cd36e14c765e297c52fc95bf2a563",
+    "services/ai-engine/app/auth.py": "d1956ca78d91e450fe6854481b47331536ca9052368b3d28d305e8fa8583ae08",
+    "services/ai-engine/app/config.py": "cb5df6407ed30a2ddd8e4c309714ce17d91d9d78e317e2020eaaf5eff4140137",
+    "services/ai-engine/app/contracts.py": "77eed7c836a2bbcffd1cb48cf2f788af8c649179812c0ff86f50f2e10babaebf",
+    "services/ai-engine/app/evidence.py": "75149b12366490e0b4170c50c4fd1301233f50f6b5324a6ff474d76a56688b15",
+    "services/ai-engine/app/main.py": "f62bfcac02da6fc20948fdcee5d0c6aca72c4f2286c0f36f66f85b26e26f6cae",
+    "services/ai-engine/app/observability.py": "89caa003a03d4dbce158f1a5c9eb54bdccf8ee5a164034e638b3f59889f7a6ac",
+    "services/ai-engine/app/providers.py": "901c24355f929c02ccd29d3abe9e826197ac2e79849f1bc0d994bcd7d964651b",
+    "services/ai-engine/app/retrieval.py": "987d78bb80811070b65300bf1bac7bed73f96cc4722ac133e7ffe42830272334",
+    "services/ai-engine/app/security.py": "f1513066e5b426cab70b41d0b2483660c85213114dfd44bc51ea226a65656ed6",
+    "services/ai-engine/app/workflow.py": "17732b86f9567b7cd690189310a2ff4d774c8d51680a5a416a0b40fd050dedec",
+    "simulation/fixtures/knowledge/architecture-overview.md": "1caa9fc41218467aebf1134ab60451c5de7ec196689d631058f5d3b94a04d03a",
+    "simulation/fixtures/knowledge/auth-runbook.md": "e290be5d5faa5a939cf37bc8fa7820f2e5be4775c44516ba33b37009a01da8a7",
+    "simulation/fixtures/knowledge/gateway-runbook.md": "384784ee63f5b2f933672d05fe31f9986533f4cf080c197eae8018c9b0a855f4",
+    "simulation/fixtures/knowledge/inventory-runbook.md": "55faee787643e77b379dfd94d085699f973ee5c6f7b8455d9e3c098d683cc3fb",
+    "simulation/fixtures/knowledge/order-runbook.md": "28318dde24c027f47f9d37d74ae6ae73aeb484f5d5f2878fa71f6d0fd76c5c98",
+    "simulation/fixtures/knowledge/payment-runbook.md": "a600208af044574858e8b10b7852002c7d8a1bdf68a7022e846f8704911747e9"
+  },
+  "manifest_hash": "80ed50ea4ec9c8e491b66555dc894934a3735a34ffc68d7f56e1b31a1e731345",
+  "schema_version": 1
+}
