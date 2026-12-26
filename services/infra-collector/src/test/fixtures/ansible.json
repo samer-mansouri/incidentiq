@@ -1,0 +1,70 @@
+{
+  "plays": [
+    {
+      "play": {
+        "name": "Deploy application stack",
+        "id": "play-1"
+      },
+      "tasks": [
+        {
+          "task": {
+            "name": "Restart nginx",
+            "action": "ansible.builtin.systemd",
+            "duration": {
+              "start": "2026-12-26T04:49:00Z",
+              "end": "2026-12-26T04:49:03Z"
+            }
+          },
+          "hosts": {
+            "web-01": {
+              "changed": true,
+              "failed": false,
+              "rc": 0,
+              "msg": "reloaded with token=PLANTED_ANSIBLE_TOKEN_XYZ"
+            }
+          }
+        },
+        {
+          "task": {
+            "name": "Rotate API secret",
+            "action": "ansible.builtin.template"
+          },
+          "hosts": {
+            "web-01": {
+              "changed": true,
+              "failed": false,
+              "_ansible_no_log": true,
+              "censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result",
+              "msg": "SUPER_SECRET_SHOULD_NOT_APPEAR"
+            },
+            "web-02": {
+              "changed": false,
+              "failed": true,
+              "_ansible_no_log": true,
+              "msg": "ANOTHER_SECRET_SHOULD_NOT_APPEAR"
+            }
+          }
+        },
+        {
+          "task": {
+            "name": "Run migration",
+            "action": "ansible.builtin.command"
+          },
+          "hosts": {
+            "db-01": {
+              "changed": false,
+              "failed": false,
+              "unreachable": true,
+              "msg": "SSH connection timed out"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "stats": {
+    "web-01": { "ok": 3, "changed": 2, "failures": 0, "unreachable": 0, "skipped": 0 },
+    "web-02": { "ok": 1, "changed": 0, "failures": 1, "unreachable": 0, "skipped": 0 },
+    "db-01": { "ok": 0, "changed": 0, "failures": 0, "unreachable": 1, "skipped": 0 }
+  }
+}

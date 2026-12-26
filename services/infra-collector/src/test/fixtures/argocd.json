@@ -1,0 +1,45 @@
+{
+  "kind": "Application",
+  "metadata": {
+    "name": "order-app",
+    "namespace": "argocd",
+    "labels": {
+      "app.kubernetes.io/name": "order"
+    }
+  },
+  "spec": {
+    "destination": {
+      "namespace": "shop"
+    }
+  },
+  "status": {
+    "sync": {
+      "status": "OutOfSync",
+      "revision": "a1b2c3d4e5f67890"
+    },
+    "health": {
+      "status": "Degraded",
+      "message": "Deployment order has unavailable replicas"
+    },
+    "operationState": {
+      "phase": "Failed",
+      "message": "comparison error: repository timeout",
+      "startedAt": "2026-12-26T04:49:00Z",
+      "finishedAt": "2026-12-26T04:49:30Z"
+    },
+    "history": [
+      {
+        "id": 1,
+        "revision": "1111111aaaaaaa",
+        "deployStartedAt": "2026-12-25T10:00:00Z",
+        "deployedAt": "2026-12-25T10:01:00Z"
+      },
+      {
+        "id": 2,
+        "revision": "a1b2c3d4e5f67890",
+        "deployStartedAt": "2026-12-26T04:48:00Z",
+        "deployedAt": "2026-12-26T04:49:00Z"
+      }
+    ]
+  }
+}

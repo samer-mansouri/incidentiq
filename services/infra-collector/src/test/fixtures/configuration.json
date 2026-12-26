@@ -1,0 +1,25 @@
+{
+  "external_key": "cfg-order-20261226-01",
+  "service": "order",
+  "revision": "cfg-42",
+  "previous_revision": "cfg-41",
+  "change_summary": "Reduced DB pool max and rotated API secret",
+  "started_at": "2026-12-26T04:50:00Z",
+  "config_changes": [
+    {
+      "key": "POOL_MAX",
+      "before": "20",
+      "after": "5"
+    },
+    {
+      "key": "DB_PASSWORD",
+      "before": "PLANTED_OLD_DB_PASS",
+      "after": "PLANTED_NEW_DB_PASS"
+    },
+    {
+      "key": "API_TOKEN",
+      "before": "PLANTED_OLD_TOKEN",
+      "after": "PLANTED_NEW_TOKEN"
+    }
+  ]
+}

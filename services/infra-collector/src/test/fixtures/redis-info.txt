@@ -1,0 +1,11 @@
+# Memory
+used_memory:96000000
+maxmemory:100000000
+# Stats
+rejected_connections:7
+evicted_keys:42
+# Replication
+role:slave
+master_link_status:down
+# Persistence
+loading:1
