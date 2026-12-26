@@ -70,6 +70,18 @@ function edgePath(from: Point, to: Point, lanes: Point[]): { d: string; midX: nu
   return { d, midX: mid.x, midY: mid.y };
 }
 
+/** Moves labels down until none covers another one. */
+function spreadLabels(labels: Array<Point & { key: string }>): Map<string, Point> {
+  const placed = new Map<string, Point>();
+  for (const { key, x, y } of [...labels].sort((a, b) => a.y - b.y)) {
+    const near = () => [...placed.values()].filter((p) => Math.abs(p.x - x) < 60 && Math.abs(p.y - at) < 20);
+    let at = y;
+    for (let hit = near(); hit.length > 0; hit = near()) at = Math.max(...hit.map((p) => p.y)) + 20;
+    placed.set(key, { x, y: at });
+  }
+  return placed;
+}
+
 function EdgeCue({ edge }: { edge: TopologyEdge }) {
   const tone = edgeTone(edge);
   if (tone.severity === "declared") {
@@ -151,6 +163,14 @@ export function TopologyView({ topology }: TopologyViewProps) {
   }, [topology]);
 
   const busiest = Math.max(1, ...topology.edges.map((e) => e.calls));
+  const edges = topology.edges.flatMap((edge) => {
+    const a = layout.positions.get(edge.from);
+    const b = layout.positions.get(edge.to);
+    if (!a || !b) return [];
+    const lanes = (layout.lanes.get(edge.to) ?? []).filter((lane) => lane.x > a.x && lane.x < b.x);
+    return [{ edge, key: `${edge.from}>${edge.to}`, ...edgePath(a, b, lanes) }];
+  });
+  const labels = spreadLabels(edges.map(({ key, midX, midY }) => ({ key, x: midX, y: midY })));
   const selectedNode = topology.nodes.find((n) => n.id === selectedNodeId) ?? null;
   const selectedEdge =
     topology.edges.find((e) => `${e.from}>${e.to}` === selectedEdgeKey) ?? null;
@@ -258,17 +278,9 @@ export function TopologyView({ topology }: TopologyViewProps) {
                 ))}
               </defs>
 
-              {topology.edges.map((edge) => {
-                const a = layout.positions.get(edge.from);
-                const b = layout.positions.get(edge.to);
-                if (!a || !b) return null;
-                const { d, midX, midY } = edgePath(
-                  a,
-                  b,
-                  (layout.lanes.get(edge.to) ?? []).filter((lane) => lane.x > a.x && lane.x < b.x)
-                );
+              {edges.map(({ edge, key, d }) => {
+                const { x: midX, y: midY } = labels.get(key)!;
                 const tone = edgeTone(edge);
-                const key = `${edge.from}>${edge.to}`;
                 const isSelected = selectedEdgeKey === key;
                 const width =
                   edge.basis === "declared"

@@ -20,42 +20,29 @@ export function formatMetricValue(value: number | null, unit: string): string {
   return value.toFixed(2);
 }
 
-function alignSeries(results: Array<{ labelPrefix?: string; result: MetricResult }>): {
-  times: string[];
-  series: TimeSeries[];
-} {
-  const timeSet = new Set<string>();
-  const rows: Array<{ key: string; label: string; color: string; map: Map<string, number> }> = [];
-  let colorIndex = 0;
-
-  for (const item of results) {
-    if (!item.result.available) continue;
-    for (const s of item.result.series) {
-      const map = new Map<string, number>();
-      for (const [t, v] of s.points) {
-        timeSet.add(t);
-        map.set(t, v);
-      }
-      const label = item.labelPrefix ? `${item.labelPrefix}: ${s.label}` : s.label;
-      rows.push({
-        key: `${item.result.metric}:${s.label}`,
-        label,
-        color: COLORS[colorIndex % COLORS.length]!,
-        map,
-      });
-      colorIndex += 1;
-    }
-  }
-
-  const times = [...timeSet].sort();
+/** Shows the series with the highest peaks, one color each, so no two lines look the same. */
+function alignSeries(
+  primary: MetricResult,
+  limit: MetricResult | null,
+  limitLabel: string,
+): { times: string[]; series: TimeSeries[]; hidden: number } {
+  const ranked = [...primary.series].sort((a, b) => b.max - a.max || a.label.localeCompare(b.label));
+  const shown = ranked.slice(0, COLORS.length);
+  const rows = [
+    ...shown.map((s, i) => ({ key: `value:${s.label}`, label: s.label, color: COLORS[i]!, points: s.points })),
+    // A limit is only readable next to the one line it applies to.
+    ...(limit?.available && shown.length === 1
+      ? limit.series.slice(0, 1).map((s) => ({ key: `limit:${s.label}`, label: limitLabel, color: "var(--chart-neutral)", points: s.points }))
+      : []),
+  ];
+  const times = [...new Set(rows.flatMap((row) => row.points.map(([t]) => t)))].sort();
   return {
     times,
-    series: rows.slice(0, 6).map((row) => ({
-      key: row.key,
-      label: row.label,
-      color: row.color,
-      values: times.map((t) => row.map.get(t) ?? null),
-    })),
+    hidden: ranked.length - shown.length,
+    series: rows.map(({ points, ...row }) => {
+      const values = new Map(points);
+      return { ...row, values: times.map((t) => values.get(t) ?? null) };
+    }),
   };
 }
 
@@ -108,10 +95,7 @@ export function MetricCard({ title, unit, primary, limit, limitLabel = "limit", 
     );
   }
 
-  const combined = alignSeries([
-    { result: primary },
-    ...(limit && limit.available ? [{ labelPrefix: limitLabel, result: limit }] : []),
-  ]);
+  const combined = alignSeries(primary, limit ?? null, limitLabel);
   const summary = latestSummary(primary.series, unit);
 
   return (
@@ -122,11 +106,17 @@ export function MetricCard({ title, unit, primary, limit, limitLabel = "limit", 
       </div>
       <TimeChart
         title={title}
+        hideTitle
         times={combined.times}
         series={combined.series}
         format={(v) => formatMetricValue(v, unit)}
         height={148}
       />
+      {combined.hidden > 0 && (
+        <p className="mt-2 text-2xs text-ink-3">
+          Showing the {combined.series.length} highest of {primary.series.length}. Filter by service to see others.
+        </p>
+      )}
       {limit && !limit.available && limit.reason && (
         <p className="mt-2 text-2xs text-ink-3">
           {limitLabel.charAt(0).toUpperCase() + limitLabel.slice(1)} unavailable: {limit.reason}
