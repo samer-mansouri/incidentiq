@@ -1,7 +1,7 @@
 import * as crypto from 'node:crypto';
 import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 import { Pool, PoolClient, QueryResultRow } from 'pg';
-import { LATENCY_RELATIVE_FLOOR_MS } from './detection.rules';
+import { LATENCY_RELATIVE_FLOOR_MS, isCompletedRequestEvent } from './detection.rules';
 import { investigationLimits } from './investigation.limits';
 import type {
   AlertRecord,
@@ -105,6 +105,35 @@ export class DetectionRepository implements OnModuleDestroy {
          AND event_time < $3::timestamptz
        ORDER BY event_time ASC, event_id ASC`,
       [projectId, windowStartIso, windowEndIso],
+    );
+    return [...res.rows, ...(await this.requestsFromSpans(projectId, windowStartIso, windowEndIso, res.rows))];
+  }
+
+  /**
+   * Requests and failed calls taken from spans, for services whose logs do not carry a status per request. That is the
+   * normal case for an application instrumented with OpenTelemetry. Services that do log it are left out, so that no
+   * request counts twice.
+   */
+  private async requestsFromSpans(
+    projectId: string,
+    windowStartIso: string,
+    windowEndIso: string,
+    logs: TelemetryEventRecord[],
+  ): Promise<TelemetryEventRecord[]> {
+    const logged = [...new Set(logs.filter(isCompletedRequestEvent).map((e) => e.service_slug))];
+    const res = await this.db.query<TelemetryEventRecord>(
+      `SELECT project_id, span_id AS event_id, service_slug, environment, start_time::text AS event_time,
+              CASE WHEN status = 'error' OR http_status >= 500 THEN 'ERROR' ELSE 'INFO' END AS severity,
+              operation AS message, trace_id, span_id,
+              CASE WHEN kind IN ('server', 'consumer')
+                   THEN jsonb_build_object('status_code', COALESCE(http_status, CASE WHEN status = 'error' THEN 500 ELSE 200 END), 'duration_ms', duration_ms)
+                   ELSE jsonb_build_object('dependency', peer_service, 'error', true) END AS attributes
+       FROM platform.trace_spans
+       WHERE project_id = $1 AND start_time >= $2::timestamptz AND start_time < $3::timestamptz
+         AND service_slug <> ALL($4::text[])
+         AND (kind IN ('server', 'consumer') OR (kind IN ('client', 'producer') AND status = 'error' AND peer_service IS NOT NULL))
+       ORDER BY start_time, span_id LIMIT 50000`,
+      [projectId, windowStartIso, windowEndIso, logged],
     );
     return res.rows;
   }
@@ -365,8 +394,13 @@ export class DetectionRepository implements OnModuleDestroy {
   /** Services that had steady traffic just before this window and sent nothing in it. */
   async silentServices(projectId: string, startIso: string, endIso: string): Promise<Array<{ environment: string; service_slug: string }>> {
     const res = await this.db.query<{ environment: string; service_slug: string }>(
-      `SELECT environment, service_slug FROM platform.telemetry_events
-       WHERE project_id = $1 AND event_time >= $2::timestamptz - interval '5 minutes' AND event_time < $3::timestamptz
+      `SELECT environment, service_slug FROM (
+         SELECT environment, service_slug, event_time FROM platform.telemetry_events
+         WHERE project_id = $1 AND event_time >= $2::timestamptz - interval '5 minutes' AND event_time < $3::timestamptz
+         UNION ALL
+         SELECT environment, service_slug, start_time FROM platform.trace_spans
+         WHERE project_id = $1 AND start_time >= $2::timestamptz - interval '5 minutes' AND start_time < $3::timestamptz
+       ) AS signals
        GROUP BY 1, 2
        HAVING count(*) FILTER (WHERE event_time < $2::timestamptz) >= 40 AND count(*) FILTER (WHERE event_time >= $2::timestamptz) = 0`,
       [projectId, startIso, endIso],

@@ -478,6 +478,11 @@ class InMemoryDetectionDb implements DetectionDb, DetectionDbClient {
       return { rows: [], rowCount: 0 };
     }
 
+    // This suite covers log-based detection; spans are covered on PostgreSQL in test/database.
+    if (sql.includes('FROM platform.trace_spans')) {
+      return { rows: [], rowCount: 0 };
+    }
+
     throw new Error(`Unhandled SQL in InMemoryDetectionDb: ${sql}`);
   }
 }
