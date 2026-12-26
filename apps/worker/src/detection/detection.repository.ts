@@ -72,9 +72,7 @@ export class DetectionRepository implements OnModuleDestroy {
         idleTimeoutMillis: 30_000,
         connectionTimeoutMillis: 5_000,
         statement_timeout: 30_000,
-      });
-      this.ownedPool.on('connect', (client) => {
-        void client.query('SET search_path TO platform');
+        options: '-c search_path=platform',
       });
       this.db = new PgDetectionDb(this.ownedPool);
     }
