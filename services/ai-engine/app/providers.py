@@ -241,9 +241,9 @@ class OpenAIProvider:
             '  "schema_version": 1,\n'
             '  "status": "review_required" | "insufficient_evidence",\n'
             '  "observations": [{"statement": "<observed fact citing E-id>", "evidence_ids": ["E1"]}],\n'
-            '  "hypotheses": [{\n'
+            "  \"hypotheses\": [{\n"
             '    "rank": 1,\n'
-            '    "cause_category": "<short_snake_case_category>",\n'
+            '    "cause_category": "dependency_outage" | "latency_degradation" | "database_connectivity" | "pool_contention" | "cache_failure" | "auth_failure" | "gateway_error" | "transient_fault" | "unknown",\n'
             '    "affected_service": "<service-slug>",\n'
             '    "summary": "<inferred root cause citing E-ids>",\n'
             '    "supporting_evidence": ["E1"],\n'
@@ -255,18 +255,28 @@ class OpenAIProvider:
             '  "recommended_actions": [{"action": "<check or mitigation for human review>", "requires_review": true}],\n'
             '  "limitations": ["<string>"]\n'
             "}\n"
-            "Strict grounding rules:\n"
+            "Canonical cause_category definitions:\n"
+            "- dependency_outage: downstream service or external dependency returning 5xx/unavailable (including payment authorization endpoints returning 503)\n"
+            "- latency_degradation: sustained high latency or slow responses on a service or dependency\n"
+            "- database_connectivity: database connection errors, query failures, or DB unavailability\n"
+            "- pool_contention: bounded connection pool exhaustion or pool acquire timeouts\n"
+            "- cache_failure: cache/Redis unavailability, connection failures, or session cache errors (even if surfaced as HTTP 503)\n"
+            "- auth_failure: invalid credentials, token verification errors, or permission failures unrelated to cache or downstream 5xx outages\n"
+            "- gateway_error: gateway-originated routing or edge failures\n"
+            "- transient_fault: brief self-recovering spike\n"
+            "Strict grounding & causal attribution rules:\n"
             "- Every E[0-9]+ ID in observations[].evidence_ids, hypotheses[].supporting_evidence, "
             "hypotheses[].contradicting_evidence, statements, and summaries MUST be one of the exact "
             "id attributes from the provided <untrusted_evidence id=\"E...\"> blocks. Never invent or renumber IDs.\n"
             "- Clearly separate directly observed facts in 'observations' from inferred causes in 'hypotheses'.\n"
-            "- Set affected_service to the originating service slug where the failure or latency originated based on error logs and detector windows, rather than an upstream caller.\n"
-            "- Trace downstream dependency calls (for example, gateway -> order -> inventory or order -> payment) and attribute affected_service to the deepest failing or slow leaf service.\n"
+            "- Use the structured trace analysis (originating_error_services, critical_path_latency, upstream_symptom_services), "
+            "error logs, and detector windows to attribute affected_service to the deepest originating leaf service where the "
+            "failure or latency began, rather than upstream callers (such as gateway or order) that only propagate errors or compensate.\n"
             "- Every item in recommended_actions MUST set requires_review=true.\n"
-            "- When the provided evidence is sufficient to support a hypothesis, set status='review_required' "
-            "and include grounded observations and at least one ranked hypothesis.\n"
+            "- When the provided evidence contains genuine error logs, breached detector windows, or error/latency traces "
+            "that support a hypothesis, set status='review_required' and include grounded observations and at least one ranked hypothesis.\n"
             "- Only set status='insufficient_evidence' (with empty observations and hypotheses) when the evidence "
-            "genuinely lacks facts to support any hypothesis, and explain why in limitations."
+            "genuinely lacks telemetry, error, or latency facts to support any hypothesis, and explain why in limitations."
         )
 
         human_prompt = (

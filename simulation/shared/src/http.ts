@@ -80,7 +80,7 @@ export async function httpJson<T = unknown>(
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 5000);
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 12000);
   try {
     const response = await fetch(url, {
       method: options.method ?? 'GET',
@@ -174,7 +174,8 @@ export function createServiceServer(options: {
         logger.error('Unhandled request error', traceCtx, {
           method: req.method ?? 'UNKNOWN',
           path: url.pathname,
-          duration_ms: Date.now() - startedAt
+          duration_ms: Date.now() - startedAt,
+          error_message: err instanceof Error ? err.message : String(err)
         });
         if (!res.writableEnded) {
           sendJson(res, 500, { error: 'internal_error', message: 'Internal server error' }, traceCtx);

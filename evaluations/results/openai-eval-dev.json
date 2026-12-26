@@ -3,7 +3,7 @@
   "is_fixture_plumbing_only": false,
   "plumbing_notice": "Real model evaluation run.",
   "evaluation_run": {
-    "id": "6398bc7a-2c5e-47b5-b92f-ac902973c084",
+    "id": "a957059c-71bb-4f13-9b90-8e7aa972ae1d",
     "dataset_version": "dev-v2.0.0",
     "config_hash": "f6279149665f8b77",
     "provider_mode": "openai",
@@ -32,11 +32,11 @@
         1102
       ]
     },
-    "started_at": "2026-12-25T03:33:58.348753Z",
-    "finished_at": "2026-12-25T03:51:58.455716Z"
+    "started_at": "2026-12-25T14:07:11.501406Z",
+    "finished_at": "2026-12-25T14:25:56.469336Z"
   },
   "evaluation_result": {
-    "run_id": "6398bc7a-2c5e-47b5-b92f-ac902973c084",
+    "run_id": "a957059c-71bb-4f13-9b90-8e7aa972ae1d",
     "dataset_version": "dev-v2.0.0",
     "provider_mode": "openai",
     "is_fixture_plumbing_only": false,
@@ -44,32 +44,32 @@
       "incident_detection_precision": 1.0,
       "incident_detection_recall": 1.0,
       "incident_detection_fpr": 0.0,
-      "detection_time_ms_mean": 40239.426,
-      "detection_time_ms_p50": 40485.045,
-      "detection_time_ms_p95": 40488.227,
-      "recovery_time_ms_mean": 9.724,
-      "recovery_time_ms_p50": 8.229,
-      "recovery_time_ms_p95": 19.017,
-      "root_cause_top1_accuracy": 0.2,
-      "root_cause_recall_at_3": 0.2,
+      "detection_time_ms_mean": 40488.643,
+      "detection_time_ms_p50": 40487.923,
+      "detection_time_ms_p95": 40493.724,
+      "recovery_time_ms_mean": 19.464,
+      "recovery_time_ms_p50": 19.223,
+      "recovery_time_ms_p95": 23.492,
+      "root_cause_top1_accuracy": 0.4,
+      "root_cause_recall_at_3": 0.4,
       "retrieval_recall_at_5": 1.0,
       "retrieval_precision_at_5": 0.385714,
       "retrieval_mrr": 0.714286,
       "citation_validity_rate": 1.0,
       "substantive_evidence_support_rate": 1.0,
-      "independent_evidence_support_rate": 1.0,
+      "independent_evidence_support_rate": 0.955556,
       "unsupported_hypothesis_rate": 0.0,
-      "abstention_rate": 0.3125,
+      "abstention_rate": 0.1875,
       "expected_abstention_accuracy": 1.0,
-      "latency_ms_mean": 9557.833,
-      "latency_ms_p50": 10128.0,
-      "latency_ms_p95": 16430.15,
-      "input_tokens_total": 37347,
-      "output_tokens_total": 4208,
+      "latency_ms_mean": 7599.75,
+      "latency_ms_p50": 7901.0,
+      "latency_ms_p95": 14131.15,
+      "input_tokens_total": 57163,
+      "output_tokens_total": 3850,
       "embedding_tokens_total": 0,
-      "total_tokens": 41555,
-      "cost_usd_total": 0.008127,
-      "generation_cost_usd_total": 0.008127,
+      "total_tokens": 61013,
+      "cost_usd_total": 0.010884,
+      "generation_cost_usd_total": 0.010884,
       "embedding_cost_usd_total": 0.0,
       "cost_is_billed": 0,
       "cost_is_reported": 0,
@@ -81,12 +81,12 @@
       "positive_scenarios": 10,
       "negative_scenarios": 6,
       "detection_time_samples": 10,
-      "recovery_time_samples": 10,
+      "recovery_time_samples": 8,
       "root_cause_evaluated": 10,
       "retrieval_evaluated": 14,
-      "total_citations": 226,
-      "total_evidence_items": 47,
-      "total_hypotheses": 7,
+      "total_citations": 133,
+      "total_evidence_items": 45,
+      "total_hypotheses": 9,
       "unsupported_hypothesis_count": 0,
       "expected_abstention_scenarios": 2,
       "latency_samples": 12
@@ -98,7 +98,7 @@
         "expected_incident": false,
         "detected_incident": false,
         "outcome": "pass",
-        "notes": "isolated openai eval (project=e0e42816)"
+        "notes": "isolated openai eval (project=5b2cf094)"
       },
       {
         "scenario_id": "S00",
@@ -106,15 +106,15 @@
         "expected_incident": false,
         "detected_incident": false,
         "outcome": "pass",
-        "notes": "isolated openai eval (project=9dd1af5e)"
+        "notes": "isolated openai eval (project=ec891698)"
       },
       {
         "scenario_id": "S01",
         "seed": 1011,
         "expected_incident": true,
         "detected_incident": true,
-        "outcome": "abstained",
-        "notes": "isolated openai eval (project=a143cd7b inv=0c704094-234e-401c-8d05-0c7040ef8fc6)"
+        "outcome": "pass",
+        "notes": "isolated openai eval (project=31a428bd inv=74e2bd19-6166-4198-aa43-a6a7196cd4eb top1=sim-payment/auth_failure)"
       },
       {
         "scenario_id": "S01",
@@ -122,7 +122,7 @@
         "expected_incident": true,
         "detected_incident": true,
         "outcome": "abstained",
-        "notes": "isolated openai eval (project=637147b5 inv=581d063c-19b7-4d48-b6e0-4d2f3ab4a1b1)"
+        "notes": "isolated openai eval (project=7bc4bb0d inv=4f09d2c7-3117-44e5-9246-a8e52f9b1558)"
       },
       {
         "scenario_id": "S02",
@@ -130,7 +130,7 @@
         "expected_incident": true,
         "detected_incident": true,
         "outcome": "pass",
-        "notes": "isolated openai eval (project=9145d06c inv=fb19a308-0b2c-445e-ad0a-9985df6a6bc4 top1=sim-order/latency_degradation)"
+        "notes": "isolated openai eval (project=779a64ff inv=d671f3f5-8f84-4e79-ac78-08d3ed6a504f top1=sim-inventory/latency_degradation)"
       },
       {
         "scenario_id": "S02",
@@ -138,7 +138,7 @@
         "expected_incident": true,
         "detected_incident": true,
         "outcome": "pass",
-        "notes": "isolated openai eval (project=2db482d8 inv=5a760f97-30fa-460b-9538-2f24ae677d49 top1=sim-gateway/latency_degradation)"
+        "notes": "isolated openai eval (project=bb70770f inv=714148fb-e134-44a9-8357-0df2d7530dba top1=sim-inventory/latency_degradation)"
       },
       {
         "scenario_id": "S03",
@@ -146,7 +146,7 @@
         "expected_incident": true,
         "detected_incident": true,
         "outcome": "pass",
-        "notes": "isolated openai eval (project=a655e097 inv=9cab32e9-4385-4c1e-963a-1fc0eab9765d top1=sim-inventory/inventory_failure)"
+        "notes": "isolated openai eval (project=b0ce21e3 inv=eca39a9f-f38d-4f86-9985-ac418936e6b7 top1=sim-inventory/database_connectivity)"
       },
       {
         "scenario_id": "S03",
@@ -154,15 +154,15 @@
         "expected_incident": true,
         "detected_incident": true,
         "outcome": "pass",
-        "notes": "isolated openai eval (project=6f1ccf27 inv=1a192263-e4e5-4108-8b1e-b71df508fb49 top1=sim-order/database_query_failure)"
+        "notes": "isolated openai eval (project=c3168e98 inv=7b29b868-e8c9-4299-b597-ebce579cf9fd top1=sim-order/dependency_outage)"
       },
       {
         "scenario_id": "S04",
         "seed": 1041,
         "expected_incident": true,
         "detected_incident": true,
-        "outcome": "abstained",
-        "notes": "isolated openai eval (project=bd623b09 inv=da74e973-caf4-42b3-a80f-def01ff13d88)"
+        "outcome": "pass",
+        "notes": "isolated openai eval (project=0c5df3ad inv=f30a7c83-89ac-4a5d-8f06-668575a46db0 top1=sim-inventory/dependency_outage)"
       },
       {
         "scenario_id": "S04",
@@ -170,7 +170,7 @@
         "expected_incident": true,
         "detected_incident": true,
         "outcome": "pass",
-        "notes": "isolated openai eval (project=df1b1142 inv=7493648f-0ce7-4816-a22f-feb2e157e2e7 top1=sim-order/connection_pool_timeout)"
+        "notes": "isolated openai eval (project=66d3bd37 inv=7db52f74-9c8e-4955-8b49-37de9d582b04 top1=sim-order/pool_contention)"
       },
       {
         "scenario_id": "S05",
@@ -178,7 +178,7 @@
         "expected_incident": true,
         "detected_incident": true,
         "outcome": "pass",
-        "notes": "isolated openai eval (project=9d3dd309 inv=4dd3ff9a-6e40-446b-834c-fab4fcebb4a3 top1=sim-auth/service_failure)"
+        "notes": "isolated openai eval (project=05669026 inv=ede2ba95-4b2b-4b99-8f4f-116f736d143a top1=sim-auth/dependency_outage)"
       },
       {
         "scenario_id": "S05",
@@ -186,7 +186,7 @@
         "expected_incident": true,
         "detected_incident": true,
         "outcome": "pass",
-        "notes": "isolated openai eval (project=a67781ea inv=a0acfcbd-6ed7-41d0-a347-755a8ad2d7ee top1=sim-auth/auth_cache_issue)"
+        "notes": "isolated openai eval (project=5783d90f inv=ef572d2a-f08d-406b-b14a-e17861c729a1 top1=sim-auth/dependency_outage)"
       },
       {
         "scenario_id": "S09",
@@ -194,7 +194,7 @@
         "expected_incident": false,
         "detected_incident": false,
         "outcome": "pass",
-        "notes": "isolated openai eval (project=fde414e9)"
+        "notes": "isolated openai eval (project=a8a4f6c6)"
       },
       {
         "scenario_id": "S09",
@@ -202,7 +202,7 @@
         "expected_incident": false,
         "detected_incident": false,
         "outcome": "pass",
-        "notes": "isolated openai eval (project=9eaccd1b)"
+        "notes": "isolated openai eval (project=3ddeefc6)"
       },
       {
         "scenario_id": "S10",
@@ -210,7 +210,7 @@
         "expected_incident": false,
         "detected_incident": false,
         "outcome": "abstained",
-        "notes": "isolated openai eval (project=63ee6b9f inv=2e0d5468-8ef9-4a27-bfd0-39ebcb22fc70)"
+        "notes": "isolated openai eval (project=3be8b2bf inv=2644169c-e1c3-4334-bb0e-ae3fb51438bf)"
       },
       {
         "scenario_id": "S10",
@@ -218,7 +218,7 @@
         "expected_incident": false,
         "detected_incident": false,
         "outcome": "abstained",
-        "notes": "isolated openai eval (project=4458ab19 inv=ce0886a2-78d6-46d7-9b3a-e9fdee082f31)"
+        "notes": "isolated openai eval (project=47217066 inv=ed6d9e2a-a7e3-4b96-84c5-a42033294718)"
       }
     ]
   },
@@ -533,12 +533,12 @@
     "provider_mode": "openai",
     "cost_status": "unknown",
     "token_usage_status": "unknown",
-    "cost_usd_total": 0.008127,
-    "generation_cost_usd_total": 0.008127,
+    "cost_usd_total": 0.010884,
+    "generation_cost_usd_total": 0.010884,
     "embedding_cost_usd_total": 0.0,
-    "input_tokens_total": 37347,
-    "output_tokens_total": 4208,
+    "input_tokens_total": 57163,
+    "output_tokens_total": 3850,
     "embedding_tokens_total": 0,
-    "total_tokens": 41555
+    "total_tokens": 61013
   }
 }

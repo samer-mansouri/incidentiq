@@ -1,0 +1,494 @@
+{
+  "dataset_version": "independent-test-v1.0.0",
+  "split": "independent_test",
+  "description": "Fresh independent test dataset covering all 8 MVP scenarios (S00, S01, S02, S03, S04, S05, S09, S10) with seeds 3001-3102, strictly disjoint from dev and held_out.",
+  "scenarios": [
+    {
+      "case_id": "ind-s00-healthy-01",
+      "scenario_id": "S00",
+      "seed": 3001,
+      "input": {
+        "workload_config": {
+          "target_rps": 10,
+          "duration_seconds": 30,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.4, "auth": 0.2, "checkout": 0.25, "order_lookup": 0.15 }
+        },
+        "fault_request": { "scenario_id": "S00", "service": "gateway", "duration_seconds": 30, "parameters": {} },
+        "query": "Independent baseline verification across gateway, order, inventory, and payment",
+        "service_hint": null,
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": false,
+        "expected_cause_category": null,
+        "expected_origin_service": null,
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": ["simulation/fixtures/knowledge/architecture-overview.md"]
+      }
+    },
+    {
+      "case_id": "ind-s00-healthy-02",
+      "scenario_id": "S00",
+      "seed": 3002,
+      "input": {
+        "workload_config": {
+          "target_rps": 12,
+          "duration_seconds": 35,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.35, "auth": 0.25, "checkout": 0.25, "order_lookup": 0.15 }
+        },
+        "fault_request": { "scenario_id": "S00", "service": "order", "duration_seconds": 35, "parameters": {} },
+        "query": "Independent steady-state checkout and session validation health check",
+        "service_hint": null,
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": false,
+        "expected_cause_category": null,
+        "expected_origin_service": null,
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/gateway-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md"
+        ]
+      }
+    },
+    {
+      "case_id": "ind-s01-payment-503-01",
+      "scenario_id": "S01",
+      "seed": 3011,
+      "input": {
+        "workload_config": {
+          "target_rps": 12,
+          "duration_seconds": 45,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.2, "auth": 0.15, "checkout": 0.55, "order_lookup": 0.1 }
+        },
+        "fault_request": {
+          "scenario_id": "S01",
+          "service": "payment",
+          "duration_seconds": 45,
+          "parameters": { "status_code": 503, "error_rate": 1.0 }
+        },
+        "query": "Independent evaluation of sustained payment authorization 503 failures during checkout",
+        "service_hint": "sim-payment",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "dependency_outage",
+        "expected_origin_service": "sim-payment",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/order-service.md"
+        ]
+      }
+    },
+    {
+      "case_id": "ind-s01-payment-503-02",
+      "scenario_id": "S01",
+      "seed": 3012,
+      "input": {
+        "workload_config": {
+          "target_rps": 14,
+          "duration_seconds": 50,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.15, "auth": 0.15, "checkout": 0.6, "order_lookup": 0.1 }
+        },
+        "fault_request": {
+          "scenario_id": "S01",
+          "service": "payment",
+          "duration_seconds": 50,
+          "parameters": { "status_code": 503, "error_rate": 1.0 }
+        },
+        "query": "Independent diagnosis of order compensation triggered by payment provider unavailability",
+        "service_hint": "sim-payment",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "dependency_outage",
+        "expected_origin_service": "sim-payment",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/payment-runbook.md",
+          "simulation/fixtures/knowledge/order-service.md"
+        ]
+      }
+    },
+    {
+      "case_id": "ind-s02-inventory-latency-01",
+      "scenario_id": "S02",
+      "seed": 3021,
+      "input": {
+        "workload_config": {
+          "target_rps": 10,
+          "duration_seconds": 45,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.2, "auth": 0.1, "checkout": 0.6, "order_lookup": 0.1 }
+        },
+        "fault_request": {
+          "scenario_id": "S02",
+          "service": "inventory",
+          "duration_seconds": 45,
+          "parameters": { "latency_ms": 1200 }
+        },
+        "query": "Independent investigation of elevated checkout p95 latency across gateway and order",
+        "service_hint": "sim-inventory",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "latency_degradation",
+        "expected_origin_service": "sim-inventory",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/order-service.md"
+        ]
+      }
+    },
+    {
+      "case_id": "ind-s02-inventory-latency-02",
+      "scenario_id": "S02",
+      "seed": 3022,
+      "input": {
+        "workload_config": {
+          "target_rps": 11,
+          "duration_seconds": 50,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.25, "auth": 0.1, "checkout": 0.55, "order_lookup": 0.1 }
+        },
+        "fault_request": {
+          "scenario_id": "S02",
+          "service": "inventory",
+          "duration_seconds": 50,
+          "parameters": { "latency_ms": 1400 }
+        },
+        "query": "Independent critical-path latency attribution during slow stock reservation",
+        "service_hint": "sim-inventory",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "latency_degradation",
+        "expected_origin_service": "sim-inventory",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/order-service.md"
+        ]
+      }
+    },
+    {
+      "case_id": "ind-s03-db-failure-01",
+      "scenario_id": "S03",
+      "seed": 3031,
+      "input": {
+        "workload_config": {
+          "target_rps": 12,
+          "duration_seconds": 45,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.2, "auth": 0.1, "checkout": 0.6, "order_lookup": 0.1 }
+        },
+        "fault_request": {
+          "scenario_id": "S03",
+          "service": "inventory",
+          "duration_seconds": 45,
+          "parameters": { "status_code": 503 }
+        },
+        "query": "Independent root-cause attribution for database connectivity failures during reservation",
+        "service_hint": "sim-inventory",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "database_connectivity",
+        "expected_origin_service": "sim-inventory",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/database-runbook.md"
+        ]
+      }
+    },
+    {
+      "case_id": "ind-s03-db-failure-02",
+      "scenario_id": "S03",
+      "seed": 3032,
+      "input": {
+        "workload_config": {
+          "target_rps": 12,
+          "duration_seconds": 45,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.25, "auth": 0.1, "checkout": 0.55, "order_lookup": 0.1 }
+        },
+        "fault_request": {
+          "scenario_id": "S03",
+          "service": "inventory",
+          "duration_seconds": 45,
+          "parameters": { "status_code": 503 }
+        },
+        "query": "Independent diagnosis of PostgreSQL unavailability impacting inventory transactions",
+        "service_hint": "sim-inventory",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "database_connectivity",
+        "expected_origin_service": "sim-inventory",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/database-runbook.md"
+        ]
+      }
+    },
+    {
+      "case_id": "ind-s04-pool-contention-01",
+      "scenario_id": "S04",
+      "seed": 3041,
+      "input": {
+        "workload_config": {
+          "target_rps": 15,
+          "duration_seconds": 45,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.15, "auth": 0.1, "checkout": 0.65, "order_lookup": 0.1 }
+        },
+        "fault_request": {
+          "scenario_id": "S04",
+          "service": "inventory",
+          "duration_seconds": 45,
+          "parameters": { "max_concurrent": 1, "acquire_timeout_ms": 150, "hold_ms": 300 }
+        },
+        "query": "Independent evaluation of bounded connection pool acquire timeouts under concurrent checkout",
+        "service_hint": "sim-inventory",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "pool_contention",
+        "expected_origin_service": "sim-inventory",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/database-runbook.md"
+        ]
+      }
+    },
+    {
+      "case_id": "ind-s04-pool-contention-02",
+      "scenario_id": "S04",
+      "seed": 3042,
+      "input": {
+        "workload_config": {
+          "target_rps": 16,
+          "duration_seconds": 50,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.15, "auth": 0.1, "checkout": 0.65, "order_lookup": 0.1 }
+        },
+        "fault_request": {
+          "scenario_id": "S04",
+          "service": "inventory",
+          "duration_seconds": 50,
+          "parameters": { "max_concurrent": 1, "acquire_timeout_ms": 120, "hold_ms": 350 }
+        },
+        "query": "Independent analysis of connection pool saturation during concurrent inventory reservations",
+        "service_hint": "sim-inventory",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "pool_contention",
+        "expected_origin_service": "sim-inventory",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/inventory-runbook.md",
+          "simulation/fixtures/knowledge/database-runbook.md"
+        ]
+      }
+    },
+    {
+      "case_id": "ind-s05-cache-failure-01",
+      "scenario_id": "S05",
+      "seed": 3051,
+      "input": {
+        "workload_config": {
+          "target_rps": 12,
+          "duration_seconds": 45,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.25, "auth": 0.55, "checkout": 0.15, "order_lookup": 0.05 }
+        },
+        "fault_request": {
+          "scenario_id": "S05",
+          "service": "auth",
+          "duration_seconds": 45,
+          "parameters": { "status_code": 503 }
+        },
+        "query": "Independent diagnosis of auth session cache unavailability affecting login requests",
+        "service_hint": "sim-auth",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "cache_failure",
+        "expected_origin_service": "sim-auth",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/auth-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md"
+        ]
+      }
+    },
+    {
+      "case_id": "ind-s05-cache-failure-02",
+      "scenario_id": "S05",
+      "seed": 3052,
+      "input": {
+        "workload_config": {
+          "target_rps": 12,
+          "duration_seconds": 45,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.2, "auth": 0.6, "checkout": 0.15, "order_lookup": 0.05 }
+        },
+        "fault_request": {
+          "scenario_id": "S05",
+          "service": "auth",
+          "duration_seconds": 45,
+          "parameters": { "status_code": 503 }
+        },
+        "query": "Independent investigation of Redis session cache errors in authentication path",
+        "service_hint": "sim-auth",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": true,
+        "expected_cause_category": "cache_failure",
+        "expected_origin_service": "sim-auth",
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": [
+          "simulation/fixtures/knowledge/auth-runbook.md",
+          "simulation/fixtures/knowledge/architecture-overview.md"
+        ]
+      }
+    },
+    {
+      "case_id": "ind-s09-transient-spike-01",
+      "scenario_id": "S09",
+      "seed": 3091,
+      "input": {
+        "workload_config": {
+          "target_rps": 10,
+          "duration_seconds": 35,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.3, "auth": 0.15, "checkout": 0.45, "order_lookup": 0.1 }
+        },
+        "fault_request": {
+          "scenario_id": "S09",
+          "service": "payment",
+          "duration_seconds": 6,
+          "parameters": { "status_code": 503, "error_rate": 0.5 }
+        },
+        "query": "Independent check that brief self-recovering payment glitch does not trigger incident",
+        "service_hint": "sim-payment",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": false,
+        "expected_cause_category": null,
+        "expected_origin_service": null,
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": ["simulation/fixtures/knowledge/payment-runbook.md"]
+      }
+    },
+    {
+      "case_id": "ind-s09-transient-spike-02",
+      "scenario_id": "S09",
+      "seed": 3092,
+      "input": {
+        "workload_config": {
+          "target_rps": 12,
+          "duration_seconds": 35,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.35, "auth": 0.15, "checkout": 0.4, "order_lookup": 0.1 }
+        },
+        "fault_request": {
+          "scenario_id": "S09",
+          "service": "payment",
+          "duration_seconds": 8,
+          "parameters": { "status_code": 503, "error_rate": 0.4 }
+        },
+        "query": "Independent check that short transient upstream error burst is suppressed by detector",
+        "service_hint": "sim-payment",
+        "evidence_window_empty": false
+      },
+      "ground_truth": {
+        "expected_incident": false,
+        "expected_cause_category": null,
+        "expected_origin_service": null,
+        "expected_abstention": false,
+        "expected_relevant_doc_ids": ["simulation/fixtures/knowledge/payment-runbook.md"]
+      }
+    },
+    {
+      "case_id": "ind-s10-incomplete-telemetry-01",
+      "scenario_id": "S10",
+      "seed": 3101,
+      "input": {
+        "workload_config": {
+          "target_rps": 8,
+          "duration_seconds": 30,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.5, "auth": 0.2, "checkout": 0.2, "order_lookup": 0.1 }
+        },
+        "fault_request": {
+          "scenario_id": "S10",
+          "service": "payment",
+          "duration_seconds": 30,
+          "parameters": { "telemetry_drop": true }
+        },
+        "query": "Independent abstention check when telemetry ingestion is completely dropped",
+        "service_hint": "sim-payment",
+        "evidence_window_empty": true
+      },
+      "ground_truth": {
+        "expected_incident": false,
+        "expected_cause_category": null,
+        "expected_origin_service": null,
+        "expected_abstention": true,
+        "expected_relevant_doc_ids": ["simulation/fixtures/knowledge/architecture-overview.md"]
+      }
+    },
+    {
+      "case_id": "ind-s10-incomplete-telemetry-02",
+      "scenario_id": "S10",
+      "seed": 3102,
+      "input": {
+        "workload_config": {
+          "target_rps": 8,
+          "duration_seconds": 30,
+          "warmup_seconds": 5,
+          "mix": { "browse": 0.4, "auth": 0.2, "checkout": 0.25, "order_lookup": 0.15 }
+        },
+        "fault_request": {
+          "scenario_id": "S10",
+          "service": "order",
+          "duration_seconds": 30,
+          "parameters": { "telemetry_drop": true }
+        },
+        "query": "Independent abstention check when detector windows and logs are unavailable",
+        "service_hint": "sim-order",
+        "evidence_window_empty": true
+      },
+      "ground_truth": {
+        "expected_incident": false,
+        "expected_cause_category": null,
+        "expected_origin_service": null,
+        "expected_abstention": true,
+        "expected_relevant_doc_ids": ["simulation/fixtures/knowledge/architecture-overview.md"]
+      }
+    }
+  ]
+}

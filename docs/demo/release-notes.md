@@ -1,8 +1,8 @@
-# IncidentIQ v1.0.2 Release Notes
+# IncidentIQ v1.1.0 Release Notes
 
 ## Overview
 
-IncidentIQ v1.0.2 introduces per-scenario project isolation (`--mode isolated-live`), `latency_degradation` detection (`S02`), `S10` incomplete-telemetry abstention enforcement, independent substantive evidence support scoring, centralized OpenAI provider configuration (`gpt-4o-mini`, `text-embedding-3-small`, `1536` dims) for local operation while preserving `fixture` mode for CI/tests, and isolated `dev` + `held_out` OpenAI evaluation reports with end-to-end detection and recovery timing.
+IncidentIQ v1.1.0 introduces structured distributed trace and causal propagation analysis across the telemetry context pipeline and LangGraph investigation workflow, a documented canonical cause taxonomy, strengthened substantive evidence verification, end-to-end trace-level recovery latency measurement, improved simulator HTTP/DB concurrency resilience, `gpt-4o-mini` vs `gpt-4.1-mini` model evaluation on `dev`, and a fresh disjoint `independent_test` benchmark split.
 
 ## Key Capabilities
 

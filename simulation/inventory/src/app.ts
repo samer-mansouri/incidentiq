@@ -268,10 +268,11 @@ export function createInventoryServer(options: { db: SimDb; logger: Logger }): h
         }
 
         const orderRef = body.order_ref.trim();
+        const orderedItems = [...items].sort((a, b) => a.product_id.localeCompare(b.product_id));
         const reservations = await withDbFaultGuard(traceCtx, () =>
           withTransaction(db, async (client) => {
             const created: ReservationRow[] = [];
-            for (const item of items) {
+            for (const item of orderedItems) {
               const prodRes = await client.query<ProductRow>(
                 'SELECT id, sku, name, price_cents, stock_qty FROM simulation.products WHERE id = $1 FOR UPDATE',
                 [item.product_id]

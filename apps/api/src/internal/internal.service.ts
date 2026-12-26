@@ -194,38 +194,188 @@ export class InternalService {
       [projectId, windowStart, windowEnd],
     );
 
-    // Build correlated trace summaries from telemetry_events with trace_id
-    const traceMap = new Map<
-      string,
-      { trace_id: string; services: Set<string>; statuses: number[]; severities: string[]; count: number }
-    >();
-    for (const evt of telemetryRes.rows) {
+    // Build structured distributed trace & causal analysis from telemetry_events
+    const SERVICE_DEPTH: Record<string, number> = {
+      'sim-gateway': 0,
+      'sim-order': 1,
+      'sim-auth': 1,
+      'sim-inventory': 2,
+      'sim-payment': 2,
+    };
+    const serviceDepth = (slug: string): number => SERVICE_DEPTH[slug] ?? 3;
+
+    const seedTraceIds = Array.from(
+      new Set(
+        telemetryRes.rows
+          .map((e) => e.trace_id)
+          .filter((tid): tid is string => typeof tid === 'string' && tid.length > 0),
+      ),
+    ).slice(0, 15);
+
+    const allTraceEventsRes =
+      seedTraceIds.length > 0
+        ? await this.db.query<TelemetryContextRow>(
+            `SELECT id, event_id, service_slug, environment, event_time, severity, message,
+                    trace_id, span_id, request_id, attributes
+             FROM platform.telemetry_events
+             WHERE project_id = $1
+               AND trace_id = ANY($2::text[])
+               AND event_time >= $3::timestamptz
+               AND event_time <= $4::timestamptz
+             ORDER BY event_time ASC`,
+            [projectId, seedTraceIds, windowStart, windowEnd],
+          )
+        : { rows: [] as TelemetryContextRow[] };
+
+    const traceEventsByTid = new Map<string, TelemetryContextRow[]>();
+    for (const evt of allTraceEventsRes.rows.length > 0 ? allTraceEventsRes.rows : telemetryRes.rows) {
       if (!evt.trace_id) continue;
-      let entry = traceMap.get(evt.trace_id);
-      if (!entry) {
-        entry = { trace_id: evt.trace_id, services: new Set(), statuses: [], severities: [], count: 0 };
-        traceMap.set(evt.trace_id, entry);
-      }
-      entry.services.add(evt.service_slug);
-      entry.severities.push(evt.severity);
-      entry.count += 1;
-      const sc = evt.attributes?.['http.status_code'];
-      if (typeof sc === 'number') {
-        entry.statuses.push(sc);
-      }
+      const list = traceEventsByTid.get(evt.trace_id) ?? [];
+      list.push(evt);
+      traceEventsByTid.set(evt.trace_id, list);
     }
-    const traces = Array.from(traceMap.values())
+
+    const originatingErrorCounts = new Map<string, number>();
+    const symptomCounts = new Map<string, number>();
+    const edgeStats = new Map<string, { calls: number; errors: number; maxLatencyMs: number }>();
+    const leafLatencyMax = new Map<string, number>();
+
+    const traces = Array.from(traceEventsByTid.entries())
       .slice(0, 15)
-      .map((t) => {
-        const hasError = t.severities.some((s) => s === 'FATAL' || s === 'ERROR' || s === 'WARN') || t.statuses.some((s) => s >= 500);
+      .map(([tid, rawSpans]) => {
+        const spans = [...rawSpans].sort((a, b) => {
+          const dt = new Date(a.event_time).getTime() - new Date(b.event_time).getTime();
+          return dt !== 0 ? dt : serviceDepth(a.service_slug) - serviceDepth(b.service_slug);
+        });
+
+        // Reconstruct caller -> callee chain ordered by architectural depth then earliest time
+        const uniqueServices = Array.from(new Set(spans.map((s) => s.service_slug))).sort(
+          (a, b) => serviceDepth(a) - serviceDepth(b),
+        );
+        for (let i = 0; i < uniqueServices.length - 1; i++) {
+          const edgeKey = `${uniqueServices[i]} -> ${uniqueServices[i + 1]}`;
+          const prev = edgeStats.get(edgeKey) ?? { calls: 0, errors: 0, maxLatencyMs: 0 };
+          prev.calls += 1;
+          edgeStats.set(edgeKey, prev);
+        }
+
+        const spanDetails = spans.map((s) => {
+          const rawSc = s.attributes?.['http.status_code'] ?? s.attributes?.['status_code'];
+          const statusCode = typeof rawSc === 'number' ? rawSc : Number.isFinite(Number(rawSc)) ? Number(rawSc) : null;
+          const rawDur = s.attributes?.['duration_ms'];
+          const durationMs = typeof rawDur === 'number' ? rawDur : Number.isFinite(Number(rawDur)) ? Number(rawDur) : null;
+          const isError =
+            s.severity === 'FATAL' ||
+            s.severity === 'ERROR' ||
+            s.severity === 'WARN' ||
+            (statusCode !== null && statusCode >= 500);
+          return {
+            service_slug: s.service_slug,
+            span_id: s.span_id,
+            event_time: new Date(s.event_time).toISOString(),
+            severity: s.severity,
+            status_code: statusCode,
+            duration_ms: durationMs,
+            is_error: isError,
+            message: s.message.slice(0, 180),
+          };
+        });
+
+        const errorSpans = spanDetails.filter((s) => s.is_error);
+        const hasError = errorSpans.length > 0;
+        let originatingService: string | null = null;
+        let earliestErrorTime: string | null = null;
+        let propagatedServices: string[] = [];
+
+        if (errorSpans.length > 0) {
+          // Deepest failing leaf service, tie-broken by earliest event_time
+          const sortedErr = [...errorSpans].sort((a, b) => {
+            const depthDiff = serviceDepth(b.service_slug) - serviceDepth(a.service_slug);
+            if (depthDiff !== 0) return depthDiff;
+            return new Date(a.event_time).getTime() - new Date(b.event_time).getTime();
+          });
+          originatingService = sortedErr[0]!.service_slug;
+          earliestErrorTime = errorSpans.reduce(
+            (minT, cur) => (cur.event_time < minT ? cur.event_time : minT),
+            errorSpans[0]!.event_time,
+          );
+          propagatedServices = Array.from(
+            new Set(errorSpans.map((s) => s.service_slug).filter((s) => s !== originatingService)),
+          );
+          originatingErrorCounts.set(
+            originatingService,
+            (originatingErrorCounts.get(originatingService) ?? 0) + 1,
+          );
+          for (const sym of propagatedServices) {
+            symptomCounts.set(sym, (symptomCounts.get(sym) ?? 0) + 1);
+          }
+          for (let i = 0; i < uniqueServices.length - 1; i++) {
+            const edgeKey = `${uniqueServices[i]} -> ${uniqueServices[i + 1]}`;
+            const st = edgeStats.get(edgeKey);
+            if (st) st.errors += 1;
+          }
+        }
+
+        // Critical-path latency: attribute bottleneck to deepest service with significant latency
+        const spansWithDur = spanDetails.filter((s) => s.duration_ms !== null);
+        const maxDur = spansWithDur.reduce((m, s) => Math.max(m, s.duration_ms ?? 0), 0);
+        let criticalPathService: string | null = null;
+        if (spansWithDur.length > 0 && maxDur > 0) {
+          const significant = spansWithDur.filter((s) => (s.duration_ms ?? 0) >= maxDur * 0.5);
+          significant.sort((a, b) => serviceDepth(b.service_slug) - serviceDepth(a.service_slug));
+          criticalPathService = (significant[0] ?? spansWithDur[0])!.service_slug;
+          const prevMax = leafLatencyMax.get(criticalPathService) ?? 0;
+          if (maxDur > prevMax) leafLatencyMax.set(criticalPathService, maxDur);
+        }
+
+        const statuses = spanDetails
+          .map((s) => s.status_code)
+          .filter((sc): sc is number => sc !== null);
+        const chainStr = uniqueServices.join(' -> ');
+        const originPart = originatingService
+          ? ` originating_error=${originatingService}${propagatedServices.length ? ` propagated_to=[${propagatedServices.join(',')}]` : ''}`
+          : '';
+        const latPart = criticalPathService ? ` critical_path_leaf=${criticalPathService} max_ms=${maxDur}` : '';
+
         return {
-          trace_id: t.trace_id,
-          services: Array.from(t.services),
+          trace_id: tid,
+          services: uniqueServices,
+          call_chain: uniqueServices,
           status: hasError ? 'error' : 'ok',
-          span_count: t.count,
-          summary: `Trace ${t.trace_id} across [${Array.from(t.services).join(', ')}] events=${t.count} status=${hasError ? 'error' : 'ok'}${t.statuses.length ? ` http_statuses=${t.statuses.join(',')}` : ''}`,
+          span_count: spanDetails.length,
+          originating_error_service: originatingService,
+          earliest_error_time: earliestErrorTime,
+          propagated_services: propagatedServices,
+          critical_path_service: criticalPathService,
+          max_duration_ms: maxDur > 0 ? maxDur : null,
+          spans: spanDetails,
+          summary: `Trace ${tid} chain=[${chainStr}] spans=${spanDetails.length} status=${hasError ? 'error' : 'ok'}${originPart}${latPart}${statuses.length ? ` http_statuses=${statuses.join(',')}` : ''}`,
         };
       });
+
+    const causalAnalysis = {
+      dependency_graph: Array.from(edgeStats.entries()).map(([edge, st]) => ({
+        edge,
+        calls: st.calls,
+        errors: st.errors,
+      })),
+      originating_error_services: Array.from(originatingErrorCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .map(([service, count]) => ({ service, error_traces: count })),
+      upstream_symptom_services: Array.from(symptomCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .map(([service, count]) => ({ service, symptom_traces: count })),
+      critical_path_latency: Array.from(leafLatencyMax.entries())
+        .sort((a, b) => b[1] - a[1])
+        .map(([service, max_duration_ms]) => ({ service, max_duration_ms })),
+      breached_detectors: windowsRes.rows
+        .filter((w) => w.result === 'breached')
+        .map((w) => ({
+          rule_id: w.rule_id,
+          scope_key: w.scope_key,
+          metrics: w.metrics,
+        })),
+    };
 
     const chunksRes =
       pinnedRevisions.length > 0
@@ -331,6 +481,7 @@ export class InternalService {
         event_time: new Date(t.event_time).toISOString(),
       })),
       traces,
+      causal_analysis: causalAnalysis,
       detector_windows: windowsRes.rows.map((w) => ({
         ...w,
         window_start: new Date(w.window_start).toISOString(),

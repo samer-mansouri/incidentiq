@@ -220,6 +220,12 @@ _TOKEN_RE = __import__("re").compile(r"[a-z0-9]{3,}")
 _STOPWORDS = frozenset({
     "the", "and", "for", "with", "from", "that", "this", "was", "were", "are",
     "has", "have", "not", "but", "into", "during", "when", "where", "which",
+    "service", "incident", "window", "error", "errors", "failed", "failure",
+})
+_SERVICE_SLUGS = frozenset({"gateway", "order", "inventory", "payment", "auth"})
+_FAILURE_CLAIM_TERMS = frozenset({
+    "outage", "unavailable", "503", "502", "500", "timeout", "latency",
+    "pool", "contention", "database", "connectivity", "cache", "breached",
 })
 
 
@@ -243,9 +249,27 @@ def _evidence_substantively_supports_claim(
         return True
     ev_text = f"{excerpt} {entry.get('source_ref') or ''}".lower()
     ev_toks = _claim_tokens(ev_text)
-    return bool(claim_toks.intersection(ev_toks)) or any(
-        len(t) >= 5 and t[:5] in ev_text for t in claim_toks
-    )
+
+    # Reject purely healthy INFO log entries cited for failure/latency claims
+    kind = str(entry.get("kind") or "").lower()
+    if kind == "log_event" and " info " in f" {ev_text} ":
+        if claim_toks.intersection(_FAILURE_CLAIM_TERMS) and not ev_toks.intersection(_FAILURE_CLAIM_TERMS):
+            if "duration_ms=" not in ev_text:
+                return False
+
+    # If claim names a specific service and evidence is a log_event/detector_window,
+    # require the evidence to mention at least one claimed service slug.
+    claimed_services = claim_toks.intersection(_SERVICE_SLUGS)
+    if claimed_services and kind in ("log_event", "detector_window"):
+        if not any(svc in ev_text for svc in claimed_services):
+            return False
+
+    matched = {
+        t for t in claim_toks
+        if t in ev_toks or (len(t) >= 5 and t[:5] in ev_text)
+    }
+    min_required = 1 if len(claim_toks) <= 2 else 2
+    return len(matched) >= min_required
 
 
 def _has_nonempty_excerpt(entry: dict[str, Any] | None) -> bool:

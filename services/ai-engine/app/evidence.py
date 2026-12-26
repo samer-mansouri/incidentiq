@@ -105,6 +105,59 @@ def correlate_telemetry_context(
             }
         )
 
+    # Add structured causal trace analysis entry when NestJS provides causal_analysis
+    causal = context_payload.get("causal_analysis")
+    if isinstance(causal, dict):
+        orig_list = causal.get("originating_error_services") or []
+        sym_list = causal.get("upstream_symptom_services") or []
+        crit_list = causal.get("critical_path_latency") or []
+        dep_graph = causal.get("dependency_graph") or []
+        if orig_list or sym_list or crit_list or dep_graph:
+            causal_parts = ["Causal trace analysis:"]
+            if dep_graph:
+                edges_str = ", ".join(
+                    f"{e.get('edge')} (calls={e.get('calls')}, errors={e.get('errors')})"
+                    for e in dep_graph[:6]
+                    if isinstance(e, dict)
+                )
+                if edges_str:
+                    causal_parts.append(f"dependency_graph=[{edges_str}]")
+            if orig_list:
+                orig_str = ", ".join(
+                    f"{o.get('service')}({o.get('error_traces')} error traces)"
+                    for o in orig_list[:4]
+                    if isinstance(o, dict)
+                )
+                if orig_str:
+                    causal_parts.append(f"originating_error_services=[{orig_str}]")
+            if sym_list:
+                sym_str = ", ".join(
+                    f"{s.get('service')}({s.get('symptom_traces')} upstream symptom traces)"
+                    for s in sym_list[:4]
+                    if isinstance(s, dict)
+                )
+                if sym_str:
+                    causal_parts.append(f"upstream_symptom_services=[{sym_str}]")
+            if crit_list:
+                crit_str = ", ".join(
+                    f"{c.get('service')}(max_ms={c.get('max_duration_ms')})"
+                    for c in crit_list[:4]
+                    if isinstance(c, dict)
+                )
+                if crit_str:
+                    causal_parts.append(f"critical_path_latency=[{crit_str}]")
+            causal_excerpt = " ".join(causal_parts)
+            entries.append(
+                {
+                    "local_id": f"E{len(entries) + 1}",
+                    "kind": "trace",
+                    "source_ref": "causal:trace-analysis",
+                    "source_revision": default_revision,
+                    "excerpt": causal_excerpt,
+                    "content_hash": _compute_content_hash(f"causal:{causal_excerpt}"),
+                }
+            )
+
     # Add trace summaries (prioritizing traces correlated with logs, then remaining traces)
     ordered_traces = [
         tr for tid, tr in traces_by_id.items() if tid in seen_trace_ids
@@ -113,13 +166,21 @@ def correlate_telemetry_context(
     ]
     for idx, tr in enumerate(ordered_traces, start=1):
         tid = str(tr.get("trace_id") or tr.get("id") or f"trace_{idx}")
-        services = ",".join(str(s) for s in (tr.get("services") or [])) or "unknown"
+        chain = tr.get("call_chain") or tr.get("services") or []
+        services = " -> ".join(str(s) for s in chain) or "unknown"
         status = str(tr.get("status") or tr.get("status_code") or "error")
-        duration_ms = tr.get("duration_ms")
-        dur_part = f" duration_ms={duration_ms}" if duration_ms is not None else ""
+        duration_ms = tr.get("max_duration_ms") or tr.get("duration_ms")
+        dur_part = f" max_duration_ms={duration_ms}" if duration_ms is not None else ""
         span_count = tr.get("span_count")
         span_part = f" spans={span_count}" if span_count is not None else ""
-        summary = str(tr.get("summary") or f"Trace {tid} across [{services}] status={status}{dur_part}{span_part}")
+        orig_svc = tr.get("originating_error_service")
+        orig_part = f" originating_error={orig_svc}" if orig_svc else ""
+        crit_svc = tr.get("critical_path_service")
+        crit_part = f" critical_path_leaf={crit_svc}" if crit_svc else ""
+        summary = str(
+            tr.get("summary")
+            or f"Trace {tid} chain=[{services}] status={status}{orig_part}{crit_part}{dur_part}{span_part}"
+        )
         entries.append(
             {
                 "local_id": f"E{len(entries) + 1}",
