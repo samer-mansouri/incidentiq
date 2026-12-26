@@ -143,7 +143,24 @@ jobs:
         run: |
           docker compose -p incidentiq -f compose.yaml up -d --wait postgres redis qdrant
           bash infrastructure/migrations/verify_migrations.sh
-          docker compose -p incidentiq -f compose.yaml down -v
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Run API queries against PostgreSQL
+        run: |
+          pnpm install --frozen-lockfile --filter @incidentiq/api...
+          pnpm --filter @incidentiq/api test:database
+
+      - name: Tear down stores
+        if: always()
+        run: docker compose -p incidentiq -f compose.yaml down -v
 
   e2e-fixture:
     name: E2E Fixture Suite
