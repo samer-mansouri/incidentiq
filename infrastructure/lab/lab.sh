@@ -138,6 +138,11 @@ preflight() {
 
 ensure_kind_cluster() {
   mkdir -p "$STATE_DIR"
+  # An own network with a fixed range: a host with many Docker networks has no default range left.
+  export KIND_EXPERIMENTAL_DOCKER_NETWORK=incidentiq-lab-kind
+  if ! docker network inspect "$KIND_EXPERIMENTAL_DOCKER_NETWORK" >/dev/null 2>&1; then
+    docker network create --label incidentiq.lab=true --subnet "${LAB_KIND_SUBNET:-10.213.92.0/24}" "$KIND_EXPERIMENTAL_DOCKER_NETWORK" >/dev/null
+  fi
   if ! kind get clusters 2>/dev/null | grep -qx 'incidentiq-lab'; then
     kind create cluster \
       --name incidentiq-lab \
@@ -271,6 +276,7 @@ down_profile() {
       if kind get clusters 2>/dev/null | grep -qx 'incidentiq-lab'; then
         kind delete cluster --name incidentiq-lab
       fi
+      docker network rm incidentiq-lab-kind >/dev/null 2>&1 || true
       rm -rf "${STATE_DIR}/kubeconfig" "${STATE_DIR}/k8s" "${STATE_DIR}/argocd"
       ;;
     terraform)
