@@ -44,10 +44,20 @@ This exercises the full lifecycle:
 
 ## Step 3: Inspect the Operations UI
 
-Open `http://127.0.0.1:3000` in your browser and sign in with a seeded account (e.g., `e2e-lead@incidentiq.local` or `lead@incidentiq.local`) to view:
-- Incident overview and severity/state filters.
-- Incident detail timeline, evidence registry citations, and review controls.
-- Exported Markdown/JSON incident reports.
+Open `http://127.0.0.1:3000` or `http://localhost:3000` in your browser and sign in with a seeded account (e.g., `e2e-lead@incidentiq.local` or `lead@incidentiq.local`) to view:
+- **Overview:** service health, traffic, active incidents and investigation activity.
+- **Incidents:** filters, sorting, cited findings, correlated traces, chronology, review controls and Markdown/JSON export.
+- **Telemetry:** log search, trace waterfalls and the service map.
+- **Knowledge:** sources, revisions and indexed passages.
+- **Evaluations:** recorded results by dataset and model.
+
+To run a fault scenario from the console, sign in as `e2e-lead@incidentiq.local`, open **Simulator**, choose a scenario and start a run. The console records the run and injects the fault. Send the traffic from a terminal:
+
+```bash
+make traffic RPS=10 DURATION=120
+```
+
+Detection needs a full 30-second window plus a 10-second grace period, so expect the incident about a minute after the fault begins.
 
 ## Step 4: Run the Evaluation Harness
 
