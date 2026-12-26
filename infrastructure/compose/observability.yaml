@@ -1,0 +1,308 @@
+# Optional observability profile (Prometheus, Loki, Tempo, cAdvisor, exporters, docker-socket-proxy,
+# infra-collector) plus Toxiproxy under profile "lab".
+# Usage:
+#   ./infrastructure/observability/configure.sh <platform-project-uuid>
+#   docker compose -p incidentiq -f compose.yaml -f infrastructure/compose/observability.yaml --profile observability --profile telemetry up -d
+#   docker compose -p incidentiq -f compose.yaml -f infrastructure/compose/observability.yaml -f infrastructure/compose/lab.yaml --profile lab up -d
+#
+# Memory limits for the observability stack total 1344m (<= 1.4 GB):
+#   prometheus 320m + loki 320m + tempo 256m + cadvisor 192m
+#   + postgres-exporter 48m + redis-exporter 48m + docker-socket-proxy 32m + infra-collector 128m.
+
+services:
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: incidentiq-prometheus
+    profiles: ["observability"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      incidentiq.lab: "true"
+    environment:
+      GOMEMLIMIT: "240MiB"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=24h"
+      - "--storage.tsdb.retention.size=512MB"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ../observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../observability/generated:/etc/prometheus/generated:ro
+      - incidentiq_promdata:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    mem_limit: 320m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9090/-/ready >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    networks:
+      - incidentiq_net
+
+  loki:
+    image: grafana/loki:3.3.0
+    container_name: incidentiq-loki
+    profiles: ["observability"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      incidentiq.lab: "true"
+    environment:
+      GOMEMLIMIT: "240MiB"
+    command:
+      - "-config.file=/etc/loki/loki.yaml"
+    volumes:
+      - ../observability/loki.yaml:/etc/loki/loki.yaml:ro
+      - incidentiq_lokidata:/loki
+    ports:
+      - "127.0.0.1:${LOKI_PORT:-3100}:3100"
+    mem_limit: 320m
+    cpus: 0.5
+    # Distroless image has no shell or wget/curl for an in-container healthcheck.
+    networks:
+      - incidentiq_net
+
+  tempo:
+    image: grafana/tempo:2.6.1
+    container_name: incidentiq-tempo
+    profiles: ["observability"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      incidentiq.lab: "true"
+    environment:
+      GOMEMLIMIT: "192MiB"
+    command:
+      - "-config.file=/etc/tempo/tempo.yaml"
+    volumes:
+      - ../observability/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - incidentiq_tempodata:/var/tempo
+    ports:
+      - "127.0.0.1:${TEMPO_PORT:-3200}:3200"
+    mem_limit: 256m
+    cpus: 0.5
+    # Distroless image has no shell or wget/curl for an in-container healthcheck.
+    networks:
+      - incidentiq_net
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.2
+    container_name: incidentiq-cadvisor
+    profiles: ["observability"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      incidentiq.lab: "true"
+    command:
+      - "--housekeeping_interval=15s"
+      - "--max_housekeeping_interval=30s"
+      - "--docker_only=true"
+      - "--store_container_labels=false"
+      - "--whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service,incidentiq.lab"
+      - "--disable_metrics=disk,diskIO,tcp,udp,percpu,sched,process,hugetlb,referenced_memory,resctrl,cpuset,advtcp,memory_numa"
+    volumes:
+      - /:/rootfs:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "127.0.0.1:${CADVISOR_PORT:-8085}:8080"
+    mem_limit: 192m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    networks:
+      - incidentiq_net
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.16.0
+    container_name: incidentiq-postgres-exporter
+    profiles: ["observability"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      incidentiq.lab: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Created idempotently via infrastructure/observability/setup-pg-monitor.sh (pg_monitor role).
+      DATA_SOURCE_NAME: "${POSTGRES_EXPORTER_DSN:-}"
+    ports:
+      - "127.0.0.1:${POSTGRES_EXPORTER_PORT:-9187}:9187"
+    mem_limit: 48m
+    cpus: 0.25
+    # Scratch-based image has no shell or wget/curl for an in-container healthcheck.
+    networks:
+      - incidentiq_net
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.66.0-alpine
+    container_name: incidentiq-redis-exporter
+    profiles: ["observability"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      incidentiq.lab: "true"
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_ADDR: "redis://redis:6379"
+    ports:
+      - "127.0.0.1:${REDIS_EXPORTER_PORT:-9121}:9121"
+    mem_limit: 48m
+    cpus: 0.25
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9121/metrics >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    networks:
+      - incidentiq_net
+
+  docker-socket-proxy:
+    # Optional: replace tag with @sha256:<digest> from your verified pull if semantic tags are unavailable.
+    image: tecnativa/docker-socket-proxy:0.3.0
+    container_name: incidentiq-docker-socket-proxy
+    profiles: ["observability"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      incidentiq.lab: "true"
+    environment:
+      CONTAINERS: "1"
+      EVENTS: "1"
+      POST: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    mem_limit: 32m
+    cpus: 0.25
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:2375/_ping >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    networks:
+      - incidentiq_docker_proxy
+
+  infra-collector:
+    build:
+      context: ../..
+      dockerfile: services/infra-collector/Dockerfile
+    container_name: incidentiq-infra-collector
+    profiles: ["observability"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      incidentiq.lab: "true"
+    depends_on:
+      api:
+        condition: service_healthy
+      docker-socket-proxy:
+        condition: service_healthy
+    environment:
+      COLLECTOR_PORT: "4330"
+      PLATFORM_API_URL: "http://api:4000"
+      COLLECTOR_INBOUND_TOKEN: "${COLLECTOR_INBOUND_TOKEN:-}"
+      SOURCE_KEYS: "${SOURCE_KEYS:-{}}"
+      COLLECTOR_ENVIRONMENT: "${COLLECTOR_ENVIRONMENT:-simulation}"
+      COLLECTOR_CLUSTER: "${COLLECTOR_CLUSTER:-}"
+      COLLECTOR_NAMESPACE: "${COLLECTOR_NAMESPACE:-lab}"
+      COLLECTOR_LABEL_FILTER: "com.docker.compose.project=incidentiq"
+      SERVICE_MAP: "${SERVICE_MAP:-{}}"
+      DOCKER_API_URL: "http://docker-socket-proxy:2375"
+      KUBE_API_URL: "${KUBE_API_URL:-}"
+      KUBE_TOKEN_FILE: "${KUBE_TOKEN_FILE:-}"
+      KUBE_CA_FILE: "${KUBE_CA_FILE:-}"
+      KUBE_NAMESPACES: "${KUBE_NAMESPACES:-lab,lab-argocd}"
+      NGINX_LOG_FILES: "${NGINX_LOG_FILES:-}"
+      POSTGRES_LOG_FILES: "${POSTGRES_LOG_FILES:-}"
+      REDIS_MONITOR_URL: "${REDIS_MONITOR_URL:-}"
+    volumes:
+      - incidentiq_nginx_logs:/var/log/nginx:ro
+      - incidentiq_linux_logs:/var/log/incidentiq-linux:ro
+    ports:
+      - "127.0.0.1:${COLLECTOR_PORT:-4330}:4330"
+    mem_limit: 128m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4330/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    networks:
+      - incidentiq_net
+      - incidentiq_docker_proxy
+
+  # Extends otel-collector from lightweight.yaml with Tempo traces and Loki OTLP logs export.
+  otel-collector:
+    profiles: ["telemetry", "observability"]
+    command:
+      - "--config=/etc/otelcol-contrib/config.yaml"
+      - "--config=/etc/otelcol-contrib/observability.yaml"
+    volumes:
+      - ../otel/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - ../otel/otel-collector-observability.yaml:/etc/otelcol-contrib/observability.yaml:ro
+    depends_on:
+      loki:
+        condition: service_started
+      tempo:
+        condition: service_started
+
+  # Fault injection proxy between sim-order and sim-payment.
+  # Supports Toxiproxy's real toxics: latency, limit_data, timeout, slow_close (not packet loss).
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    container_name: incidentiq-toxiproxy
+    profiles: ["lab"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      incidentiq.lab: "true"
+    ports:
+      - "127.0.0.1:${TOXIPROXY_API_PORT:-8474}:8474"
+      - "127.0.0.1:${TOXIPROXY_PAYMENT_PORT:-14103}:14103"
+    mem_limit: 64m
+    cpus: 0.25
+    # Minimal image has no shell/wget for an in-container healthcheck; poll http://127.0.0.1:8474/version.
+    networks:
+      - incidentiq_net
+
+volumes:
+  incidentiq_promdata:
+    name: incidentiq_promdata
+  incidentiq_lokidata:
+    name: incidentiq_lokidata
+  incidentiq_tempodata:
+    name: incidentiq_tempodata
+  incidentiq_nginx_logs:
+    name: incidentiq_nginx_logs
+  incidentiq_linux_logs:
+    name: incidentiq_linux_logs
+
+networks:
+  incidentiq_docker_proxy:
+    name: incidentiq_docker_proxy
+    driver: bridge
+    internal: true

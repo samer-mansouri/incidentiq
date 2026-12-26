@@ -1,0 +1,13 @@
+# Disposable Debian container emitting journald-style JSON lines from a small bash supervisor.
+# NOTE: This is NOT systemd; it simulates unit failure log formatting for collector testing.
+FROM debian:12.8-slim
+
+RUN useradd --system --create-home --shell /bin/bash labuser \
+  && mkdir -p /var/log/incidentiq-linux \
+  && chown -R labuser:labuser /var/log/incidentiq-linux
+
+COPY infrastructure/lab/images/linux-supervisor.sh /usr/local/bin/linux-supervisor.sh
+RUN chmod 0755 /usr/local/bin/linux-supervisor.sh
+
+USER labuser
+CMD ["/usr/local/bin/linux-supervisor.sh"]

@@ -1,0 +1,19 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: reference-app-argocd
+  namespace: argocd
+  labels:
+    incidentiq.lab: "true"
+spec:
+  project: incidentiq-lab
+  source:
+    repoURL: git://lab-git.lab-argocd.svc.cluster.local:9418/lab-repo.git
+    targetRevision: main
+    path: app
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: lab-argocd
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=false

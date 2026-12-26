@@ -1,5 +1,6 @@
-# OpenTelemetry Collector baseline configuration (OTLP/HTTP JSON -> telemetry-adapter).
+# OpenTelemetry Collector baseline configuration (OTLP -> telemetry-adapter).
 # Enabled under Compose profile "telemetry" alongside services/telemetry-adapter.
+# Works standalone without Loki or Tempo; layer otel-collector-observability.yaml to add them.
 receivers:
   otlp:
     protocols:
@@ -31,8 +32,14 @@ service:
   telemetry:
     logs:
       level: info
+    metrics:
+      address: "0.0.0.0:8888"
   pipelines:
     logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/adapter]
+    traces:
       receivers: [otlp]
       processors: [memory_limiter, batch]
       exporters: [otlphttp/adapter]

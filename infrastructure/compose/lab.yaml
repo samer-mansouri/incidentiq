@@ -1,0 +1,88 @@
+# Optional infrastructure lab containers (profile "lab").
+# Combine with compose.yaml and infrastructure/compose/observability.yaml:
+#   docker compose -p incidentiq -f compose.yaml -f infrastructure/compose/observability.yaml -f infrastructure/compose/lab.yaml --profile lab up -d
+#
+# All lab resources carry label incidentiq.lab=true, bind to 127.0.0.1 only, and stay unprivileged.
+
+services:
+  lab-nginx:
+    image: nginx:1.27.3-alpine
+    container_name: incidentiq-lab-nginx
+    profiles: ["lab"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      incidentiq.lab: "true"
+    depends_on:
+      sim-gateway:
+        condition: service_healthy
+    volumes:
+      - ../lab/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - incidentiq_nginx_logs:/var/log/nginx
+    ports:
+      - "127.0.0.1:${LAB_NGINX_PORT:-4180}:8080"
+    mem_limit: 64m
+    cpus: 0.25
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/nginx-health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    networks:
+      - incidentiq_net
+
+  lab-linux:
+    build:
+      context: ../..
+      dockerfile: infrastructure/lab/images/Dockerfile.linux
+    container_name: incidentiq-lab-linux
+    profiles: ["lab"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      incidentiq.lab: "true"
+    volumes:
+      - incidentiq_linux_logs:/var/log/incidentiq-linux
+    mem_limit: 64m
+    cpus: 0.25
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/lab-worker.pid && kill -0 $(cat /tmp/lab-worker.pid)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    networks:
+      - incidentiq_net
+
+  # Separate session-cache Redis so stop/start outage drills never touch platform incidentiq-redis.
+  lab-redis-cache:
+    image: redis:7.4.1-alpine
+    container_name: incidentiq-lab-redis-cache
+    profiles: ["lab"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      incidentiq.lab: "true"
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "32mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "127.0.0.1:${LAB_REDIS_CACHE_PORT:-6380}:6379"
+    mem_limit: 64m
+    cpus: 0.25
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    networks:
+      - incidentiq_net
+
+volumes:
+  incidentiq_nginx_logs:
+    name: incidentiq_nginx_logs
+  incidentiq_linux_logs:
+    name: incidentiq_linux_logs
