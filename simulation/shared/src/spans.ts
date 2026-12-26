@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { sanitizeAttributes, type LogAttributeValue } from './logger.js';
+import { exportPauseMs, postTelemetry } from './export.js';
+import { flushLogs, sanitizeAttributes, type LogAttributeValue } from './logger.js';
 import type { TraceContext } from './trace.js';
 
 export type SpanKind = 'INTERNAL' | 'SERVER' | 'CLIENT' | 'PRODUCER' | 'CONSUMER';
@@ -192,12 +193,7 @@ export function createSpanRecorder(options: SpanRecorderOptions): SpanRecorder {
       if (options.exporter) {
         await options.exporter(payload);
       } else {
-        await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(2000)
-        });
+        await postTelemetry(endpoint, payload);
       }
     } catch {
       // Never block or fail application requests on telemetry export failures
@@ -209,7 +205,7 @@ export function createSpanRecorder(options: SpanRecorderOptions): SpanRecorder {
     timer = setTimeout(() => {
       timer = null;
       void flush();
-    }, flushIntervalMs);
+    }, Math.max(flushIntervalMs, endpoint ? exportPauseMs(endpoint) : 0));
     timer.unref();
   }
 
@@ -249,7 +245,7 @@ export function createSpanRecorder(options: SpanRecorderOptions): SpanRecorder {
       buffer.shift();
     }
     buffer.push(span);
-    if (buffer.length >= maxBatchSize) {
+    if (buffer.length >= maxBatchSize && !(endpoint && !options.exporter && exportPauseMs(endpoint) > 0)) {
       void flush();
     } else {
       scheduleFlush();
@@ -302,7 +298,7 @@ export function registerDefaultSpanRecorder(recorder: SpanRecorder): void {
 }
 
 export async function flushAllSpanRecorders(): Promise<void> {
-  await Promise.all([...defaultRecorders.values()].map((r) => r.shutdown()));
+  await Promise.all([flushLogs(), ...[...defaultRecorders.values()].map((r) => r.shutdown())]);
 }
 
 export function nowUnixNano(): bigint {
