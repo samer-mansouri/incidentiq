@@ -17,6 +17,7 @@ import {
   type QueryResultLike,
   type TelemetryEventRecord,
   evaluateErrorRateWindow,
+  latencyThreshold,
 } from '../src/detection';
 
 interface StoredEvidence {
@@ -551,6 +552,17 @@ describe('Deterministic Anomaly Detection & Incident Dispatch (T02/T03)', () => 
       projectId, environment: 'simulation', serviceSlug: 'orders', ...w0, events, previousWindow: null,
     });
     expect(window.metrics).toMatchObject({ request_count: 40, error_count: 4, error_ratio: 0.1, p95_latency_ms: 40 });
+  });
+
+  it('demands a larger latency jump while a service has little history', () => {
+    const healthy = (p95: number, requests = 100) =>
+      ({ result: 'healthy', metrics: { request_count: requests, error_count: 0, error_ratio: 0, p95_latency_ms: p95 } }) as DetectorWindowRecord;
+    expect(latencyThreshold([])).toBe(1000);
+    expect(latencyThreshold([healthy(5, 4)])).toBe(1000);
+    expect(latencyThreshold([healthy(1)])).toBe(200);
+    expect(latencyThreshold([healthy(30)])).toBe(450);
+    expect(latencyThreshold([healthy(60), healthy(60), healthy(60)])).toBe(300);
+    expect(latencyThreshold([healthy(400), healthy(400), healthy(400)])).toBe(1000);
   });
 
   it('T02: healthy baseline creates no incident', async () => {
