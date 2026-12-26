@@ -12,7 +12,7 @@ import { InvestigationsModule } from './investigations/investigations.module';
 import { KnowledgeModule } from './knowledge/knowledge.module';
 import { ProjectsModule } from './projects/projects.module';
 import { ReportsModule } from './reports/reports.module';
-import { SimulationModule } from './simulation/simulation.module';
+import { SimulatorModule } from './simulator/simulator.module';
 import { TelemetryModule } from './telemetry/telemetry.module';
 
 @Module({
@@ -29,7 +29,7 @@ import { TelemetryModule } from './telemetry/telemetry.module';
     KnowledgeModule,
     InsightsModule,
     EvaluationsModule,
-    SimulationModule,
+    SimulatorModule,
   ],
   controllers: [HealthController],
 })

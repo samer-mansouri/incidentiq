@@ -14,7 +14,7 @@ import {
 import { type AuthenticatedRequest, JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { ProjectRbacGuard } from '../auth/project-rbac.guard';
 import { ProjectScope, Roles } from '../auth/roles.decorator';
-import { type SimulationContext, SimulationService } from './simulation.service';
+import { type SimulationContext, SimulatorService } from './simulator.service';
 
 function contextOf(req: AuthenticatedRequest): SimulationContext {
   return {
@@ -28,17 +28,17 @@ function contextOf(req: AuthenticatedRequest): SimulationContext {
 @UseGuards(JwtAuthGuard, ProjectRbacGuard)
 @ProjectScope('project')
 @Roles('admin')
-export class SimulationController {
-  constructor(private readonly simulationService: SimulationService) {}
+export class SimulatorController {
+  constructor(private readonly simulatorService: SimulatorService) {}
 
   @Post()
   async start(@Req() req: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
-    return this.simulationService.startRun(contextOf(req), body ?? {});
+    return this.simulatorService.startRun(contextOf(req), body ?? {});
   }
 
   @Get(':runId')
   async get(@Req() req: AuthenticatedRequest, @Param('runId') runId: string) {
-    return this.simulationService.getRun(contextOf(req), runId);
+    return this.simulatorService.getRun(contextOf(req), runId);
   }
 
   @Post(':runId/faults')
@@ -47,7 +47,7 @@ export class SimulationController {
     @Param('runId') runId: string,
     @Body() body: unknown,
   ) {
-    return this.simulationService.injectFault(contextOf(req), runId, body);
+    return this.simulatorService.injectFault(contextOf(req), runId, body);
   }
 
   @Delete(':runId/faults/:faultId')
@@ -56,18 +56,18 @@ export class SimulationController {
     @Param('runId') runId: string,
     @Param('faultId') faultId: string,
   ) {
-    return this.simulationService.clearFault(contextOf(req), runId, faultId);
+    return this.simulatorService.clearFault(contextOf(req), runId, faultId);
   }
 
   @Post(':runId/stop')
   @HttpCode(HttpStatus.OK)
   async stop(@Req() req: AuthenticatedRequest, @Param('runId') runId: string) {
-    return this.simulationService.stopRun(contextOf(req), runId);
+    return this.simulatorService.stopRun(contextOf(req), runId);
   }
 }
 
 @Module({
-  controllers: [SimulationController],
-  providers: [SimulationService],
+  controllers: [SimulatorController],
+  providers: [SimulatorService],
 })
-export class SimulationModule {}
+export class SimulatorModule {}

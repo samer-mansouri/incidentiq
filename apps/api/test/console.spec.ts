@@ -20,8 +20,8 @@ import { InsightsController } from '../src/insights/insights.module';
 import { InsightsService } from '../src/insights/insights.service';
 import { KnowledgeController } from '../src/knowledge/knowledge.controller';
 import { KnowledgeService } from '../src/knowledge/knowledge.service';
-import { SimulationController } from '../src/simulation/simulation.module';
-import { SimulationService } from '../src/simulation/simulation.service';
+import { SimulatorController } from '../src/simulator/simulator.module';
+import { SimulatorService } from '../src/simulator/simulator.service';
 
 const PROJECT_A = '22222222-2222-4222-8222-222222222222';
 const PROJECT_B = '66666666-6666-4666-8666-666666666666';
@@ -68,13 +68,13 @@ describe('Operations console endpoints', () => {
       controllers: [
         InsightsController,
         EvaluationsController,
-        SimulationController,
+        SimulatorController,
         KnowledgeController,
       ],
       providers: [
         InsightsService,
         EvaluationsService,
-        SimulationService,
+        SimulatorService,
         KnowledgeService,
         AuditService,
         JwtAuthGuard,

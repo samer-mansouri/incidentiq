@@ -25,7 +25,7 @@ interface SimulationRun {
  * carry, so a short-lived one is issued per request and stays on the server.
  */
 @Injectable()
-export class SimulationService {
+export class SimulatorService {
   constructor(private readonly auditService: AuditService) {}
 
   async startRun(ctx: SimulationContext, body: Record<string, unknown>): Promise<SimulationRun> {
@@ -34,7 +34,7 @@ export class SimulationService {
       workload_config: body.workload_config,
       demo_project_id: ctx.projectId,
     });
-    await this.audit(ctx, 'simulation.run_started', run.id);
+    await this.audit(ctx, 'simulator.run_started', run.id);
     return run;
   }
 
@@ -52,7 +52,7 @@ export class SimulationService {
   async injectFault(ctx: SimulationContext, runId: string, body: unknown): Promise<unknown> {
     await this.getRun(ctx, runId);
     const fault = await this.call(ctx, 'POST', `/demo/runs/${runId}/faults`, body);
-    await this.audit(ctx, 'simulation.fault_applied', runId);
+    await this.audit(ctx, 'simulator.fault_applied', runId);
     return fault;
   }
 
@@ -63,14 +63,14 @@ export class SimulationService {
       'DELETE',
       `/demo/runs/${runId}/faults/${encodeURIComponent(faultId)}`,
     );
-    await this.audit(ctx, 'simulation.fault_cleared', runId);
+    await this.audit(ctx, 'simulator.fault_cleared', runId);
     return res;
   }
 
   async stopRun(ctx: SimulationContext, runId: string): Promise<unknown> {
     await this.getRun(ctx, runId);
     const res = await this.call(ctx, 'POST', `/demo/runs/${runId}/stop`);
-    await this.audit(ctx, 'simulation.run_stopped', runId);
+    await this.audit(ctx, 'simulator.run_stopped', runId);
     return res;
   }
 
