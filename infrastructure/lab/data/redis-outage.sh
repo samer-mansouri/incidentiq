@@ -6,7 +6,7 @@ set -euo pipefail
 # Usage: redis-outage.sh <stop|start|bounce>
 
 ACTION="${1:-bounce}"
-CONTAINER="incidentiq-lab-redis-cache"
+CONTAINER="${LAB_CONTAINER_PREFIX:-incidentiq}-lab-redis-cache"
 
 LAB_LABEL="$(docker inspect -f '{{index .Config.Labels "incidentiq.lab"}}' "$CONTAINER" 2>/dev/null || true)"
 if [ "$LAB_LABEL" != "true" ]; then

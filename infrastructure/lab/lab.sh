@@ -24,7 +24,7 @@ export LAB_KUBECONFIG="${LAB_KUBECONFIG:-${STATE_DIR}/kubeconfig}"
 
 COMPOSE_CMD=(
   docker compose
-  -p incidentiq
+  -p "${COMPOSE_PROJECT_NAME:-incidentiq}"
   -f "${REPO_ROOT}/compose.yaml"
   -f "${REPO_ROOT}/infrastructure/compose/observability.yaml"
   -f "${REPO_ROOT}/infrastructure/compose/lab.yaml"
@@ -248,7 +248,7 @@ verify_profile() {
       echo "  [OK] lab-nginx healthy"
       curl -fsS "http://127.0.0.1:${TOXIPROXY_API_PORT:-8474}/version" >/dev/null
       echo "  [OK] toxiproxy reachable"
-      docker exec incidentiq-lab-redis-cache redis-cli ping | grep -qx PONG
+      docker exec "${LAB_CONTAINER_PREFIX:-incidentiq}-lab-redis-cache" redis-cli ping | grep -qx PONG
       echo "  [OK] lab-redis-cache healthy"
       ;;
     k8s|helm|argocd)
