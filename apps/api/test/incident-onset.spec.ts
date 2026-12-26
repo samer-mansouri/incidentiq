@@ -16,10 +16,15 @@ describe('incident onset', () => {
     expect(onsetFrom(rows, ALERT)).toBe(ALERT - 20_000);
   });
 
-  it('keeps the alert time when nothing deviates, when there is no traffic, and when it was always like this', () => {
-    expect(onsetFrom(buckets(Array(9).fill([20, 0, 5])), ALERT)).toBe(ALERT);
-    expect(onsetFrom([], ALERT)).toBe(ALERT);
-    expect(onsetFrom(buckets(Array(9).fill([20, 0, 900])), ALERT)).toBe(ALERT);
+  it('starts inside the alert window when the failure began there', () => {
+    const rows = buckets([[20, 0, 5], [20, 0, 5], [20, 0, 5], [20, 0, 5], [20, 0, 5], [20, 0, 5], [20, 0, 5], [20, 12, 5], [20, 20, 5]]);
+    expect(onsetFrom(rows, ALERT)).toBe(ALERT + 10_000);
+  });
+
+  it('sees no onset when nothing deviates, when there is no traffic, and when it was always like this', () => {
+    expect(onsetFrom(buckets(Array(9).fill([20, 0, 5])), ALERT)).toBeNull();
+    expect(onsetFrom([], ALERT)).toBeNull();
+    expect(onsetFrom(buckets(Array(9).fill([20, 0, 900])), ALERT)).toBeNull();
   });
 
   it('does not join an earlier episode across a quiet period', () => {

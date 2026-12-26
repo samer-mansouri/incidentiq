@@ -138,17 +138,21 @@ interface Bucket {
 /**
  * When the deviation that raised the alert began. A detector confirms a change over one or more windows, so its alert
  * is later than the change, and "before the alert" would already contain the failure. This walks back from the alert
- * while the service was failing or slow at a comparable level. It returns the alert time when there is no such level,
+ * while the service was failing or slow at a comparable level. A failure that began inside the alert window starts at
+ * its first deviating seconds, so that the healthy ones do not dilute it. It returns null when there is no such level,
  * and when the level never changes, because then no start was seen.
  */
-export function onsetFrom(buckets: Bucket[], alertAt: number): number {
+export function onsetFrom(buckets: Bucket[], alertAt: number): number | null {
   const window = buckets.filter((b) => b.at >= alertAt && b.at < alertAt + ALERT_WINDOW_MS && b.requests > 0);
   const requests = window.reduce((n, b) => n + b.requests, 0);
-  if (!requests) return alertAt;
+  if (!requests) return null;
   const errorRate = window.reduce((n, b) => n + b.errors, 0) / requests;
   const slowest = Math.max(...window.map((b) => b.p95 ?? 0));
   const deviates = (b: Bucket) =>
     errorRate >= 0.03 ? b.errors / b.requests >= Math.max(0.03, errorRate * 0.3) : slowest >= 100 && (b.p95 ?? 0) >= slowest * 0.5;
+  const first = Math.min(...window.filter(deviates).map((b) => b.at));
+  if (!Number.isFinite(first)) return null;
+  if (first > alertAt) return first;
   let onset = alertAt;
   for (const b of buckets.filter((x) => x.at < alertAt && x.requests > 0).sort((x, y) => y.at - x.at)) {
     // Quiet for longer than two buckets: what lies before is a different episode.
@@ -156,7 +160,7 @@ export function onsetFrom(buckets: Bucket[], alertAt: number): number {
     if (!deviates(b)) return onset;
     onset = b.at;
   }
-  return alertAt;
+  return null;
 }
 
 export async function incidentOnset(db: DatabaseService, projectId: string, services: string[], alertAt: Date): Promise<Date> {
@@ -187,15 +191,15 @@ export async function incidentOnset(db: DatabaseService, projectId: string, serv
         )
       ).rows;
   const start = alertAt.getTime();
-  const onsets = services.map((service) =>
-    onsetFrom(
+  const onsets = services
+    .map((service) => onsetFrom(
       rows
         .filter((r) => r.service === service)
         .map((r) => ({ at: start + r.n * ONSET_BUCKET_MS, requests: r.requests, errors: r.errors, p95: r.p95 === null ? null : Number(r.p95) })),
       start,
-    ),
-  );
-  return new Date(Math.min(start, ...onsets));
+    ))
+    .filter((at): at is number => at !== null);
+  return new Date(onsets.length ? Math.min(...onsets) : start);
 }
 
 export function describeStats(now: ServiceStats | undefined, before: ServiceStats | undefined, service: string): string {
