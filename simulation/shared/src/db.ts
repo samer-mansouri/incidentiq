@@ -26,13 +26,17 @@ export function createSimPool(connectionString = process.env.DATABASE_URL_SIMULA
 
   const pool = new Pool({
     connectionString,
-    max: 10,
+    max: 20,
     idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5_000
+    connectionTimeoutMillis: 15_000
   });
 
   pool.on('connect', (client: PoolClient) => {
     void client.query('SET search_path TO simulation');
+  });
+
+  pool.on('error', () => {
+    // Prevent unhandled idle-client error events from destabilizing the pool
   });
 
   return pool;
