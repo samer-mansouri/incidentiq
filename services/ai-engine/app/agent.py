@@ -84,8 +84,9 @@ cause_category is one of:
 How to decide:
 - affected_service is the service where the failure starts, not a caller that only passes it on. Use service names exactly as the evidence writes them.
 - Prefer the most specific category that measurements or logs show directly. A category that rests only on timing or documentation is weak.
+- transient_error_rate and latency_degradation only describe symptoms. Rank one of them first only when nothing in the evidence explains why that service fails or slows down.
 - Give two or three competing hypotheses when the evidence allows more than one, best first. If two unrelated failures happen together, give one hypothesis for each.
-- A deployment just before an incident is not proof. Say what links it to the failure, or keep its confidence low.
+- A deployment just before an incident is not proof. Say what links it to the failure, or keep its confidence low. If the service that changed is also the origin, its dependencies answer normally and no other mechanism is visible, the deployment is the best explanation.
 - Cite only evidence ids that are listed. State facts in observations and inferences in hypotheses.
 - Say what evidence is missing. If no service failed, slowed down or went silent, answer insufficient_evidence with no hypotheses.
 - At most 5 observations and 4 actions. Keep every text under 60 words."""
