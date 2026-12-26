@@ -77,6 +77,24 @@ min_ram_for_profile() {
   esac
 }
 
+# Counts how many inotify instances containers can still open, up to the given number. The kernel limit
+# (fs.inotify.max_user_instances) is shared by every root-owned process on the host, and a cluster node or cAdvisor
+# stops with "too many open files" when it is used up.
+free_inotify_instances() {
+  docker run --rm --network none --memory 64m redis:7.2-alpine sh -c \
+    "i=0; while [ \$i -lt $1 ]; do inotifyd - /tmp >/dev/null 2>&1 & i=\$((i+1)); done; sleep 1; pidof inotifyd | wc -w" 2>/dev/null || echo 0
+}
+
+check_inotify() {
+  local needed="$1" free
+  free="$(free_inotify_instances "$needed")"
+  if [ "$free" -lt "$needed" ]; then
+    echo "  [WARN] Only ${free} of ${needed} needed inotify instances are free (limit $(cat /proc/sys/fs/inotify/max_user_instances)). Stop other containers, or ask the administrator of this host to raise fs.inotify.max_user_instances." >&2
+    return 1
+  fi
+  echo "  [OK] inotify instances: at least ${needed} free"
+}
+
 preflight() {
   local profile="$1"
   local min_ram
@@ -127,6 +145,11 @@ preflight() {
     observability|lab)
       check_tool psql "psql --version" || true
       ;;
+  esac
+
+  case "$profile" in
+    k8s|helm|argocd) check_inotify 40 || missing=1 ;;
+    observability) check_inotify 4 || missing=1 ;;
   esac
 
   if [ "$missing" -ne 0 ]; then

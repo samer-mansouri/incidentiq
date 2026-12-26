@@ -19,7 +19,7 @@ This guide describes the optional observability stack (`infrastructure/compose/o
 | cAdvisor | `gcr.io/cadvisor/cadvisor:v0.49.2` |
 | PostgreSQL exporter | `prometheuscommunity/postgres-exporter:v0.16.0` |
 | Redis exporter | `oliver006/redis_exporter:v1.66.0-alpine` |
-| Docker socket proxy | `tecnativa/docker-socket-proxy:0.3.0` (digest pinning recommended if upstream removes semver tags) |
+| Docker socket proxy | `tecnativa/docker-socket-proxy:0.3.0` (pinned by digest) |
 | OpenTelemetry Collector | `otel/opentelemetry-collector-contrib:0.118.0` |
 | Toxiproxy | `ghcr.io/shopify/toxiproxy:2.12.0` |
 | Lab Nginx | `nginx:1.27.3-alpine` |
