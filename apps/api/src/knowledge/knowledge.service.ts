@@ -473,7 +473,7 @@ export class KnowledgeService {
       `SELECT c.id, c.project_id, c.source_id, c.revision_id, c.service_slug,
               c.source_type, c.path, c.line_start, c.line_end, c.symbol, c.heading,
               c.text_hash, c.text,
-              ts_rank_cd(c.tsv, plainto_tsquery('english', $2)) AS score
+              ts_rank_cd(c.tsv, websearch_to_tsquery('english', $2)) AS score
        FROM platform.chunks c
        JOIN platform.knowledge_sources ks
          ON ks.id = c.source_id
@@ -481,7 +481,7 @@ export class KnowledgeService {
         AND ks.active_revision_id = c.revision_id
        WHERE c.project_id = $1
          AND ks.status = 'active'
-         AND c.tsv @@ plainto_tsquery('english', $2)
+         AND c.tsv @@ websearch_to_tsquery('english', $2)
          ${extraFilters}
        ORDER BY score DESC, c.id ASC
        LIMIT $${params.length}`,
