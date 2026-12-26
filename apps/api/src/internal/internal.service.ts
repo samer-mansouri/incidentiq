@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { ApiException } from '../common/api-exception';
 import { DatabaseService } from '../database/database.service';
+import { toOrQuery } from '../investigation-tools/tool-queries';
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -528,7 +529,7 @@ export class InternalService {
     }
 
     const limit = Math.min(Math.max(opts.limit ?? 10, 1), 50);
-    const params: unknown[] = [projectId, queryText];
+    const params: unknown[] = [projectId, toOrQuery(queryText)];
     const filters: string[] = [];
 
     if (opts.service_slug?.trim()) {

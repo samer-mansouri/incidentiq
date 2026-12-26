@@ -46,6 +46,8 @@ def _make_token(
         "sub": "platform-api",
         "iss": "incidentiq-platform-api",
         "aud": "ai-engine",
+        "role": "internal_service",
+        "scope": "investigations:execute",
         "iat": now,
         "exp": now + dt.timedelta(seconds=exp_delta_seconds),
         **extra_claims,

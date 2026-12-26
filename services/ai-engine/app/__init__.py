@@ -13,6 +13,7 @@ from app.agent import build_agent_graph, run_agent
 from app.auth import AuthError, authenticate_internal_request
 from app.config import Settings
 from app.contracts import ContractValidator
+from app.conversation import answer_question, request_errors
 from app.evidence import EvidenceFetcher
 from app.observability import LangfuseExporter
 from app.providers import AnalysisProvider
@@ -158,5 +159,20 @@ def create_app(
         if metadata.get("langfuse_trace_id"):
             resp.headers["X-Langfuse-Trace-Id"] = str(metadata["langfuse_trace_id"])
         return resp, 200
+
+    @app.post("/internal/v1/conversations/answer")
+    def answer_conversation() -> tuple[Response, int]:
+        correlation_id = _extract_correlation_id()
+        try:
+            authenticate_internal_request(request, cfg.internal_service_jwt_secret, "conversations:answer")
+        except AuthError as exc:
+            return _api_error(exc.status_code, exc.code, exc.message, correlation_id)
+        payload = request.get_json(silent=True)
+        errors = request_errors(payload)
+        if errors:
+            return _api_error(400, "INVALID_REQUEST", "The question could not be read.", correlation_id, details={"errors": errors})
+        if payload["provider_mode"] == "openai" and not cfg.openai_api_key:
+            return _api_error(503, "PROVIDER_NOT_CONFIGURED", "The language model is not configured.", correlation_id)
+        return jsonify(answer_question(cfg, payload)), 200
 
     return app
