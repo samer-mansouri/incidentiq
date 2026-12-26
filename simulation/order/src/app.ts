@@ -9,7 +9,8 @@ import {
   sendJson,
   withTransaction,
   type Logger,
-  type SimDb
+  type SimDb,
+  type SpanRecorder
 } from '@incidentiq/sim-shared';
 
 interface CheckoutItemInput {
@@ -41,7 +42,14 @@ interface OrderItemRow {
   unit_price_cents: number;
 }
 
-export type OrderFaultMode = 'none' | 'latency' | 'db_error' | 'pool_contention';
+export type OrderFaultMode =
+  | 'none'
+  | 'latency'
+  | 'db_error'
+  | 'pool_contention'
+  | 'retry_storm'
+  | 'bad_release'
+  | 'upstream_timeout';
 
 export interface OrderFaultState {
   mode: OrderFaultMode;
@@ -50,6 +58,8 @@ export interface OrderFaultState {
   maxConcurrent: number;
   acquireTimeoutMs: number;
   holdMs: number;
+  maxRetries: number;
+  inventoryTimeoutMs: number;
   expiresAtMs: number | null;
 }
 
@@ -60,8 +70,14 @@ const DEFAULT_ORDER_FAULT: OrderFaultState = {
   maxConcurrent: 1,
   acquireTimeoutMs: 150,
   holdMs: 200,
+  maxRetries: 3,
+  inventoryTimeoutMs: 12_000,
   expiresAtMs: null
 };
+
+// Defective release constant: seconds value passed to an API expecting milliseconds
+const CANARY_PAYMENT_TIMEOUT_MS = 5;
+const STABLE_PAYMENT_TIMEOUT_MS = 5000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -77,8 +93,11 @@ export function createOrderServer(options: {
   logger: Logger;
   inventoryUrl: string;
   paymentUrl: string;
+  releaseChannel?: string;
+  spanRecorder?: SpanRecorder;
 }): http.Server {
-  const { db, logger, inventoryUrl, paymentUrl } = options;
+  const { db, logger, inventoryUrl, paymentUrl, spanRecorder } = options;
+  const releaseChannel = options.releaseChannel ?? process.env.RELEASE_CHANNEL ?? 'stable';
 
   let faultState: OrderFaultState = { ...DEFAULT_ORDER_FAULT };
   let inFlightPoolCount = 0;
@@ -95,15 +114,22 @@ export function createOrderServer(options: {
     return faultState;
   }
 
+  function isBadReleaseActive(state: OrderFaultState): boolean {
+    return state.mode === 'bad_release' || releaseChannel === 'canary';
+  }
+
   function formatFaultResponse(state: OrderFaultState) {
     return {
-      active: state.mode !== 'none',
+      active: state.mode !== 'none' || releaseChannel === 'canary',
       mode: state.mode,
+      release_channel: releaseChannel,
       status_code: state.statusCode,
       latency_ms: state.latencyMs,
       max_concurrent: state.maxConcurrent,
       acquire_timeout_ms: state.acquireTimeoutMs,
       hold_ms: state.holdMs,
+      max_retries: state.maxRetries,
+      inventory_timeout_ms: state.inventoryTimeoutMs,
       expires_at: state.expiresAtMs ? new Date(state.expiresAtMs).toISOString() : null
     };
   }
@@ -114,14 +140,16 @@ export function createOrderServer(options: {
   ): Promise<T> {
     const active = getActiveFault();
     if (active.mode === 'db_error') {
-      logger.warn('Order database query failed', traceCtx, {
+      logger.warn('Order database connection refused', traceCtx, {
         status_code: active.statusCode,
+        dependency: 'database',
+        dependency_status: 'unavailable',
         error_code: 'db_connection_unavailable'
       });
       throw new HttpError(
         active.statusCode,
         'db_connection_unavailable',
-        'Simulated database connectivity failure'
+        'Database connection refused'
       );
     }
 
@@ -149,15 +177,18 @@ export function createOrderServer(options: {
       });
 
       if (!acquired) {
-        logger.warn('Simulated bounded connection pool acquire timeout', traceCtx, {
+        logger.warn('Database connection pool exhausted: acquire timeout', traceCtx, {
           status_code: active.statusCode,
+          dependency: 'database',
+          dependency_status: 'degraded',
+          error_code: 'pool_acquire_timeout',
           max_concurrent: active.maxConcurrent,
           acquire_timeout_ms: active.acquireTimeoutMs
         });
         throw new HttpError(
           active.statusCode,
           'pool_acquire_timeout',
-          'Simulated bounded connection pool contention: acquire timeout'
+          'Database connection pool exhausted: acquire timeout'
         );
       }
     } else {
@@ -182,6 +213,7 @@ export function createOrderServer(options: {
   return createServiceServer({
     serviceName: 'sim-order',
     logger,
+    spanRecorder,
     readinessCheck: () => checkDbReady(db),
     handler: async ({ req, res, url, traceCtx }) => {
       if (req.method === 'GET' && url.pathname === '/internal/fault') {
@@ -197,6 +229,8 @@ export function createOrderServer(options: {
           max_concurrent?: unknown;
           acquire_timeout_ms?: unknown;
           hold_ms?: unknown;
+          max_retries?: unknown;
+          inventory_timeout_ms?: unknown;
           duration_seconds?: unknown;
         }>(req);
 
@@ -205,12 +239,15 @@ export function createOrderServer(options: {
           rawMode !== 'none' &&
           rawMode !== 'latency' &&
           rawMode !== 'db_error' &&
-          rawMode !== 'pool_contention'
+          rawMode !== 'pool_contention' &&
+          rawMode !== 'retry_storm' &&
+          rawMode !== 'bad_release' &&
+          rawMode !== 'upstream_timeout'
         ) {
           throw new HttpError(
             400,
             'invalid_request',
-            'mode must be none, latency, db_error, or pool_contention'
+            'mode must be none, latency, db_error, pool_contention, retry_storm, bad_release, or upstream_timeout'
           );
         }
 
@@ -220,6 +257,8 @@ export function createOrderServer(options: {
         const maxConcurrent = clampInt(body.max_concurrent, 1, 1, 20);
         const acquireTimeoutMs = clampInt(body.acquire_timeout_ms, 150, 10, 5000);
         const holdMs = clampInt(body.hold_ms, 200, 0, 5000);
+        const maxRetries = clampInt(body.max_retries, 3, 1, 10);
+        const inventoryTimeoutMs = clampInt(body.inventory_timeout_ms, 500, 10, 12_000);
 
         faultState =
           rawMode === 'none'
@@ -231,10 +270,12 @@ export function createOrderServer(options: {
                 maxConcurrent,
                 acquireTimeoutMs,
                 holdMs,
+                maxRetries,
+                inventoryTimeoutMs,
                 expiresAtMs: Date.now() + durationSeconds * 1000
               };
 
-        logger.info('Order simulation policy updated', traceCtx, {
+        logger.info('Order service configuration updated', traceCtx, {
           active: faultState.mode !== 'none'
         });
 
@@ -244,7 +285,7 @@ export function createOrderServer(options: {
 
       if (req.method === 'DELETE' && url.pathname === '/internal/fault') {
         faultState = { ...DEFAULT_ORDER_FAULT };
-        logger.info('Order simulation policy cleared', traceCtx, { active: false });
+        logger.info('Order service configuration reset', traceCtx, { active: false });
         sendJson(res, 200, { active: false, mode: 'none' }, traceCtx);
         return;
       }
@@ -270,7 +311,11 @@ export function createOrderServer(options: {
             !Number.isInteger((item as CheckoutItemInput).quantity) ||
             (item as CheckoutItemInput).quantity <= 0
           ) {
-            throw new HttpError(400, 'invalid_request', 'Each item needs product_id and positive integer quantity');
+            throw new HttpError(
+              400,
+              'invalid_request',
+              'Each item needs product_id and positive integer quantity'
+            );
           }
           return item as CheckoutItemInput;
         });
@@ -302,7 +347,6 @@ export function createOrderServer(options: {
             throw new HttpError(404, 'user_not_found', 'Demo user not found');
           }
 
-          // Compute total and create pending order + order_items
           const computedItems: Array<{ product_id: string; quantity: number; unit_price_cents: number }> = [];
           let computedTotal = 0;
 
@@ -344,19 +388,31 @@ export function createOrderServer(options: {
           return { pricedItems: computedItems, totalCents: computedTotal, orderId: createdOrderId };
         });
 
+        const activeFault = getActiveFault();
+        const inventoryTimeoutMs =
+          activeFault.mode === 'upstream_timeout' ? activeFault.inventoryTimeoutMs : 12_000;
+
         // Step 1: Reserve inventory
         let reserveOk = false;
         let reserveStatus = 502;
+        let reserveTimedOut = false;
         try {
           const reserveRes = await httpJson(`${inventoryUrl}/inventory/reserve`, {
             method: 'POST',
             body: { order_ref: orderRef, items },
-            traceCtx
+            traceCtx,
+            peerService: 'sim-inventory',
+            spanRecorder,
+            timeoutMs: inventoryTimeoutMs
           });
           reserveOk = reserveRes.ok;
           reserveStatus = reserveRes.status;
-        } catch {
+        } catch (err) {
           reserveOk = false;
+          if (err instanceof Error && err.name === 'AbortError') {
+            reserveTimedOut = true;
+            reserveStatus = 504;
+          }
         }
 
         if (!reserveOk) {
@@ -364,46 +420,100 @@ export function createOrderServer(options: {
             `UPDATE simulation.orders SET status = 'failed', updated_at = now() WHERE id = $1`,
             [orderId]
           );
-          logger.warn('Order failed during inventory reservation', traceCtx, {
-            order_ref: orderRef,
-            upstream_status: reserveStatus
-          });
+          logger.warn(
+            reserveTimedOut
+              ? 'Order failed: inventory reservation timed out'
+              : 'Order failed during inventory reservation',
+            traceCtx,
+            {
+              order_ref: orderRef,
+              upstream_status: reserveStatus,
+              dependency: 'sim-inventory',
+              ...(reserveTimedOut
+                ? { error_code: 'ABORT_ERR', timeout_ms: inventoryTimeoutMs }
+                : {})
+            }
+          );
           sendJson(
             res,
-            reserveStatus >= 400 && reserveStatus < 500 ? reserveStatus : 502,
-            { error: 'inventory_reserve_failed', order_ref: orderRef, status: 'failed' },
+            reserveTimedOut
+              ? 504
+              : reserveStatus >= 400 && reserveStatus < 500
+                ? reserveStatus
+                : 502,
+            {
+              error: reserveTimedOut ? 'inventory_timeout' : 'inventory_reserve_failed',
+              order_ref: orderRef,
+              status: 'failed'
+            },
             traceCtx
           );
           return;
         }
 
-        // Step 2: Authorize payment
+        // Step 2: Authorize payment (with optional retry_storm and canary defective timeout)
+        const badRelease = isBadReleaseActive(activeFault);
+        const paymentTimeoutMs = badRelease
+          ? CANARY_PAYMENT_TIMEOUT_MS
+          : STABLE_PAYMENT_TIMEOUT_MS;
+        const maxAttempts =
+          activeFault.mode === 'retry_storm' ? 1 + activeFault.maxRetries : 1;
+
         let paymentOk = false;
         let paymentRef: string | null = null;
         let paymentStatus = 502;
-        try {
-          const paymentRes = await httpJson<{ authorized?: boolean; payment_ref?: string }>(
-            `${paymentUrl}/payments/authorize`,
-            {
-              method: 'POST',
-              body: {
-                order_ref: orderRef,
-                amount_cents: totalCents,
-                payment_method_token:
-                  typeof body.payment_method_token === 'string'
-                    ? body.payment_method_token
-                    : 'pm_sim_default'
-              },
-              traceCtx
+        let paymentTimedOut = false;
+
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          paymentTimedOut = false;
+          try {
+            const paymentRes = await httpJson<{ authorized?: boolean; payment_ref?: string }>(
+              `${paymentUrl}/payments/authorize`,
+              {
+                method: 'POST',
+                body: {
+                  order_ref: orderRef,
+                  amount_cents: totalCents,
+                  payment_method_token:
+                    typeof body.payment_method_token === 'string'
+                      ? body.payment_method_token
+                      : 'pm_sim_default'
+                },
+                traceCtx,
+                peerService: 'sim-payment',
+                spanRecorder,
+                timeoutMs: paymentTimeoutMs
+              }
+            );
+            paymentStatus = paymentRes.status;
+            if (paymentRes.ok && paymentRes.data?.authorized && paymentRes.data.payment_ref) {
+              paymentOk = true;
+              paymentRef = paymentRes.data.payment_ref;
+              break;
             }
-          );
-          paymentStatus = paymentRes.status;
-          if (paymentRes.ok && paymentRes.data?.authorized && paymentRes.data.payment_ref) {
-            paymentOk = true;
-            paymentRef = paymentRes.data.payment_ref;
+          } catch (err) {
+            paymentOk = false;
+            paymentStatus = 502;
+            if (err instanceof Error && err.name === 'AbortError') {
+              paymentTimedOut = true;
+              paymentStatus = 504;
+              logger.error('Payment authorization request timed out', traceCtx, {
+                order_ref: orderRef,
+                timeout_ms: paymentTimeoutMs,
+                error_code: 'ABORT_ERR',
+                release_channel: badRelease ? 'canary' : releaseChannel
+              });
+            }
           }
-        } catch {
-          paymentOk = false;
+
+          if (attempt < maxAttempts) {
+            logger.warn('Payment authorization attempt failed; retrying', traceCtx, {
+              order_ref: orderRef,
+              attempt,
+              max_attempts: maxAttempts,
+              upstream_status: paymentStatus
+            });
+          }
         }
 
         if (paymentOk && paymentRef) {
@@ -438,7 +548,9 @@ export function createOrderServer(options: {
           const releaseRes = await httpJson(`${inventoryUrl}/inventory/release`, {
             method: 'POST',
             body: { order_ref: orderRef },
-            traceCtx
+            traceCtx,
+            peerService: 'sim-inventory',
+            spanRecorder
           });
           releaseOk = releaseRes.ok;
         } catch {
@@ -453,14 +565,15 @@ export function createOrderServer(options: {
         logger.warn('Order payment failed; inventory reservation compensated', traceCtx, {
           order_ref: orderRef,
           payment_status: paymentStatus,
+          payment_timed_out: paymentTimedOut,
           inventory_released: releaseOk
         });
 
         sendJson(
           res,
-          502,
+          paymentTimedOut ? 504 : 502,
           {
-            error: 'payment_failed_compensated',
+            error: paymentTimedOut ? 'payment_timeout_compensated' : 'payment_failed_compensated',
             order_ref: orderRef,
             status: 'compensated',
             total_cents: totalCents

@@ -10,6 +10,7 @@ export interface ParsedTraceparent {
 export interface TraceContext {
   traceId: string;
   spanId: string;
+  parentSpanId: string | null;
   traceFlags: string;
   requestId: string;
   traceparent: string;
@@ -61,6 +62,7 @@ export function extractOrCreateTraceContext(
   return {
     traceId,
     spanId,
+    parentSpanId: parsed?.parentSpanId ?? null,
     traceFlags,
     requestId,
     traceparent: formatTraceparent(traceId, spanId, traceFlags)

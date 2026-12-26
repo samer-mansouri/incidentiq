@@ -6,10 +6,14 @@ import {
 } from 'node:http';
 import { gunzipSync } from 'node:zlib';
 import {
+  type CanonicalSpanBatch,
   type CanonicalTelemetryBatch,
   chunkTelemetryEvents,
-  decodeOtlpLogs,
+  chunkTraceSpans,
+  decodeOtlpLogsByNamespace,
+  decodeOtlpTracesByNamespace,
   type OtlpExportLogsRequest,
+  type OtlpExportTracesRequest,
   type TelemetryEnvironment,
 } from './otlp.js';
 
@@ -24,15 +28,47 @@ export type BatchForwarder = (
   ingestionKeyOverride?: string,
 ) => Promise<ForwardResult>;
 
+export type SpanBatchForwarder = (
+  batch: CanonicalSpanBatch,
+  ingestionKeyOverride?: string,
+) => Promise<ForwardResult>;
+
 export interface AdapterConfig {
   port: number;
   apiBaseUrl: string;
   ingestionKey: string;
+  projectKeys?: Record<string, string>;
   defaultEnvironment: TelemetryEnvironment;
   maxBodyBytes: number;
   maxBatchEvents: number;
   maxBatchBytes: number;
+  maxRetries?: number;
+  retryBaseDelayMs?: number;
   forwarder?: BatchForwarder;
+  spanForwarder?: SpanBatchForwarder;
+}
+
+export function parseProjectKeys(
+  raw: string | undefined,
+): Record<string, string> | undefined {
+  if (raw === undefined || raw.trim() === '') return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('PROJECT_KEYS must be valid JSON object');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('PROJECT_KEYS must be a JSON object mapping namespace to key');
+  }
+  const result: Record<string, string> = {};
+  for (const [namespace, key] of Object.entries(parsed)) {
+    if (typeof key !== 'string' || !key.trim()) {
+      throw new Error(`PROJECT_KEYS entry for "${namespace}" must be a non-empty string`);
+    }
+    result[namespace.trim()] = key.trim();
+  }
+  return result;
 }
 
 export function loadAdapterConfig(): AdapterConfig {
@@ -45,6 +81,7 @@ export function loadAdapterConfig(): AdapterConfig {
     'http://127.0.0.1:4000'
   ).replace(/\/+$/, '');
   const ingestionKey = process.env.INGESTION_KEY ?? '';
+  const projectKeys = parseProjectKeys(process.env.PROJECT_KEYS);
   const defaultEnvRaw = (
     process.env.DEFAULT_ENVIRONMENT ??
     process.env.APP_ENV ??
@@ -61,10 +98,13 @@ export function loadAdapterConfig(): AdapterConfig {
     port: Number.isFinite(port) ? port : 4319,
     apiBaseUrl,
     ingestionKey,
+    ...(projectKeys ? { projectKeys } : {}),
     defaultEnvironment,
     maxBodyBytes: Number(process.env.ADAPTER_MAX_BODY_BYTES ?? 4 * 1024 * 1024),
     maxBatchEvents: Number(process.env.INGESTION_MAX_BATCH_EVENTS ?? 500),
     maxBatchBytes: Number(process.env.INGESTION_MAX_BATCH_BYTES ?? 1048576),
+    maxRetries: Number(process.env.ADAPTER_MAX_RETRIES ?? 2),
+    retryBaseDelayMs: Number(process.env.ADAPTER_RETRY_BASE_DELAY_MS ?? 100),
   };
 }
 
@@ -98,43 +138,128 @@ async function readBody(
   return Buffer.concat(chunks);
 }
 
-export function createHttpForwarder(
-  apiBaseUrl: string,
-  ingestionKey: string,
-): BatchForwarder {
-  return async (
-    batch: CanonicalTelemetryBatch,
-    ingestionKeyOverride?: string,
-  ): Promise<ForwardResult> => {
-    const effectiveKey = ingestionKey || ingestionKeyOverride || '';
-    const response = await fetch(`${apiBaseUrl}/api/v1/telemetry/logs`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(effectiveKey ? { 'x-ingestion-key': effectiveKey } : {}),
-      },
-      body: JSON.stringify(batch),
-    });
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      body = undefined;
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
+function createJsonPostForwarder<T>(
+  url: string,
+  defaultKey: string,
+  maxRetries: number,
+  retryBaseDelayMs: number,
+): (batch: T, keyOverride?: string) => Promise<ForwardResult> {
+  return async (batch: T, keyOverride?: string): Promise<ForwardResult> => {
+    const effectiveKey = keyOverride || defaultKey || '';
+    const payload = JSON.stringify(batch);
+    let lastResult: ForwardResult = { ok: false, status: 502 };
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...(effectiveKey ? { 'x-ingestion-key': effectiveKey } : {}),
+          },
+          body: payload,
+        });
+
+        let body: unknown;
+        try {
+          body = await response.json();
+        } catch {
+          body = undefined;
+        }
+
+        lastResult = { ok: response.ok, status: response.status, body };
+        if (response.ok || !isRetryableStatus(response.status) || attempt === maxRetries) {
+          return lastResult;
+        }
+      } catch {
+        lastResult = { ok: false, status: 502 };
+        if (attempt === maxRetries) {
+          return lastResult;
+        }
+      }
+
+      if (retryBaseDelayMs > 0) {
+        await sleep(retryBaseDelayMs * 2 ** attempt);
+      }
     }
 
-    return {
-      ok: response.ok,
-      status: response.status,
-      body,
-    };
+    return lastResult;
   };
 }
 
+export function createHttpForwarder(
+  apiBaseUrl: string,
+  ingestionKey: string,
+  options?: { maxRetries?: number; retryBaseDelayMs?: number },
+): BatchForwarder {
+  return createJsonPostForwarder<CanonicalTelemetryBatch>(
+    `${apiBaseUrl}/api/v1/telemetry/logs`,
+    ingestionKey,
+    options?.maxRetries ?? 2,
+    options?.retryBaseDelayMs ?? 100,
+  );
+}
+
+export function createSpanHttpForwarder(
+  apiBaseUrl: string,
+  ingestionKey: string,
+  options?: { maxRetries?: number; retryBaseDelayMs?: number },
+): SpanBatchForwarder {
+  return createJsonPostForwarder<CanonicalSpanBatch>(
+    `${apiBaseUrl}/api/v1/telemetry/spans`,
+    ingestionKey,
+    options?.maxRetries ?? 2,
+    options?.retryBaseDelayMs ?? 100,
+  );
+}
+
+function resolveNamespaceKey(
+  namespace: string | null,
+  config: AdapterConfig,
+  headerKey: string | undefined,
+): { ok: true; key: string | undefined } | { ok: false; namespace: string } {
+  if (namespace !== null && config.projectKeys) {
+    const mapped = Object.prototype.hasOwnProperty.call(config.projectKeys, namespace)
+      ? config.projectKeys[namespace]
+      : undefined;
+    if (!mapped) {
+      return { ok: false, namespace };
+    }
+    return { ok: true, key: mapped };
+  }
+  return { ok: true, key: config.ingestionKey ? config.ingestionKey : headerKey };
+}
+
 export function createAdapterServer(config: AdapterConfig): Server {
-  const forwarder =
+  const retryOptions = {
+    maxRetries: config.maxRetries ?? 2,
+    retryBaseDelayMs: config.retryBaseDelayMs ?? 100,
+  };
+  const logForwarder =
     config.forwarder ??
-    createHttpForwarder(config.apiBaseUrl, config.ingestionKey);
+    createHttpForwarder(config.apiBaseUrl, config.ingestionKey, retryOptions);
+  const spanForwarder =
+    config.spanForwarder ??
+    createSpanHttpForwarder(config.apiBaseUrl, config.ingestionKey, retryOptions);
+
+  async function parseOtlpBody<T>(req: IncomingMessage): Promise<T | null> {
+    const rawBody = await readBody(req, config.maxBodyBytes);
+    const encoding = String(req.headers['content-encoding'] ?? '').toLowerCase();
+    const bodyBuf = encoding.includes('gzip') ? gunzipSync(rawBody) : rawBody;
+    try {
+      return JSON.parse(bodyBuf.toString('utf8')) as T;
+    } catch {
+      return null;
+    }
+  }
 
   return createServer(async (req, res) => {
     const method = req.method ?? 'GET';
@@ -146,7 +271,15 @@ export function createAdapterServer(config: AdapterConfig): Server {
     }
 
     if (method === 'GET' && urlPath === '/ready') {
-      if (!config.ingestionKey && !config.forwarder) {
+      const hasProjectKeys =
+        config.projectKeys !== undefined &&
+        Object.keys(config.projectKeys).length > 0;
+      if (
+        !config.ingestionKey &&
+        !hasProjectKeys &&
+        !config.forwarder &&
+        !config.spanForwarder
+      ) {
         sendJson(res, 503, {
           status: 'not_ready',
           reason: 'INGESTION_KEY not configured',
@@ -159,13 +292,8 @@ export function createAdapterServer(config: AdapterConfig): Server {
 
     if (method === 'POST' && urlPath === '/v1/logs') {
       try {
-        const rawBody = await readBody(req, config.maxBodyBytes);
-        const encoding = String(req.headers['content-encoding'] ?? '').toLowerCase();
-        const bodyBuf = encoding.includes('gzip') ? gunzipSync(rawBody) : rawBody;
-        let parsed: OtlpExportLogsRequest;
-        try {
-          parsed = JSON.parse(bodyBuf.toString('utf8')) as OtlpExportLogsRequest;
-        } catch {
+        const parsed = await parseOtlpBody<OtlpExportLogsRequest>(req);
+        if (parsed === null) {
           sendJson(res, 400, {
             code: 'INVALID_JSON',
             message: 'Request body must be valid JSON',
@@ -181,37 +309,142 @@ export function createAdapterServer(config: AdapterConfig): Server {
           return;
         }
 
-        const events = decodeOtlpLogs(parsed, config.defaultEnvironment);
-        if (events.length === 0) {
-          sendJson(res, 200, { partialSuccess: {} });
-          return;
-        }
-
-        const batches = chunkTelemetryEvents(
-          events,
-          config.maxBatchEvents,
-          config.maxBatchBytes,
+        const groups = decodeOtlpLogsByNamespace(
+          parsed,
+          config.defaultEnvironment,
         );
-
         const headerKey =
           typeof req.headers['x-ingestion-key'] === 'string'
             ? req.headers['x-ingestion-key'].trim()
             : undefined;
-        let forwarded = 0;
-        for (const batch of batches) {
-          const result = await forwarder(
-            batch,
-            config.ingestionKey ? undefined : headerKey,
-          );
-          if (!result.ok) {
-            sendJson(res, result.status >= 400 ? result.status : 502, {
-              code: 'FORWARD_FAILED',
-              message: `Platform API returned status ${result.status}`,
-              details: { forwarded_events: forwarded },
+
+        // Validate all namespaces before forwarding any batch
+        const resolvedGroups: Array<{ key: string | undefined; events: typeof groups[number]['events'] }> = [];
+        for (const group of groups) {
+          if (group.events.length === 0) continue;
+          const resolution = resolveNamespaceKey(group.namespace, config, headerKey);
+          if (!resolution.ok) {
+            sendJson(res, 403, {
+              code: 'UNKNOWN_NAMESPACE',
+              message: `Unknown service.namespace: ${resolution.namespace}`,
             });
             return;
           }
-          forwarded += batch.events.length;
+          resolvedGroups.push({ key: resolution.key, events: group.events });
+        }
+
+        if (resolvedGroups.length === 0) {
+          sendJson(res, 200, { partialSuccess: {} });
+          return;
+        }
+
+        let forwarded = 0;
+        for (const group of resolvedGroups) {
+          const batches = chunkTelemetryEvents(
+            group.events,
+            config.maxBatchEvents,
+            config.maxBatchBytes,
+          );
+          for (const batch of batches) {
+            const result = await logForwarder(batch, group.key);
+            if (!result.ok) {
+              sendJson(res, result.status >= 400 ? result.status : 502, {
+                code: 'FORWARD_FAILED',
+                message: `Platform API returned status ${result.status}`,
+                details: { forwarded_events: forwarded },
+              });
+              return;
+            }
+            forwarded += batch.events.length;
+          }
+        }
+
+        sendJson(res, 200, { partialSuccess: {} });
+        return;
+      } catch (err) {
+        const statusCode =
+          err &&
+          typeof err === 'object' &&
+          'statusCode' in err &&
+          typeof err.statusCode === 'number'
+            ? err.statusCode
+            : 500;
+        sendJson(res, statusCode, {
+          code: statusCode === 413 ? 'PAYLOAD_TOO_LARGE' : 'INTERNAL_ERROR',
+          message:
+            err instanceof Error ? err.message : 'Unexpected adapter error',
+        });
+        return;
+      }
+    }
+
+    if (method === 'POST' && urlPath === '/v1/traces') {
+      try {
+        const parsed = await parseOtlpBody<OtlpExportTracesRequest>(req);
+        if (parsed === null) {
+          sendJson(res, 400, {
+            code: 'INVALID_JSON',
+            message: 'Request body must be valid JSON',
+          });
+          return;
+        }
+
+        if (!parsed || !Array.isArray(parsed.resourceSpans)) {
+          sendJson(res, 400, {
+            code: 'VALIDATION_ERROR',
+            message: 'Expected OTLP resourceSpans array',
+          });
+          return;
+        }
+
+        const groups = decodeOtlpTracesByNamespace(
+          parsed,
+          config.defaultEnvironment,
+        );
+        const headerKey =
+          typeof req.headers['x-ingestion-key'] === 'string'
+            ? req.headers['x-ingestion-key'].trim()
+            : undefined;
+
+        // Validate all namespaces before forwarding any batch
+        const resolvedGroups: Array<{ key: string | undefined; spans: typeof groups[number]['spans'] }> = [];
+        for (const group of groups) {
+          if (group.spans.length === 0) continue;
+          const resolution = resolveNamespaceKey(group.namespace, config, headerKey);
+          if (!resolution.ok) {
+            sendJson(res, 403, {
+              code: 'UNKNOWN_NAMESPACE',
+              message: `Unknown service.namespace: ${resolution.namespace}`,
+            });
+            return;
+          }
+          resolvedGroups.push({ key: resolution.key, spans: group.spans });
+        }
+
+        if (resolvedGroups.length === 0) {
+          sendJson(res, 200, { partialSuccess: {} });
+          return;
+        }
+
+        let forwarded = 0;
+        for (const group of resolvedGroups) {
+          const batches = chunkTraceSpans(
+            group.spans,
+            config.maxBatchEvents,
+            config.maxBatchBytes,
+          );
+          for (const batch of batches) {
+            const result = await spanForwarder(batch, group.key);
+            if (!result.ok) {
+              sendJson(res, result.status >= 400 ? result.status : 502, {
+                code: 'FORWARD_FAILED',
+                message: `Platform API returned status ${result.status}`,
+                details: { forwarded_spans: forwarded },
+              });
+              return;
+            }
+            forwarded += batch.spans.length;
+          }
         }
 
         sendJson(res, 200, { partialSuccess: {} });

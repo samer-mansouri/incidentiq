@@ -4,10 +4,12 @@ import type { AddressInfo } from 'node:net';
 import {
   createInMemorySimDb,
   createLogger,
+  createSpanRecorder,
   DEMO_PRODUCTS,
   DEMO_USERS,
   httpJson,
-  seedSimulationData
+  seedSimulationData,
+  type OtlpExportTracesRequest
 } from '@incidentiq/sim-shared';
 import { createInventoryServer } from '@incidentiq/sim-inventory/dist/app.js';
 import { createPaymentServer } from '@incidentiq/sim-payment/dist/app.js';
@@ -198,5 +200,115 @@ describe('sim-order HTTP integration', () => {
     assert.equal(failedResp.data.error, 'pool_acquire_timeout');
 
     await httpJson(`${orderUrl}/internal/fault`, { method: 'DELETE' });
+  });
+
+  it('supports retry_storm with one client span per attempt and bad_release 5ms timeout', async () => {
+    const product = DEMO_PRODUCTS[0]!;
+    const exported: OtlpExportTracesRequest[] = [];
+    const orderRecorder = createSpanRecorder({
+      serviceName: 'sim-order',
+      maxBatchSize: 100,
+      flushIntervalMs: 60_000,
+      exporter: async (payload) => {
+        exported.push(payload);
+      }
+    });
+
+    const tracedOrder = createOrderServer({
+      db,
+      logger: createLogger('sim-order', { stream: silentStream }),
+      inventoryUrl: invUrl,
+      paymentUrl: payUrl,
+      spanRecorder: orderRecorder
+    });
+    await new Promise<void>((resolve) => tracedOrder.listen(0, '127.0.0.1', resolve));
+    const tracedOrderUrl = `http://127.0.0.1:${(tracedOrder.address() as AddressInfo).port}`;
+
+    try {
+      // retry_storm against failing payment -> 1 + 3 = 4 client spans to sim-payment
+      await httpJson(`${payUrl}/internal/fault`, {
+        method: 'POST',
+        body: { mode: 'error_503', duration_seconds: 30 }
+      });
+      await httpJson(`${tracedOrderUrl}/internal/fault`, {
+        method: 'POST',
+        body: { mode: 'retry_storm', max_retries: 3, duration_seconds: 30 }
+      });
+
+      const retryResp = await httpJson<{ status: string }>(`${tracedOrderUrl}/orders/checkout`, {
+        method: 'POST',
+        body: {
+          demo_user_id: DEMO_USERS[0]!.id,
+          items: [{ product_id: product.id, quantity: 1 }]
+        }
+      });
+      assert.equal(retryResp.status, 502);
+      assert.equal(retryResp.data.status, 'compensated');
+
+      await orderRecorder.flush();
+      const paymentClientSpans = exported
+        .flatMap((t) => t.resourceSpans.flatMap((rs) => rs.scopeSpans.flatMap((ss) => ss.spans)))
+        .filter((s) => s.kind === 3 && s.name === 'POST /payments/authorize');
+      assert.equal(paymentClientSpans.length, 4);
+
+      await httpJson(`${payUrl}/internal/fault`, { method: 'DELETE' });
+
+      // bad_release against slow payment (60ms) aborts at 5ms
+      await httpJson(`${payUrl}/internal/fault`, {
+        method: 'POST',
+        body: { mode: 'latency', latency_ms: 60, duration_seconds: 30 }
+      });
+      await httpJson(`${tracedOrderUrl}/internal/fault`, {
+        method: 'POST',
+        body: { mode: 'bad_release', duration_seconds: 30 }
+      });
+
+      const badRelResp = await httpJson<{ error: string; status: string }>(
+        `${tracedOrderUrl}/orders/checkout`,
+        {
+          method: 'POST',
+          body: {
+            demo_user_id: DEMO_USERS[0]!.id,
+            items: [{ product_id: product.id, quantity: 1 }]
+          }
+        }
+      );
+      assert.equal(badRelResp.status, 504);
+      assert.equal(badRelResp.data.error, 'payment_timeout_compensated');
+
+      await httpJson(`${tracedOrderUrl}/internal/fault`, { method: 'DELETE' });
+      await httpJson(`${payUrl}/internal/fault`, { method: 'DELETE' });
+    } finally {
+      await new Promise<void>((resolve) => tracedOrder.close(() => resolve()));
+    }
+
+    // Also verify RELEASE_CHANNEL=canary activates defective 5ms timeout path
+    const canaryOrder = createOrderServer({
+      db,
+      logger: createLogger('sim-order', { stream: silentStream }),
+      inventoryUrl: invUrl,
+      paymentUrl: payUrl,
+      releaseChannel: 'canary'
+    });
+    await new Promise<void>((resolve) => canaryOrder.listen(0, '127.0.0.1', resolve));
+    const canaryUrl = `http://127.0.0.1:${(canaryOrder.address() as AddressInfo).port}`;
+    try {
+      await httpJson(`${payUrl}/internal/fault`, {
+        method: 'POST',
+        body: { mode: 'latency', latency_ms: 60, duration_seconds: 30 }
+      });
+      const canaryResp = await httpJson<{ error: string }>(`${canaryUrl}/orders/checkout`, {
+        method: 'POST',
+        body: {
+          demo_user_id: DEMO_USERS[0]!.id,
+          items: [{ product_id: product.id, quantity: 1 }]
+        }
+      });
+      assert.equal(canaryResp.status, 504);
+      assert.equal(canaryResp.data.error, 'payment_timeout_compensated');
+      await httpJson(`${payUrl}/internal/fault`, { method: 'DELETE' });
+    } finally {
+      await new Promise<void>((resolve) => canaryOrder.close(() => resolve()));
+    }
   });
 });

@@ -1,4 +1,4 @@
-import { createLogger } from '@incidentiq/sim-shared';
+import { createLogger, flushAllSpanRecorders } from '@incidentiq/sim-shared';
 import { createControllerServer } from './app.js';
 import { createBenchmarkPool, PgBenchmarkStore } from './benchmark-store.js';
 
@@ -35,7 +35,7 @@ controller.server.listen(port, '0.0.0.0', () => {
 });
 
 async function shutdown() {
-  await controller.close();
+  await Promise.all([controller.close(), flushAllSpanRecorders()]);
   process.exit(0);
 }
 

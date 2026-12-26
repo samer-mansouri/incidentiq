@@ -7,6 +7,7 @@ export type LogAttributeValue = string | number | boolean | null;
 export interface StructuredLogEntry {
   schema_version: 1;
   service: string;
+  service_version: string;
   environment: string;
   severity: LogSeverity;
   message: string;
@@ -85,9 +86,20 @@ export interface Logger {
 
 export function createLogger(
   service: string,
-  options?: { environment?: string; stream?: Pick<Writable, 'write'> }
+  options?: {
+    environment?: string;
+    serviceVersion?: string;
+    serviceNamespace?: string;
+    stream?: Pick<Writable, 'write'>;
+  }
 ): Logger {
-  const environment = options?.environment ?? 'simulation';
+  const environment =
+    options?.environment ??
+    process.env.DEPLOYMENT_ENVIRONMENT ??
+    process.env.APP_ENV ??
+    'simulation';
+  const serviceVersion = options?.serviceVersion ?? process.env.SERVICE_VERSION ?? '0.1.0';
+  const serviceNamespace = options?.serviceNamespace ?? process.env.SERVICE_NAMESPACE;
   const stream = options?.stream ?? process.stdout;
   const otlpRaw =
     !options?.stream
@@ -105,6 +117,7 @@ export function createLogger(
     const entry: StructuredLogEntry = {
       schema_version: 1,
       service,
+      service_version: serviceVersion,
       environment,
       severity,
       message: sanitizeLogString(message),
@@ -118,6 +131,17 @@ export function createLogger(
 
     if (otlpUrl) {
       const timeUnixNano = `${BigInt(Date.now()) * 1_000_000n}`;
+      const resourceAttrs: Array<{ key: string; value: { stringValue: string } }> = [
+        { key: 'service.name', value: { stringValue: entry.service } },
+        { key: 'deployment.environment', value: { stringValue: entry.environment } },
+        { key: 'service.version', value: { stringValue: entry.service_version } }
+      ];
+      if (serviceNamespace && serviceNamespace.trim()) {
+        resourceAttrs.push({
+          key: 'service.namespace',
+          value: { stringValue: serviceNamespace.trim() }
+        });
+      }
       const attrList = Object.entries(entry.attributes).map(([key, val]) => {
         if (typeof val === 'number') {
           return Number.isInteger(val)
@@ -133,14 +157,11 @@ export function createLogger(
         resourceLogs: [
           {
             resource: {
-              attributes: [
-                { key: 'service.name', value: { stringValue: entry.service } },
-                { key: 'deployment.environment', value: { stringValue: entry.environment } }
-              ]
+              attributes: resourceAttrs
             },
             scopeLogs: [
               {
-                scope: { name: 'incidentiq-sim-logger', version: '1.0.0' },
+                scope: { name: 'incidentiq-sim-logger', version: entry.service_version },
                 logRecords: [
                   {
                     timeUnixNano,

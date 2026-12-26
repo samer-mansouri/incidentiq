@@ -1,5 +1,7 @@
 import pg from 'pg';
-import type { Pool as PgPool, PoolClient, QueryResult, QueryResultRow } from 'pg';
+import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
+import { extractSqlOperation, withClientSpan } from './spans.js';
+import { generateSpanId } from './trace.js';
 
 const { Pool } = pg;
 
@@ -19,7 +21,51 @@ export interface SimDbClient extends Queryable {
   release(): void;
 }
 
-export function createSimPool(connectionString = process.env.DATABASE_URL_SIMULATION): PgPool {
+export function runTracedQuery<R extends QueryResultRow = QueryResultRow>(
+  queryable: Queryable,
+  text: string,
+  values?: unknown[],
+  peerService = 'sim-postgres'
+): Promise<QueryResult<R>> {
+  const operation = extractSqlOperation(text);
+  return withClientSpan(
+    {
+      name: `DB ${operation}`,
+      peerService,
+      peerKind: 'database',
+      spanId: generateSpanId(),
+      attributes: {
+        'db.system': 'postgresql',
+        'db.operation': operation
+      }
+    },
+    () => queryable.query<R>(text, values)
+  );
+}
+
+export function wrapSimDbWithSpans(db: SimDb, peerService = 'sim-postgres'): SimDb {
+  return {
+    query<R extends QueryResultRow = QueryResultRow>(text: string, values?: unknown[]) {
+      return runTracedQuery<R>(db, text, values, peerService);
+    },
+    async connect(): Promise<SimDbClient> {
+      const client = await db.connect();
+      return {
+        query<R extends QueryResultRow = QueryResultRow>(text: string, values?: unknown[]) {
+          return runTracedQuery<R>(client, text, values, peerService);
+        },
+        release() {
+          client.release();
+        }
+      };
+    },
+    end() {
+      return db.end();
+    }
+  };
+}
+
+export function createSimPool(connectionString = process.env.DATABASE_URL_SIMULATION): SimDb {
   if (!connectionString) {
     throw new Error('DATABASE_URL_SIMULATION is required for simulation database access');
   }
@@ -42,7 +88,7 @@ export function createSimPool(connectionString = process.env.DATABASE_URL_SIMULA
     // Prevent unhandled idle-client error events from destabilizing the pool
   });
 
-  return pool;
+  return wrapSimDbWithSpans(pool);
 }
 
 export async function checkDbReady(db: Queryable): Promise<boolean> {
