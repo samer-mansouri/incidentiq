@@ -45,6 +45,8 @@ const ALLOWLISTED_ACTIONS = new Set([
   'restart',
   'start',
   'stop',
+  'pause',
+  'unpause',
   'pull',
   'connect',
   'disconnect',
@@ -167,6 +169,17 @@ export function normalizeDockerEvent(raw: unknown, ctx: AdapterContext): InfraEv
         severity = 'warning';
         category = 'lifecycle';
         message = `Container ${containerName ?? actorId.slice(0, 12)} restarted`;
+        break;
+      case 'pause':
+        // A paused process keeps its connections open but answers nothing, so its callers only see timeouts.
+        severity = 'error';
+        category = 'lifecycle';
+        message = `Container ${containerName ?? actorId.slice(0, 12)} paused; its processes do not run`;
+        break;
+      case 'unpause':
+        severity = 'info';
+        category = 'lifecycle';
+        message = `Container ${containerName ?? actorId.slice(0, 12)} resumed`;
         break;
       case 'stop':
         severity = 'info';
