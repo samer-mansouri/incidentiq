@@ -1,14 +1,27 @@
 # Observability overlay for OpenTelemetry Collector (merged after otel-collector.yaml).
 # Exports traces to Tempo and logs to Loki's native OTLP HTTP endpoint alongside telemetry-adapter.
+#
+# Tempo and Loki are optional viewers. When one is down, its queue must stay small: a full default queue
+# exhausts the collector's memory, and the memory limiter then refuses the telemetry that detection needs.
 exporters:
   otlphttp/tempo:
     endpoint: http://tempo:4318
     tls:
       insecure: true
+    sending_queue:
+      num_consumers: 2
+      queue_size: 20
+    retry_on_failure:
+      max_elapsed_time: 30s
   otlphttp/loki:
     endpoint: http://loki:3100/otlp
     tls:
       insecure: true
+    sending_queue:
+      num_consumers: 2
+      queue_size: 20
+    retry_on_failure:
+      max_elapsed_time: 30s
 
 service:
   pipelines:

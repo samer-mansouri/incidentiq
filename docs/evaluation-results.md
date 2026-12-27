@@ -49,7 +49,7 @@ Five failures raised no alert: a small memory load, an error rate of 11% close t
 
 Times cover the investigations of failures that reached the strategy's analysis. All 16 healthy cases ended without a named cause, for every strategy. Every citation pointed to evidence that exists.
 
-One `agent_memory` run ended without an answer and counts as wrong. The engine opened a new set of connections for every model call and never closed them. Its memory grew during the run, and the operating system stopped a worker process three times, once in the middle of that investigation. The defect was fixed after the run, with a regression test. It affected at least one more case: the collector reported the engine's own memory use, and the causal analysis and the agent blamed that instead of the stopped service. Both cases are still counted as wrong.
+One `agent_memory` run ended without an answer and counts as wrong. The engine opened a new set of connections for every model call and never closed them. Its memory grew during the run, and the operating system stopped a worker process three times, once in the middle of that investigation. The defect was fixed after the run, with a regression test. It affected at least one more case: the collector reported the engine's own memory use, and the causal analysis and the agent blamed that instead of the stopped service. Both cases are still counted as wrong. In the second one, `mc-i069`, 54 seconds of telemetry are also missing. No other case has a gap of more than 7 seconds, and none of the five undetected failures has one.
 
 ## What the model adds
 
