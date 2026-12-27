@@ -7,3 +7,4 @@ langchain-core==0.3.86
 langchain-openai==0.3.35
 langgraph==0.6.11
 pytest==8.4.2
+httpx==0.29.0
