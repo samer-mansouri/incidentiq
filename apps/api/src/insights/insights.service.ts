@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ApiException } from '../common/api-exception';
 import { DatabaseService } from '../database/database.service';
+import { REQUESTS_CTE } from '../telemetry/requests-sql';
 
 const RANGES = {
   '1h': { seconds: 3_600, bucket: 60 },
@@ -57,26 +58,6 @@ export interface ProjectInsights {
     avg_latency_ms: number | null;
   }>;
 }
-
-/**
- * One row per handled request. Services emit several log events per span, so a
- * request is identified by its span and carries the highest status it logged.
- * Health probes and simulator control calls are not user-facing traffic.
- */
-const REQUESTS_CTE = `
-  requests AS (
-    SELECT service_slug,
-           min(event_time) AS t,
-           max(CASE WHEN COALESCE(attributes->>'status_code', attributes->>'http.status_code') ~ '^[0-9]{3}$'
-                    THEN COALESCE(attributes->>'status_code', attributes->>'http.status_code')::int END) AS status,
-           max(CASE WHEN attributes->>'duration_ms' ~ '^[0-9]+([.][0-9]+)?$'
-                    THEN (attributes->>'duration_ms')::float8 END) AS duration_ms
-    FROM platform.telemetry_events
-    WHERE project_id = $1 AND event_time >= $2::timestamptz AND event_time < $3::timestamptz
-    GROUP BY service_slug, COALESCE(span_id, event_id)
-    HAVING bool_or(attributes ? 'status_code' OR attributes ? 'http.status_code')
-       AND NOT COALESCE(bool_or(attributes->>'path' LIKE '/internal/%' OR attributes->>'path' LIKE '/health%'), false)
-  )`;
 
 const TOTALS_SQL = `
   count(*)::int AS requests,

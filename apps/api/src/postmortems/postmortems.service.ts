@@ -8,6 +8,7 @@ import {
   renderPostmortemMarkdown,
   validatePostmortemBody,
 } from './postmortem-markdown';
+import { REQUESTS_CTE } from '../telemetry/requests-sql';
 
 export type PostmortemExportFormat = 'json' | 'markdown';
 
@@ -44,18 +45,6 @@ interface HypothesisShape {
 interface RecommendedActionShape {
   action?: string;
 }
-
-const REQUESTS_CTE = `
-  requests AS (
-    SELECT service_slug,
-           max(CASE WHEN COALESCE(attributes->>'status_code', attributes->>'http.status_code') ~ '^[0-9]{3}$'
-                    THEN COALESCE(attributes->>'status_code', attributes->>'http.status_code')::int END) AS status
-    FROM platform.telemetry_events
-    WHERE project_id = $1 AND event_time >= $2::timestamptz AND event_time < $3::timestamptz
-    GROUP BY service_slug, COALESCE(span_id, event_id)
-    HAVING bool_or(attributes ? 'status_code' OR attributes ? 'http.status_code')
-       AND NOT COALESCE(bool_or(attributes->>'path' LIKE '/internal/%' OR attributes->>'path' LIKE '/health%'), false)
-  )`;
 
 function formatPostmortem(row: RawPostmortemRow): PostmortemRecord {
   return {
