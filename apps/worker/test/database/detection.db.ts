@@ -150,9 +150,59 @@ describe('infrastructure events', () => {
   });
 });
 
+describe('cost of automatic investigations', () => {
+  afterEach(() => {
+    process.env.AI_PROVIDER = 'fixture';
+    delete process.env.INVESTIGATION_DAILY_BUDGET_USD;
+  });
+
+  it('opens every incident but queues paid investigations only within the daily budget', async () => {
+    process.env.AI_PROVIDER = 'openai';
+    process.env.INVESTIGATION_DAILY_BUDGET_USD = '0.03';
+    const p = await project();
+    for (const w of [0, 30]) {
+      await logs(p, 'billing', w, 25, { status_code: 503 }, 'ERROR');
+      await logs(p, 'search', w, 25, { status_code: 503 }, 'ERROR');
+      await evaluate(p, w);
+    }
+    expect(await incidents(p)).toHaveLength(2);
+    const queued = await pool.query(`SELECT 1 FROM platform.investigations WHERE project_id = $1`, [p]);
+    expect(queued.rows).toHaveLength(1);
+  });
+});
+
 describe('silence and recovery', () => {
   const results = async (p: string, rule: string) =>
     (await pool.query<{ result: string }>(`SELECT result FROM platform.detector_windows WHERE project_id = $1 AND rule_id = $2`, [p, rule])).rows.map((r) => r.result);
+
+  it('detects failures of an application that only reports them in spans, without counting logged requests twice', async () => {
+    const p = await project();
+    const span = (service: string, second: number, kind: string, status: string, http: number | null, peer: string | null) =>
+      pool.query(
+        `INSERT INTO platform.trace_spans (project_id, trace_id, span_id, service_slug, environment, operation, kind, start_time, duration_ms, status, http_status, peer_service)
+         VALUES ($1, $2, $3, $4, 'test', 'op', $5, $6, 12, $7, $8, $9)`,
+        [p, randomUUID().replaceAll('-', ''), randomUUID().replaceAll('-', '').slice(0, 16), service, kind, at(second), status, http, peer],
+      );
+    for (const w of [0, 30]) {
+      for (let i = 0; i < 25; i++) {
+        await span('ledger', w + i, 'server', 'error', 503, null);
+        await span('logged', w + i, 'server', 'ok', 200, null);
+      }
+      await logs(p, 'ledger', w, 25, { error_code: 'ENOENT' }, 'ERROR');
+      await logs(p, 'logged', w, 25, { status_code: 200, duration_ms: 12 });
+    }
+    await evaluate(p, 0);
+    await evaluate(p, 30);
+    const found = await incidents(p);
+    expect(found).toHaveLength(1);
+    expect(found[0]!.affected_services).toEqual(['ledger']);
+    const windows = await pool.query(
+      `SELECT scope_key, metrics->>'request_count' AS n FROM platform.detector_windows
+       WHERE project_id = $1 AND rule_id = 'error_rate_5xx' AND window_start = $2 ORDER BY 1`,
+      [p, at(30)],
+    );
+    expect(windows.rows).toEqual([{ scope_key: 'test:ledger', n: '25' }, { scope_key: 'test:logged', n: '25' }]);
+  });
 
   it('records missing telemetry as silence, not as health', async () => {
     const p = await project();

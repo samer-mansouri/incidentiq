@@ -60,27 +60,27 @@ export interface Logger {
   log(
     severity: LogSeverity,
     message: string,
-    ctx?: Partial<Pick<TraceContext, 'traceId' | 'spanId' | 'requestId'>>,
+    ctx?: Partial<Pick<TraceContext, 'traceId' | 'spanId' | 'requestId' | 'local'>>,
     attributes?: Record<string, unknown>
   ): void;
   info(
     message: string,
-    ctx?: Partial<Pick<TraceContext, 'traceId' | 'spanId' | 'requestId'>>,
+    ctx?: Partial<Pick<TraceContext, 'traceId' | 'spanId' | 'requestId' | 'local'>>,
     attributes?: Record<string, unknown>
   ): void;
   warn(
     message: string,
-    ctx?: Partial<Pick<TraceContext, 'traceId' | 'spanId' | 'requestId'>>,
+    ctx?: Partial<Pick<TraceContext, 'traceId' | 'spanId' | 'requestId' | 'local'>>,
     attributes?: Record<string, unknown>
   ): void;
   error(
     message: string,
-    ctx?: Partial<Pick<TraceContext, 'traceId' | 'spanId' | 'requestId'>>,
+    ctx?: Partial<Pick<TraceContext, 'traceId' | 'spanId' | 'requestId' | 'local'>>,
     attributes?: Record<string, unknown>
   ): void;
   debug(
     message: string,
-    ctx?: Partial<Pick<TraceContext, 'traceId' | 'spanId' | 'requestId'>>,
+    ctx?: Partial<Pick<TraceContext, 'traceId' | 'spanId' | 'requestId' | 'local'>>,
     attributes?: Record<string, unknown>
   ): void;
 }
@@ -156,6 +156,7 @@ export function createLogger(
     };
     stream.write(`${JSON.stringify(entry)}\n`);
 
+    if (ctx?.local) return;
     buffer?.add({
       timeUnixNano: `${BigInt(Date.now()) * 1_000_000n}`,
       severityText: entry.severity,

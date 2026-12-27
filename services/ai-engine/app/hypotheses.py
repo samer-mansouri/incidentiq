@@ -10,7 +10,7 @@ from app.causal import CATEGORIES, Facts
 _EVIDENCE = re.compile(r"\bE[0-9]+\b")
 _CHANGE = {"bad_release", "config_regression"}
 # These start at the caller even when a downstream service also fails.
-_CALLER_CAUSES = _CHANGE | {"retry_storm", "cache_failure", "infrastructure_failure"}
+_CALLER_CAUSES = _CHANGE | {"retry_storm", "cache_failure", "infrastructure_failure", "network_degradation"}
 _WEAK_KINDS = {"knowledge_chunk", "similar_incident", "causal_analysis"}
 
 
@@ -66,7 +66,9 @@ def verify(hyp: dict[str, Any], facts: Facts, analysis: dict[str, Any], kinds_of
         checks.append({"check": text[:300], "result": result, "evidence_ids": [i for i in dict.fromkeys(ids) if i]})
 
     stat = facts.stats.get(service)
-    if stat is None:
+    if service in analysis["reported_down"] and category == "infrastructure_failure":
+        check(f"An infrastructure or automation source reported a failure of {service}", "supported", *analysis["reported_down"][service][:4])
+    elif stat is None:
         check(f"{service} failed, slowed down or stopped during the incident", "not_tested")
     else:
         ok = service in analysis["affected"] or category in {"cache_failure", "network_degradation"}

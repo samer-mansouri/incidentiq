@@ -21,7 +21,7 @@ CATEGORIES: dict[str, str] = {
     "config_regression": "a configuration change shortly before the incident caused the failure",
     "cpu_pressure": "the service is short of CPU or throttled",
     "memory_pressure": "the service is short of memory or was killed for it",
-    "network_degradation": "calls between two services are slow or fail while the called service answers normally",
+    "network_degradation": "calls between two services are slow or fail while the called service answers normally; the affected service is the caller",
     "infrastructure_failure": "a container, pod, node, proxy or provisioning operation failed",
     "auth_failure": "credentials or tokens are rejected",
     "telemetry_loss": "telemetry stopped, so health cannot be judged",
@@ -31,7 +31,7 @@ CATEGORIES: dict[str, str] = {
 _STORE_KINDS = {"database", "cache", "queue"}
 _LOG_RULES: list[tuple[str, float, re.Pattern[str]]] = [
     ("database_deadlock", 3.0, re.compile(r"deadlock|\b40P01\b", re.I)),
-    ("database_deadlock", 1.0, re.compile(r"lock wait|\b55P03\b", re.I)),
+    ("database_deadlock", 2.5, re.compile(r"lock (wait )?timeout|lock wait|\b55P03\b", re.I)),
     ("pool_contention", 3.0, re.compile(r"pool\b.{0,40}(exhaust|timeout|timed out|full)|pool_acquire|too many (connections|clients)|\b53300\b", re.I)),
     ("slow_query", 3.0, re.compile(r"slow query|statement timeout|\b57014\b", re.I)),
     ("memory_pressure", 2.5, re.compile(r"out of memory|\boom\b|heap|memory (usage|pressure|limit)", re.I)),
@@ -40,7 +40,20 @@ _LOG_RULES: list[tuple[str, float, re.Pattern[str]]] = [
     ("auth_failure", 1.0, re.compile(r"invalid (token|credential|signature)|token expired|unauthori[sz]ed", re.I)),
 ]
 _REFUSED = re.compile(r"refused|unavailable|unreachable|ECONNREFUSED|ENOTFOUND|ECONNRESET|connection.{0,20}(fail|lost|terminat)|\b08[0-9A-Z]{3}\b|\b57P0[1-3]\b", re.I)
+# What a changed setting can break. A match links a configuration change to the mechanism that the telemetry shows.
+_SETTING_EFFECTS: list[tuple[re.Pattern[str], set[str]]] = [
+    (re.compile(r"pool|max_?(conn|client)", re.I), {"pool_contention"}),
+    (re.compile(r"retr(y|ies)|backoff", re.I), {"retry_storm"}),
+    (re.compile(r"timeout|deadline", re.I), {"dependency_outage", "transient_error_rate", "latency_degradation", "slow_query"}),
+    (re.compile(r"cache|redis", re.I), {"cache_failure"}),
+    (re.compile(r"mem(ory)?_|_mem|heap", re.I), {"memory_pressure"}),
+    (re.compile(r"cpu|worker|thread|concurren", re.I), {"cpu_pressure", "latency_degradation"}),
+    (re.compile(r"database_url|(db|pg|postgres)_?(host|port|user|url|name)", re.I), {"database_connectivity"}),
+    (re.compile(r"secret|token|credential|api_?key", re.I), {"auth_failure"}),
+]
 _CHANGE_WINDOW = dt.timedelta(minutes=30)
+_SEVERITIES = ("critical", "error", "warning", "info")
+_STOPS = {"kill", "die", "stop", "pause"}
 
 
 @dataclass
@@ -108,8 +121,15 @@ def _is_slow(stat: dict[str, Any]) -> bool:
     if not p95 or p95 < 100:
         return False
     if before.get("p95") and before.get("requests", 0) >= 5:
-        return p95 >= 3 * before["p95"]
+        # The median also counts: a few slow requests before the incident raise the earlier p95 but not the earlier median.
+        median, earlier = now.get("p50"), before.get("p50")
+        return p95 >= 3 * before["p95"] or bool(median and earlier is not None and median >= 100 and median >= 3 * earlier)
     return p95 >= 1000
+
+
+def _received(stat: dict[str, Any], edge: dict[str, Any]) -> bool:
+    """Whether most of the failed calls reached the called service."""
+    return ((stat.get("during") or {}).get("requests") or 0) >= edge["calls"] - 0.5 * edge["errors"]
 
 
 def analyse(facts: Facts) -> dict[str, Any]:
@@ -140,6 +160,9 @@ def analyse(facts: Facts) -> dict[str, Any]:
         return candidates.setdefault((service, category), _Candidate(service, category))
 
     explained: dict[str, set[str]] = {}
+    unanswered: set[str] = set()
+    reported_down: dict[str, list[str]] = {}
+    gave_up: dict[str, list[tuple[str, str, str]]] = {}
     for (src, dst), edge in traced.items():
         src_stat = (facts.stats.get(src) or {}).get("during") or {}
         carries_errors = bad_edge(edge) and edge["errors"] >= 0.5 * max(1, src_stat.get("errors") or 0)
@@ -151,7 +174,8 @@ def analyse(facts: Facts) -> dict[str, Any]:
             if kinds[dst] == "cache":
                 candidate(src, "cache_failure").add(2.5, what, edge["id"])
             elif bad_edge(edge):
-                candidate(src, "database_connectivity").add(1.0, what, edge["id"])
+                # Failed queries that account for the errors of the service explain them better than the service itself.
+                candidate(src, "database_connectivity").add(2.3 if carries_errors else 1.0, what, edge["id"])
             else:
                 candidate(src, "slow_query").add(2.0, what, edge["id"])
             continue
@@ -160,17 +184,29 @@ def analyse(facts: Facts) -> dict[str, Any]:
                 explained.setdefault(src, set()).add(dst)
             if dst not in facts.stats:
                 candidate(dst, "dependency_outage").add(1.5, f"{what}, and {dst} recorded no request", edge["id"])
+        elif carries_errors and not carries_delay and (edge.get("p95_ms") or 0) < 100 and _received(facts.stats[dst], edge):
+            # The called service got the calls and answered in time. A caller that fails them quickly gave up by itself.
+            note = f"{what} within {max(1, round(edge.get('p95_ms') or 0))} ms, although {dst} received them and answered normally, so {src} itself gave up"
+            gave_up.setdefault(src, []).append((note, edge["id"], facts.stats[dst]["id"]))
         elif carries_errors or carries_delay:
             explained.setdefault(src, set()).add(dst)
-            candidate(dst, "network_degradation").add(1.5, f"{what}, while {dst} itself answered normally", edge["id"], facts.stats[dst]["id"])
+            if carries_errors:
+                unanswered.add(dst)
+            # The called service is healthy, so the problem belongs to the caller and its link.
+            candidate(src, "network_degradation").add(1.5, f"{what}, while {dst} itself answered normally", edge["id"], facts.stats[dst]["id"])
 
     origins = [s for s in sorted(set(failing) | slow | silent) if s not in explained]
+    own_failure: dict[str, _Candidate] = {}
     for name in origins:
         stat = facts.stats[name]
         if name in failing:
             rate = failing[name]
             category = "dependency_outage" if rate >= 0.5 else "transient_error_rate"
-            candidate(name, category).add(1.0 + rate, f"{name} failed {rate:.0%} of its requests and no failing downstream service explains it", stat["id"])
+            own_failure[name] = candidate(name, category)
+            callers = [e["id"] for (_, to), e in traced.items() if to == name and bad_edge(e)]
+            own_failure[name].add(1.0 + rate, f"{name} failed {rate:.0%} of its requests and no failing downstream service explains it", stat["id"], *callers[:2])
+            for note, *ids in gave_up.get(name, []):
+                own_failure[name].add(0.3, note, *ids)
         elif name in slow:
             candidate(name, "latency_degradation").add(1.5, f"{name} became slow and no slow downstream service explains it", stat["id"])
         else:
@@ -186,7 +222,7 @@ def analyse(facts: Facts) -> dict[str, Any]:
         service = log.get("service")
         if not service or str(log.get("severity")) not in {"WARN", "ERROR", "FATAL"}:
             continue
-        text = " ".join(str(log.get(k) or "") for k in ("message", "error_code"))
+        text = " ".join(str(log.get(k) or "") for k in ("message", "error_code", "error_message"))
         dependency = str(log.get("dependency") or "")
         note = f"{service} logged: {str(log.get('message') or '')[:120]} ({log.get('count', 1)} times)"
         matched = False
@@ -195,10 +231,15 @@ def analyse(facts: Facts) -> dict[str, Any]:
                 matched = True
                 candidate(service, category).add(points * weight(service), note, log["id"])
                 break
+        if (log.get("cpu_share") or 0) >= 0.7:
+            candidate(service, "cpu_pressure").add(2.5 * weight(service), f"Slow requests of {service} spent {log['cpu_share']:.0%} of their time computing", log["id"])
         if kinds.get(dependency) == "cache" or "cache" in dependency or log.get("cache_status") in {"unavailable", "error"}:
             candidate(service, "cache_failure").add(3.0 * weight(service), note, log["id"])
         elif not matched and _REFUSED.search(text) and (kinds.get(dependency) == "database" or "database" in f"{dependency} {text}".lower()):
             candidate(service, "database_connectivity").add(3.0 * weight(service), note, log["id"])
+        elif not matched and service in own_failure and len(own_failure[service].reasons) < 3:
+            # An error that names no known mechanism still shows that the service failed by itself.
+            own_failure[service].add(0.1, note, log["id"])
 
     for (src, dst), edge in traced.items():
         requests = ((facts.stats.get(src) or {}).get("during") or {}).get("requests") or 0
@@ -210,14 +251,43 @@ def analyse(facts: Facts) -> dict[str, Any]:
         service, name = metric.get("service"), str(metric.get("metric") or "")
         if service and points and "throttl" in name and max(points) >= 0.2:
             candidate(service, "cpu_pressure").add(2.0, f"{service} was CPU-throttled up to {max(points):.0%}", metric["id"])
+        if service and points and "memory_limit_ratio" in name and (max(points) >= 0.85 or max(points) - min(points) >= 0.25):
+            candidate(service, "memory_pressure").add(2.0 + max(points) - min(points), f"{service} memory went from {min(points):.0%} to {max(points):.0%} of its limit", metric["id"])
 
-    for event in facts.infra.values():
+    impaired = set(failing) | slow | silent
+    related, queue = set(impaired), list(impaired)
+    while queue:
+        current = queue.pop()
+        for called in {dst for src, dst in facts.edges if src == current} - related:
+            related.add(called)
+            queue.append(called)
+    reported: set[tuple[str, str]] = set()
+    began = _parse_time(facts.onset)
+    # The most severe event of a service speaks for it; the others only add a little.
+    for event in sorted(facts.infra.values(), key=lambda e: _SEVERITIES.index(e["severity"]) if e.get("severity") in _SEVERITIES else 9):
         service = event.get("service")
         if not service or event.get("severity") not in {"warning", "error", "critical"}:
             continue
+        last = _parse_time(event.get("last_seen") or event.get("time"))
+        if began and last and began - last > _CHANGE_WINDOW:
+            continue
         text = f"{event.get('operation')} {event.get('excerpt')}"
-        category = "memory_pressure" if re.search(r"\boom|out.of.memory", text, re.I) else "infrastructure_failure"
-        points = 2.0 if service in set(failing) | slow | silent else 1.0
+        category = "memory_pressure" if re.search(r"\boom|out.of.memory|memory_high", text, re.I) else "cpu_pressure" if "throttl" in text.lower() else "infrastructure_failure"
+        # Several events of one restart are one fact, and an event on a service that no impaired service
+        # calls explains nothing by itself.
+        if (service, category) in reported:
+            points = 0.25 if service in related else 0.0
+        elif service in unanswered and (event.get("severity") != "warning" or event.get("operation") in _STOPS):
+            # Requests can wait in a stopped process and succeed later, so its own numbers look normal.
+            reported_down.setdefault(service, []).append(event["id"])
+            points = 2.5
+        else:
+            points = 2.0 if service in impaired else 1.0 if service in related or not impaired else 0.5
+            if not impaired and event.get("severity") != "warning":
+                # No request failed yet: the reported failure is all there is to explain.
+                points = 2.0
+                reported_down.setdefault(service, []).append(event["id"])
+        reported.add((service, category))
         candidate(service, category).add(points, f"{event.get('source_type')} reported {event.get('operation')} for {event.get('resource')}", event["id"])
 
     onset = _parse_time(facts.onset)
@@ -234,6 +304,16 @@ def analyse(facts: Facts) -> dict[str, Any]:
             f"{service} changed to {change.get('revision')} {minutes} min before the incident; this is timing, not proof",
             change["id"],
         )
+        for setting in change.get("config_changes") or [] if configured else []:
+            key = str(setting.get("key") or "")
+            effects = {c for pattern, found in _SETTING_EFFECTS if pattern.search(key) for c in found}
+            shown = max((c for (s, category), c in candidates.items() if s == service and category in effects), key=lambda c: c.score, default=None)
+            if shown:
+                # The mechanism is still visible as its own candidate; the change explains why it appeared.
+                candidate(str(service), "config_regression").add(
+                    shown.score, f"{key[:80]} was changed, which fits the observed {shown.category.replace('_', ' ')}", *shown.evidence[:3]
+                )
+                break
 
     ranked = sorted(candidates.values(), key=lambda c: (-c.score, c.service, c.category))
     return {
@@ -243,6 +323,7 @@ def analyse(facts: Facts) -> dict[str, Any]:
         ],
         "graph": _graph(facts, kinds, services, ranked, failing, slow, silent, explained, traced),
         "affected": sorted(set(failing) | slow | silent),
+        "reported_down": reported_down,
         "explained": {k: sorted(v) for k, v in explained.items()},
     }
 

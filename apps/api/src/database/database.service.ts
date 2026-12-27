@@ -13,6 +13,8 @@ export class DatabaseService implements OnModuleDestroy {
       max: 10,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 5000,
+      // A query whose caller has given up must not keep running.
+      statement_timeout: 15_000,
     });
     this.pool.on('connect', (client) => {
       void client.query('SET search_path TO platform');

@@ -7,7 +7,8 @@ import { ApiException } from '../common/api-exception';
  */
 const QUERIES = {
   container_cpu_cores: { scope: 'infra', by: 'service', unit: 'cores', q: 'sum by (service) (rate(container_cpu_usage_seconds_total{$s}[1m]))' },
-  container_cpu_throttled_ratio: { scope: 'infra', by: 'service', unit: 'ratio', q: 'sum by (service) (rate(container_cpu_cfs_throttled_periods_total{$s}[1m])) / sum by (service) (rate(container_cpu_cfs_periods_total{$s}[1m]))' },
+  // Share of elapsed time (10 scheduler periods a second), so an idle container with one burst stays near zero.
+  container_cpu_throttled_ratio: { scope: 'infra', by: 'service', unit: 'ratio', q: 'clamp_max(sum by (service) (rate(container_cpu_cfs_throttled_periods_total{$s}[1m])) / 10, 1)' },
   container_memory_bytes: { scope: 'infra', by: 'service', unit: 'bytes', q: 'max by (service) (container_memory_working_set_bytes{$s})' },
   container_memory_limit_ratio: { scope: 'infra', by: 'service', unit: 'ratio', q: 'max by (service) (container_memory_working_set_bytes{$s}) / max by (service) (container_spec_memory_limit_bytes{$s} > 0)' },
   container_restarts: { scope: 'infra', by: 'service', unit: 'count', q: 'sum by (service) (changes(container_start_time_seconds{$s}[10m]))' },

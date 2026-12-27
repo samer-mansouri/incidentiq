@@ -1,7 +1,7 @@
 import * as crypto from 'node:crypto';
 import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 import { Pool, PoolClient, QueryResultRow } from 'pg';
-import { LATENCY_RELATIVE_FLOOR_MS } from './detection.rules';
+import { LATENCY_RELATIVE_FLOOR_MS, isCompletedRequestEvent } from './detection.rules';
 import { investigationLimits } from './investigation.limits';
 import type {
   AlertRecord,
@@ -71,9 +71,8 @@ export class DetectionRepository implements OnModuleDestroy {
         max: 10,
         idleTimeoutMillis: 30_000,
         connectionTimeoutMillis: 5_000,
-      });
-      this.ownedPool.on('connect', (client) => {
-        void client.query('SET search_path TO platform');
+        statement_timeout: 30_000,
+        options: '-c search_path=platform',
       });
       this.db = new PgDetectionDb(this.ownedPool);
     }
@@ -104,6 +103,35 @@ export class DetectionRepository implements OnModuleDestroy {
          AND event_time < $3::timestamptz
        ORDER BY event_time ASC, event_id ASC`,
       [projectId, windowStartIso, windowEndIso],
+    );
+    return [...res.rows, ...(await this.requestsFromSpans(projectId, windowStartIso, windowEndIso, res.rows))];
+  }
+
+  /**
+   * Requests and failed calls taken from spans, for services whose logs do not carry a status per request. That is the
+   * normal case for an application instrumented with OpenTelemetry. Services that do log it are left out, so that no
+   * request counts twice.
+   */
+  private async requestsFromSpans(
+    projectId: string,
+    windowStartIso: string,
+    windowEndIso: string,
+    logs: TelemetryEventRecord[],
+  ): Promise<TelemetryEventRecord[]> {
+    const logged = [...new Set(logs.filter(isCompletedRequestEvent).map((e) => e.service_slug))];
+    const res = await this.db.query<TelemetryEventRecord>(
+      `SELECT project_id, span_id AS event_id, service_slug, environment, start_time::text AS event_time,
+              CASE WHEN status = 'error' OR http_status >= 500 THEN 'ERROR' ELSE 'INFO' END AS severity,
+              operation AS message, trace_id, span_id,
+              CASE WHEN kind IN ('server', 'consumer')
+                   THEN jsonb_build_object('status_code', COALESCE(http_status, CASE WHEN status = 'error' THEN 500 ELSE 200 END), 'duration_ms', duration_ms)
+                   ELSE jsonb_build_object('dependency', peer_service, 'error', true) END AS attributes
+       FROM platform.trace_spans
+       WHERE project_id = $1 AND start_time >= $2::timestamptz AND start_time < $3::timestamptz
+         AND service_slug <> ALL($4::text[])
+         AND (kind IN ('server', 'consumer') OR (kind IN ('client', 'producer') AND status = 'error' AND peer_service IS NOT NULL))
+       ORDER BY start_time, span_id LIMIT 50000`,
+      [projectId, windowStartIso, windowEndIso, logged],
     );
     return res.rows;
   }
@@ -292,10 +320,13 @@ export class DetectionRepository implements OnModuleDestroy {
     client: DetectionDbClient,
     params: { projectId: string; affectedServices: string[]; windowStartIso: string; windowEndIso: string },
   ): Promise<Set<string>> {
+    // Without table statistics, as in a new project, the planner would compare every span with every other one.
+    await client.query('SET LOCAL enable_nestloop = off');
     const edges = await client.query<{ a: string; b: string }>(
       `SELECT p.service_slug AS a, c.service_slug AS b
        FROM platform.trace_spans c
        JOIN platform.trace_spans p ON p.project_id = c.project_id AND p.trace_id = c.trace_id AND p.span_id = c.parent_span_id
+         AND p.start_time >= $2::timestamptz - interval '6 minutes' AND p.start_time < $3::timestamptz + interval '1 minute'
        WHERE c.project_id = $1 AND c.start_time >= $2::timestamptz - interval '1 minute' AND c.start_time < $3::timestamptz
          AND c.service_slug <> p.service_slug
        GROUP BY 1, 2
@@ -303,6 +334,7 @@ export class DetectionRepository implements OnModuleDestroy {
            OR percentile_cont(0.95) WITHIN GROUP (ORDER BY p.duration_ms) >= $4`,
       [params.projectId, params.windowStartIso, params.windowEndIso, LATENCY_RELATIVE_FLOOR_MS],
     );
+    await client.query('SET LOCAL enable_nestloop = on');
     // "database" or "cache" names a kind of dependency, not one shared system, so it does not connect two services.
     const generic = new Set(['database', 'cache']);
     const reach = new Set(params.affectedServices.filter((s) => !generic.has(s)));
@@ -360,8 +392,13 @@ export class DetectionRepository implements OnModuleDestroy {
   /** Services that had steady traffic just before this window and sent nothing in it. */
   async silentServices(projectId: string, startIso: string, endIso: string): Promise<Array<{ environment: string; service_slug: string }>> {
     const res = await this.db.query<{ environment: string; service_slug: string }>(
-      `SELECT environment, service_slug FROM platform.telemetry_events
-       WHERE project_id = $1 AND event_time >= $2::timestamptz - interval '5 minutes' AND event_time < $3::timestamptz
+      `SELECT environment, service_slug FROM (
+         SELECT environment, service_slug, event_time FROM platform.telemetry_events
+         WHERE project_id = $1 AND event_time >= $2::timestamptz - interval '5 minutes' AND event_time < $3::timestamptz
+         UNION ALL
+         SELECT environment, service_slug, start_time FROM platform.trace_spans
+         WHERE project_id = $1 AND start_time >= $2::timestamptz - interval '5 minutes' AND start_time < $3::timestamptz
+       ) AS signals
        GROUP BY 1, 2
        HAVING count(*) FILTER (WHERE event_time < $2::timestamptz) >= 40 AND count(*) FILTER (WHERE event_time >= $2::timestamptz) = 0`,
       [projectId, startIso, endIso],
@@ -399,6 +436,27 @@ export class DetectionRepository implements OnModuleDestroy {
     return res.rows.map((r) => r.active_revision_id);
   }
 
+  /**
+   * Automatic investigations stop at a daily cost per project. One that has no recorded cost yet, or
+   * lost its answer, counts at its full limit. The incident is still opened, and a person can start
+   * its investigation.
+   */
+  private async dailyBudgetLeft(client: DetectionDbClient, projectId: string): Promise<boolean> {
+    const perRun = investigationLimits().max_cost_usd;
+    const raw = Number(process.env.INVESTIGATION_DAILY_BUDGET_USD ?? 0.25);
+    const limit = Number.isFinite(raw) ? raw : 0;
+    if (limit < perRun) return false;
+    // Two windows of one project may be evaluated at the same time.
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext('investigation-budget:' || $1))`, [projectId]);
+    const res = await client.query<{ spent: number }>(
+      `SELECT COALESCE(sum(COALESCE((token_usage->>'estimated_cost_usd')::numeric, $2::numeric)), 0)::float8 AS spent
+       FROM platform.investigations
+       WHERE project_id = $1 AND provider_mode = 'openai' AND created_at > now() - interval '24 hours'`,
+      [projectId, perRun],
+    );
+    return Number(res.rows[0]?.spent ?? 0) + perRun <= limit + 1e-9;
+  }
+
   async createInvestigationAndOutbox(
     client: DetectionDbClient,
     params: {
@@ -412,6 +470,9 @@ export class DetectionRepository implements OnModuleDestroy {
       occurredAtIso: string;
     },
   ): Promise<InvestigationRecord | null> {
+    if (params.providerMode === 'openai' && !(await this.dailyBudgetLeft(client, params.projectId))) {
+      return null;
+    }
     const configHash = crypto
       .createHash('sha256')
       .update(

@@ -1,0 +1,2311 @@
+{
+  "name": "matched-independent",
+  "created_at": "2026-12-27T03:07:11.137372Z",
+  "dataset": "matched-independent-v1.0.0",
+  "split": "independent",
+  "case_count": 84,
+  "notes": "",
+  "detection": {
+    "tp": 63,
+    "fp": 0,
+    "tn": 16,
+    "fn": 5,
+    "precision": {
+      "k": 63,
+      "n": 63,
+      "value": 1.0,
+      "ci95": [
+        0.942529,
+        1.0
+      ]
+    },
+    "recall": {
+      "k": 63,
+      "n": 68,
+      "value": 0.926471,
+      "ci95": [
+        0.839148,
+        0.968185
+      ]
+    },
+    "false_positive_rate": {
+      "k": 0,
+      "n": 16,
+      "value": 0.0,
+      "ci95": [
+        0.0,
+        0.193608
+      ]
+    },
+    "detection_latency_median_ms": 29999.936,
+    "detection_latency_p95_ms": 59999.923,
+    "detection_latency_samples": 63,
+    "undetected_positive_cases": [
+      "mc-i055",
+      "mc-i058",
+      "mc-i072",
+      "mc-i073",
+      "mc-i074"
+    ]
+  },
+  "strategies": [
+    {
+      "strategy": "rules",
+      "cases": 84,
+      "rca_cases": 68,
+      "top1_accuracy": 0.161765,
+      "top1_accuracy_detail": {
+        "k": 11,
+        "n": 68,
+        "value": 0.161765,
+        "ci95": [
+          0.092801,
+          0.2669
+        ]
+      },
+      "service_accuracy": 0.602941,
+      "service_accuracy_detail": {
+        "k": 41,
+        "n": 68,
+        "value": 0.602941,
+        "ci95": [
+          0.484161,
+          0.710713
+        ]
+      },
+      "category_accuracy": 0.338235,
+      "category_accuracy_detail": {
+        "k": 23,
+        "n": 68,
+        "value": 0.338235,
+        "ci95": [
+          0.237143,
+          0.456628
+        ]
+      },
+      "recall_at_3": 0.294118,
+      "recall_at_3_detail": {
+        "k": 20,
+        "n": 68,
+        "value": 0.294118,
+        "ci95": [
+          0.19919,
+          0.411063
+        ]
+      },
+      "recall_at_5": 0.294118,
+      "recall_at_5_detail": {
+        "k": 20,
+        "n": 68,
+        "value": 0.294118,
+        "ci95": [
+          0.19919,
+          0.411063
+        ]
+      },
+      "compound_coverage": 0.0,
+      "compound_cases": 3,
+      "abstention_correct": 1.0,
+      "abstention_correct_detail": {
+        "k": 16,
+        "n": 16,
+        "value": 1.0,
+        "ci95": [
+          0.806392,
+          1.0
+        ]
+      },
+      "abstention_incorrect": 0.073529,
+      "abstention_incorrect_detail": {
+        "k": 5,
+        "n": 68,
+        "value": 0.073529,
+        "ci95": [
+          0.031815,
+          0.160852
+        ]
+      },
+      "citation_validity": 1.0,
+      "citation_validity_detail": {
+        "k": 450,
+        "n": 450,
+        "value": 1.0,
+        "ci95": [
+          0.991536,
+          1.0
+        ]
+      },
+      "leading_service_telemetry_rate": 1.0,
+      "leading_service_telemetry_detail": {
+        "k": 63,
+        "n": 63,
+        "value": 1.0,
+        "ci95": [
+          0.942529,
+          1.0
+        ]
+      },
+      "retrieval_recall_at_5": 0.0,
+      "retrieval_mrr": 0.0,
+      "retrieval_cases": 84,
+      "completion_rate": 1.0,
+      "completion_rate_detail": {
+        "k": 84,
+        "n": 84,
+        "value": 1.0,
+        "ci95": [
+          0.956268,
+          1.0
+        ]
+      },
+      "tool_calls": 252,
+      "generations": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "embedding_tokens": 0,
+      "tokens": 0,
+      "total_cost_usd": 0.0,
+      "cost_complete": true,
+      "median_latency_ms": 105.893,
+      "p95_latency_ms": 189.901,
+      "failed_cases": [],
+      "unknown_cases": [],
+      "undetected_cases": [
+        "mc-i055",
+        "mc-i058",
+        "mc-i072",
+        "mc-i073",
+        "mc-i074"
+      ],
+      "by_category": {
+        "bad_release": {
+          "k": 0,
+          "n": 3,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.561497
+          ]
+        },
+        "cache_failure": {
+          "k": 0,
+          "n": 4,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.489891
+          ]
+        },
+        "config_regression": {
+          "k": 0,
+          "n": 3,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.561497
+          ]
+        },
+        "cpu_pressure": {
+          "k": 0,
+          "n": 5,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.434482
+          ]
+        },
+        "database_connectivity": {
+          "k": 0,
+          "n": 5,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.434482
+          ]
+        },
+        "database_deadlock": {
+          "k": 0,
+          "n": 5,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.434482
+          ]
+        },
+        "dependency_outage": {
+          "k": 2,
+          "n": 6,
+          "value": 0.333333,
+          "ci95": [
+            0.096771,
+            0.700007
+          ]
+        },
+        "infrastructure_failure": {
+          "k": 0,
+          "n": 4,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.489891
+          ]
+        },
+        "latency_degradation": {
+          "k": 2,
+          "n": 5,
+          "value": 0.4,
+          "ci95": [
+            0.117621,
+            0.769276
+          ]
+        },
+        "memory_pressure": {
+          "k": 0,
+          "n": 4,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.489891
+          ]
+        },
+        "network_degradation": {
+          "k": 1,
+          "n": 3,
+          "value": 0.333333,
+          "ci95": [
+            0.061492,
+            0.79234
+          ]
+        },
+        "pool_contention": {
+          "k": 0,
+          "n": 4,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.489891
+          ]
+        },
+        "retry_storm": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "slow_query": {
+          "k": 3,
+          "n": 7,
+          "value": 0.428571,
+          "ci95": [
+            0.15822,
+            0.749542
+          ]
+        },
+        "transient_error_rate": {
+          "k": 0,
+          "n": 7,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.35433
+          ]
+        }
+      },
+      "by_difficulty": {
+        "easy": {
+          "k": 1,
+          "n": 10,
+          "value": 0.1,
+          "ci95": [
+            0.017876,
+            0.40415
+          ]
+        },
+        "hard": {
+          "k": 10,
+          "n": 34,
+          "value": 0.294118,
+          "ci95": [
+            0.168346,
+            0.461689
+          ]
+        },
+        "medium": {
+          "k": 0,
+          "n": 24,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.137976
+          ]
+        }
+      }
+    },
+    {
+      "strategy": "causal",
+      "cases": 84,
+      "rca_cases": 68,
+      "top1_accuracy": 0.867647,
+      "top1_accuracy_detail": {
+        "k": 59,
+        "n": 68,
+        "value": 0.867647,
+        "ci95": [
+          0.767199,
+          0.928778
+        ]
+      },
+      "service_accuracy": 0.911765,
+      "service_accuracy_detail": {
+        "k": 62,
+        "n": 68,
+        "value": 0.911765,
+        "ci95": [
+          0.820562,
+          0.958932
+        ]
+      },
+      "category_accuracy": 0.897059,
+      "category_accuracy_detail": {
+        "k": 61,
+        "n": 68,
+        "value": 0.897059,
+        "ci95": [
+          0.802421,
+          0.949234
+        ]
+      },
+      "recall_at_3": 0.882353,
+      "recall_at_3_detail": {
+        "k": 60,
+        "n": 68,
+        "value": 0.882353,
+        "ci95": [
+          0.784651,
+          0.939165
+        ]
+      },
+      "recall_at_5": 0.882353,
+      "recall_at_5_detail": {
+        "k": 60,
+        "n": 68,
+        "value": 0.882353,
+        "ci95": [
+          0.784651,
+          0.939165
+        ]
+      },
+      "compound_coverage": 1.0,
+      "compound_cases": 3,
+      "abstention_correct": 1.0,
+      "abstention_correct_detail": {
+        "k": 16,
+        "n": 16,
+        "value": 1.0,
+        "ci95": [
+          0.806392,
+          1.0
+        ]
+      },
+      "abstention_incorrect": 0.044118,
+      "abstention_incorrect_detail": {
+        "k": 3,
+        "n": 68,
+        "value": 0.044118,
+        "ci95": [
+          0.015117,
+          0.121872
+        ]
+      },
+      "citation_validity": 1.0,
+      "citation_validity_detail": {
+        "k": 646,
+        "n": 646,
+        "value": 1.0,
+        "ci95": [
+          0.994089,
+          1.0
+        ]
+      },
+      "leading_service_telemetry_rate": 0.753846,
+      "leading_service_telemetry_detail": {
+        "k": 49,
+        "n": 65,
+        "value": 0.753846,
+        "ci95": [
+          0.636942,
+          0.84242
+        ]
+      },
+      "retrieval_recall_at_5": 0.0,
+      "retrieval_mrr": 0.0,
+      "retrieval_cases": 84,
+      "completion_rate": 1.0,
+      "completion_rate_detail": {
+        "k": 84,
+        "n": 84,
+        "value": 1.0,
+        "ci95": [
+          0.956268,
+          1.0
+        ]
+      },
+      "tool_calls": 588,
+      "generations": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "embedding_tokens": 0,
+      "tokens": 0,
+      "total_cost_usd": 0.0,
+      "cost_complete": true,
+      "median_latency_ms": 204.029,
+      "p95_latency_ms": 353.448,
+      "failed_cases": [],
+      "unknown_cases": [],
+      "undetected_cases": [
+        "mc-i055",
+        "mc-i058",
+        "mc-i072",
+        "mc-i073",
+        "mc-i074"
+      ],
+      "by_category": {
+        "bad_release": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "cache_failure": {
+          "k": 4,
+          "n": 4,
+          "value": 1.0,
+          "ci95": [
+            0.510109,
+            1.0
+          ]
+        },
+        "config_regression": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "cpu_pressure": {
+          "k": 3,
+          "n": 5,
+          "value": 0.6,
+          "ci95": [
+            0.230724,
+            0.882379
+          ]
+        },
+        "database_connectivity": {
+          "k": 5,
+          "n": 5,
+          "value": 1.0,
+          "ci95": [
+            0.565518,
+            1.0
+          ]
+        },
+        "database_deadlock": {
+          "k": 4,
+          "n": 5,
+          "value": 0.8,
+          "ci95": [
+            0.375535,
+            0.963776
+          ]
+        },
+        "dependency_outage": {
+          "k": 6,
+          "n": 6,
+          "value": 1.0,
+          "ci95": [
+            0.609666,
+            1.0
+          ]
+        },
+        "infrastructure_failure": {
+          "k": 3,
+          "n": 4,
+          "value": 0.75,
+          "ci95": [
+            0.300642,
+            0.954413
+          ]
+        },
+        "latency_degradation": {
+          "k": 5,
+          "n": 5,
+          "value": 1.0,
+          "ci95": [
+            0.565518,
+            1.0
+          ]
+        },
+        "memory_pressure": {
+          "k": 0,
+          "n": 4,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.489891
+          ]
+        },
+        "network_degradation": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "pool_contention": {
+          "k": 4,
+          "n": 4,
+          "value": 1.0,
+          "ci95": [
+            0.510109,
+            1.0
+          ]
+        },
+        "retry_storm": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "slow_query": {
+          "k": 6,
+          "n": 7,
+          "value": 0.857143,
+          "ci95": [
+            0.486872,
+            0.97432
+          ]
+        },
+        "transient_error_rate": {
+          "k": 7,
+          "n": 7,
+          "value": 1.0,
+          "ci95": [
+            0.64567,
+            1.0
+          ]
+        }
+      },
+      "by_difficulty": {
+        "easy": {
+          "k": 10,
+          "n": 10,
+          "value": 1.0,
+          "ci95": [
+            0.722467,
+            1.0
+          ]
+        },
+        "hard": {
+          "k": 28,
+          "n": 34,
+          "value": 0.823529,
+          "ci95": [
+            0.664863,
+            0.91651
+          ]
+        },
+        "medium": {
+          "k": 21,
+          "n": 24,
+          "value": 0.875,
+          "ci95": [
+            0.689961,
+            0.956557
+          ]
+        }
+      }
+    },
+    {
+      "strategy": "llm_basic",
+      "cases": 84,
+      "rca_cases": 68,
+      "top1_accuracy": 0.5,
+      "top1_accuracy_detail": {
+        "k": 34,
+        "n": 68,
+        "value": 0.5,
+        "ci95": [
+          0.384381,
+          0.615619
+        ]
+      },
+      "service_accuracy": 0.676471,
+      "service_accuracy_detail": {
+        "k": 46,
+        "n": 68,
+        "value": 0.676471,
+        "ci95": [
+          0.558445,
+          0.775624
+        ]
+      },
+      "category_accuracy": 0.676471,
+      "category_accuracy_detail": {
+        "k": 46,
+        "n": 68,
+        "value": 0.676471,
+        "ci95": [
+          0.558445,
+          0.775624
+        ]
+      },
+      "recall_at_3": 0.632353,
+      "recall_at_3_detail": {
+        "k": 43,
+        "n": 68,
+        "value": 0.632353,
+        "ci95": [
+          0.513556,
+          0.736995
+        ]
+      },
+      "recall_at_5": 0.632353,
+      "recall_at_5_detail": {
+        "k": 43,
+        "n": 68,
+        "value": 0.632353,
+        "ci95": [
+          0.513556,
+          0.736995
+        ]
+      },
+      "compound_coverage": 0.333333,
+      "compound_cases": 3,
+      "abstention_correct": 1.0,
+      "abstention_correct_detail": {
+        "k": 16,
+        "n": 16,
+        "value": 1.0,
+        "ci95": [
+          0.806392,
+          1.0
+        ]
+      },
+      "abstention_incorrect": 0.058824,
+      "abstention_incorrect_detail": {
+        "k": 4,
+        "n": 68,
+        "value": 0.058824,
+        "ci95": [
+          0.023111,
+          0.141717
+        ]
+      },
+      "citation_validity": 1.0,
+      "citation_validity_detail": {
+        "k": 1311,
+        "n": 1311,
+        "value": 1.0,
+        "ci95": [
+          0.997078,
+          1.0
+        ]
+      },
+      "leading_service_telemetry_rate": 0.890625,
+      "leading_service_telemetry_detail": {
+        "k": 57,
+        "n": 64,
+        "value": 0.890625,
+        "ci95": [
+          0.791014,
+          0.945999
+        ]
+      },
+      "retrieval_recall_at_5": 0.0,
+      "retrieval_mrr": 0.0,
+      "retrieval_cases": 84,
+      "completion_rate": 1.0,
+      "completion_rate_detail": {
+        "k": 84,
+        "n": 84,
+        "value": 1.0,
+        "ci95": [
+          0.956268,
+          1.0
+        ]
+      },
+      "tool_calls": 252,
+      "generations": 64,
+      "input_tokens": 145478,
+      "output_tokens": 54790,
+      "embedding_tokens": 0,
+      "tokens": 200268,
+      "total_cost_usd": 0.145857,
+      "cost_complete": true,
+      "median_latency_ms": 8206.058,
+      "p95_latency_ms": 12330.202,
+      "failed_cases": [],
+      "unknown_cases": [],
+      "undetected_cases": [
+        "mc-i055",
+        "mc-i058",
+        "mc-i072",
+        "mc-i073",
+        "mc-i074"
+      ],
+      "by_category": {
+        "bad_release": {
+          "k": 0,
+          "n": 3,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.561497
+          ]
+        },
+        "cache_failure": {
+          "k": 1,
+          "n": 4,
+          "value": 0.25,
+          "ci95": [
+            0.045587,
+            0.699358
+          ]
+        },
+        "config_regression": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "cpu_pressure": {
+          "k": 0,
+          "n": 5,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.434482
+          ]
+        },
+        "database_connectivity": {
+          "k": 5,
+          "n": 5,
+          "value": 1.0,
+          "ci95": [
+            0.565518,
+            1.0
+          ]
+        },
+        "database_deadlock": {
+          "k": 4,
+          "n": 5,
+          "value": 0.8,
+          "ci95": [
+            0.375535,
+            0.963776
+          ]
+        },
+        "dependency_outage": {
+          "k": 6,
+          "n": 6,
+          "value": 1.0,
+          "ci95": [
+            0.609666,
+            1.0
+          ]
+        },
+        "infrastructure_failure": {
+          "k": 1,
+          "n": 4,
+          "value": 0.25,
+          "ci95": [
+            0.045587,
+            0.699358
+          ]
+        },
+        "latency_degradation": {
+          "k": 0,
+          "n": 5,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.434482
+          ]
+        },
+        "memory_pressure": {
+          "k": 0,
+          "n": 4,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.489891
+          ]
+        },
+        "network_degradation": {
+          "k": 0,
+          "n": 3,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.561497
+          ]
+        },
+        "pool_contention": {
+          "k": 4,
+          "n": 4,
+          "value": 1.0,
+          "ci95": [
+            0.510109,
+            1.0
+          ]
+        },
+        "retry_storm": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "slow_query": {
+          "k": 7,
+          "n": 7,
+          "value": 1.0,
+          "ci95": [
+            0.64567,
+            1.0
+          ]
+        },
+        "transient_error_rate": {
+          "k": 0,
+          "n": 7,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.35433
+          ]
+        }
+      },
+      "by_difficulty": {
+        "easy": {
+          "k": 8,
+          "n": 10,
+          "value": 0.8,
+          "ci95": [
+            0.490162,
+            0.943318
+          ]
+        },
+        "hard": {
+          "k": 16,
+          "n": 34,
+          "value": 0.470588,
+          "ci95": [
+            0.314515,
+            0.632633
+          ]
+        },
+        "medium": {
+          "k": 10,
+          "n": 24,
+          "value": 0.416667,
+          "ci95": [
+            0.244676,
+            0.611653
+          ]
+        }
+      }
+    },
+    {
+      "strategy": "llm_rag",
+      "cases": 84,
+      "rca_cases": 68,
+      "top1_accuracy": 0.485294,
+      "top1_accuracy_detail": {
+        "k": 33,
+        "n": 68,
+        "value": 0.485294,
+        "ci95": [
+          0.370508,
+          0.601652
+        ]
+      },
+      "service_accuracy": 0.75,
+      "service_accuracy_detail": {
+        "k": 51,
+        "n": 68,
+        "value": 0.75,
+        "ci95": [
+          0.635614,
+          0.83765
+        ]
+      },
+      "category_accuracy": 0.647059,
+      "category_accuracy_detail": {
+        "k": 44,
+        "n": 68,
+        "value": 0.647059,
+        "ci95": [
+          0.528411,
+          0.74998
+        ]
+      },
+      "recall_at_3": 0.558824,
+      "recall_at_3_detail": {
+        "k": 38,
+        "n": 68,
+        "value": 0.558824,
+        "ci95": [
+          0.440819,
+          0.670538
+        ]
+      },
+      "recall_at_5": 0.558824,
+      "recall_at_5_detail": {
+        "k": 38,
+        "n": 68,
+        "value": 0.558824,
+        "ci95": [
+          0.440819,
+          0.670538
+        ]
+      },
+      "compound_coverage": 0.0,
+      "compound_cases": 3,
+      "abstention_correct": 1.0,
+      "abstention_correct_detail": {
+        "k": 16,
+        "n": 16,
+        "value": 1.0,
+        "ci95": [
+          0.806392,
+          1.0
+        ]
+      },
+      "abstention_incorrect": 0.058824,
+      "abstention_incorrect_detail": {
+        "k": 4,
+        "n": 68,
+        "value": 0.058824,
+        "ci95": [
+          0.023111,
+          0.141717
+        ]
+      },
+      "citation_validity": 1.0,
+      "citation_validity_detail": {
+        "k": 1590,
+        "n": 1590,
+        "value": 1.0,
+        "ci95": [
+          0.99759,
+          1.0
+        ]
+      },
+      "leading_service_telemetry_rate": 0.90625,
+      "leading_service_telemetry_detail": {
+        "k": 58,
+        "n": 64,
+        "value": 0.90625,
+        "ci95": [
+          0.810171,
+          0.956322
+        ]
+      },
+      "retrieval_recall_at_5": 0.426587,
+      "retrieval_mrr": 0.458333,
+      "retrieval_cases": 84,
+      "completion_rate": 1.0,
+      "completion_rate_detail": {
+        "k": 84,
+        "n": 84,
+        "value": 1.0,
+        "ci95": [
+          0.956268,
+          1.0
+        ]
+      },
+      "tool_calls": 252,
+      "generations": 64,
+      "input_tokens": 192296,
+      "output_tokens": 63579,
+      "embedding_tokens": 1557,
+      "tokens": 255875,
+      "total_cost_usd": 0.178675,
+      "cost_complete": true,
+      "median_latency_ms": 10052.079,
+      "p95_latency_ms": 13991.926,
+      "failed_cases": [],
+      "unknown_cases": [],
+      "undetected_cases": [
+        "mc-i055",
+        "mc-i058",
+        "mc-i072",
+        "mc-i073",
+        "mc-i074"
+      ],
+      "by_category": {
+        "bad_release": {
+          "k": 0,
+          "n": 3,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.561497
+          ]
+        },
+        "cache_failure": {
+          "k": 0,
+          "n": 4,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.489891
+          ]
+        },
+        "config_regression": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "cpu_pressure": {
+          "k": 0,
+          "n": 5,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.434482
+          ]
+        },
+        "database_connectivity": {
+          "k": 5,
+          "n": 5,
+          "value": 1.0,
+          "ci95": [
+            0.565518,
+            1.0
+          ]
+        },
+        "database_deadlock": {
+          "k": 4,
+          "n": 5,
+          "value": 0.8,
+          "ci95": [
+            0.375535,
+            0.963776
+          ]
+        },
+        "dependency_outage": {
+          "k": 6,
+          "n": 6,
+          "value": 1.0,
+          "ci95": [
+            0.609666,
+            1.0
+          ]
+        },
+        "infrastructure_failure": {
+          "k": 0,
+          "n": 4,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.489891
+          ]
+        },
+        "latency_degradation": {
+          "k": 1,
+          "n": 5,
+          "value": 0.2,
+          "ci95": [
+            0.036224,
+            0.624465
+          ]
+        },
+        "memory_pressure": {
+          "k": 0,
+          "n": 4,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.489891
+          ]
+        },
+        "network_degradation": {
+          "k": 0,
+          "n": 3,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.561497
+          ]
+        },
+        "pool_contention": {
+          "k": 4,
+          "n": 4,
+          "value": 1.0,
+          "ci95": [
+            0.510109,
+            1.0
+          ]
+        },
+        "retry_storm": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "slow_query": {
+          "k": 7,
+          "n": 7,
+          "value": 1.0,
+          "ci95": [
+            0.64567,
+            1.0
+          ]
+        },
+        "transient_error_rate": {
+          "k": 0,
+          "n": 7,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.35433
+          ]
+        }
+      },
+      "by_difficulty": {
+        "easy": {
+          "k": 8,
+          "n": 10,
+          "value": 0.8,
+          "ci95": [
+            0.490162,
+            0.943318
+          ]
+        },
+        "hard": {
+          "k": 15,
+          "n": 34,
+          "value": 0.441176,
+          "ci95": [
+            0.288835,
+            0.605461
+          ]
+        },
+        "medium": {
+          "k": 10,
+          "n": 24,
+          "value": 0.416667,
+          "ci95": [
+            0.244676,
+            0.611653
+          ]
+        }
+      }
+    },
+    {
+      "strategy": "llm_causal",
+      "cases": 84,
+      "rca_cases": 68,
+      "top1_accuracy": 0.867647,
+      "top1_accuracy_detail": {
+        "k": 59,
+        "n": 68,
+        "value": 0.867647,
+        "ci95": [
+          0.767199,
+          0.928778
+        ]
+      },
+      "service_accuracy": 0.911765,
+      "service_accuracy_detail": {
+        "k": 62,
+        "n": 68,
+        "value": 0.911765,
+        "ci95": [
+          0.820562,
+          0.958932
+        ]
+      },
+      "category_accuracy": 0.897059,
+      "category_accuracy_detail": {
+        "k": 61,
+        "n": 68,
+        "value": 0.897059,
+        "ci95": [
+          0.802421,
+          0.949234
+        ]
+      },
+      "recall_at_3": 0.882353,
+      "recall_at_3_detail": {
+        "k": 60,
+        "n": 68,
+        "value": 0.882353,
+        "ci95": [
+          0.784651,
+          0.939165
+        ]
+      },
+      "recall_at_5": 0.882353,
+      "recall_at_5_detail": {
+        "k": 60,
+        "n": 68,
+        "value": 0.882353,
+        "ci95": [
+          0.784651,
+          0.939165
+        ]
+      },
+      "compound_coverage": 1.0,
+      "compound_cases": 3,
+      "abstention_correct": 1.0,
+      "abstention_correct_detail": {
+        "k": 16,
+        "n": 16,
+        "value": 1.0,
+        "ci95": [
+          0.806392,
+          1.0
+        ]
+      },
+      "abstention_incorrect": 0.044118,
+      "abstention_incorrect_detail": {
+        "k": 3,
+        "n": 68,
+        "value": 0.044118,
+        "ci95": [
+          0.015117,
+          0.121872
+        ]
+      },
+      "citation_validity": 1.0,
+      "citation_validity_detail": {
+        "k": 1534,
+        "n": 1534,
+        "value": 1.0,
+        "ci95": [
+          0.997502,
+          1.0
+        ]
+      },
+      "leading_service_telemetry_rate": 0.969231,
+      "leading_service_telemetry_detail": {
+        "k": 63,
+        "n": 65,
+        "value": 0.969231,
+        "ci95": [
+          0.894573,
+          0.991521
+        ]
+      },
+      "retrieval_recall_at_5": 0.0,
+      "retrieval_mrr": 0.0,
+      "retrieval_cases": 84,
+      "completion_rate": 1.0,
+      "completion_rate_detail": {
+        "k": 84,
+        "n": 84,
+        "value": 1.0,
+        "ci95": [
+          0.956268,
+          1.0
+        ]
+      },
+      "tool_calls": 588,
+      "generations": 65,
+      "input_tokens": 212400,
+      "output_tokens": 56555,
+      "embedding_tokens": 0,
+      "tokens": 268955,
+      "total_cost_usd": 0.175448,
+      "cost_complete": true,
+      "median_latency_ms": 8656.34,
+      "p95_latency_ms": 12433.353,
+      "failed_cases": [],
+      "unknown_cases": [],
+      "undetected_cases": [
+        "mc-i055",
+        "mc-i058",
+        "mc-i072",
+        "mc-i073",
+        "mc-i074"
+      ],
+      "by_category": {
+        "bad_release": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "cache_failure": {
+          "k": 4,
+          "n": 4,
+          "value": 1.0,
+          "ci95": [
+            0.510109,
+            1.0
+          ]
+        },
+        "config_regression": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "cpu_pressure": {
+          "k": 3,
+          "n": 5,
+          "value": 0.6,
+          "ci95": [
+            0.230724,
+            0.882379
+          ]
+        },
+        "database_connectivity": {
+          "k": 5,
+          "n": 5,
+          "value": 1.0,
+          "ci95": [
+            0.565518,
+            1.0
+          ]
+        },
+        "database_deadlock": {
+          "k": 4,
+          "n": 5,
+          "value": 0.8,
+          "ci95": [
+            0.375535,
+            0.963776
+          ]
+        },
+        "dependency_outage": {
+          "k": 6,
+          "n": 6,
+          "value": 1.0,
+          "ci95": [
+            0.609666,
+            1.0
+          ]
+        },
+        "infrastructure_failure": {
+          "k": 3,
+          "n": 4,
+          "value": 0.75,
+          "ci95": [
+            0.300642,
+            0.954413
+          ]
+        },
+        "latency_degradation": {
+          "k": 5,
+          "n": 5,
+          "value": 1.0,
+          "ci95": [
+            0.565518,
+            1.0
+          ]
+        },
+        "memory_pressure": {
+          "k": 0,
+          "n": 4,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.489891
+          ]
+        },
+        "network_degradation": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "pool_contention": {
+          "k": 4,
+          "n": 4,
+          "value": 1.0,
+          "ci95": [
+            0.510109,
+            1.0
+          ]
+        },
+        "retry_storm": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "slow_query": {
+          "k": 6,
+          "n": 7,
+          "value": 0.857143,
+          "ci95": [
+            0.486872,
+            0.97432
+          ]
+        },
+        "transient_error_rate": {
+          "k": 7,
+          "n": 7,
+          "value": 1.0,
+          "ci95": [
+            0.64567,
+            1.0
+          ]
+        }
+      },
+      "by_difficulty": {
+        "easy": {
+          "k": 10,
+          "n": 10,
+          "value": 1.0,
+          "ci95": [
+            0.722467,
+            1.0
+          ]
+        },
+        "hard": {
+          "k": 28,
+          "n": 34,
+          "value": 0.823529,
+          "ci95": [
+            0.664863,
+            0.91651
+          ]
+        },
+        "medium": {
+          "k": 21,
+          "n": 24,
+          "value": 0.875,
+          "ci95": [
+            0.689961,
+            0.956557
+          ]
+        }
+      }
+    },
+    {
+      "strategy": "agent",
+      "cases": 84,
+      "rca_cases": 68,
+      "top1_accuracy": 0.867647,
+      "top1_accuracy_detail": {
+        "k": 59,
+        "n": 68,
+        "value": 0.867647,
+        "ci95": [
+          0.767199,
+          0.928778
+        ]
+      },
+      "service_accuracy": 0.911765,
+      "service_accuracy_detail": {
+        "k": 62,
+        "n": 68,
+        "value": 0.911765,
+        "ci95": [
+          0.820562,
+          0.958932
+        ]
+      },
+      "category_accuracy": 0.882353,
+      "category_accuracy_detail": {
+        "k": 60,
+        "n": 68,
+        "value": 0.882353,
+        "ci95": [
+          0.784651,
+          0.939165
+        ]
+      },
+      "recall_at_3": 0.882353,
+      "recall_at_3_detail": {
+        "k": 60,
+        "n": 68,
+        "value": 0.882353,
+        "ci95": [
+          0.784651,
+          0.939165
+        ]
+      },
+      "recall_at_5": 0.882353,
+      "recall_at_5_detail": {
+        "k": 60,
+        "n": 68,
+        "value": 0.882353,
+        "ci95": [
+          0.784651,
+          0.939165
+        ]
+      },
+      "compound_coverage": 1.0,
+      "compound_cases": 3,
+      "abstention_correct": 1.0,
+      "abstention_correct_detail": {
+        "k": 16,
+        "n": 16,
+        "value": 1.0,
+        "ci95": [
+          0.806392,
+          1.0
+        ]
+      },
+      "abstention_incorrect": 0.058824,
+      "abstention_incorrect_detail": {
+        "k": 4,
+        "n": 68,
+        "value": 0.058824,
+        "ci95": [
+          0.023111,
+          0.141717
+        ]
+      },
+      "citation_validity": 1.0,
+      "citation_validity_detail": {
+        "k": 2101,
+        "n": 2101,
+        "value": 1.0,
+        "ci95": [
+          0.998175,
+          1.0
+        ]
+      },
+      "leading_service_telemetry_rate": 1.0,
+      "leading_service_telemetry_detail": {
+        "k": 64,
+        "n": 64,
+        "value": 1.0,
+        "ci95": [
+          0.943376,
+          1.0
+        ]
+      },
+      "retrieval_recall_at_5": 0.60119,
+      "retrieval_mrr": 0.699802,
+      "retrieval_cases": 84,
+      "completion_rate": 1.0,
+      "completion_rate_detail": {
+        "k": 84,
+        "n": 84,
+        "value": 1.0,
+        "ci95": [
+          0.956268,
+          1.0
+        ]
+      },
+      "tool_calls": 1005,
+      "generations": 140,
+      "input_tokens": 743504,
+      "output_tokens": 112730,
+      "embedding_tokens": 2441,
+      "tokens": 856234,
+      "total_cost_usd": 0.477819,
+      "cost_complete": true,
+      "median_latency_ms": 17822.167,
+      "p95_latency_ms": 28791.707,
+      "failed_cases": [],
+      "unknown_cases": [],
+      "undetected_cases": [
+        "mc-i055",
+        "mc-i058",
+        "mc-i072",
+        "mc-i073",
+        "mc-i074"
+      ],
+      "by_category": {
+        "bad_release": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "cache_failure": {
+          "k": 4,
+          "n": 4,
+          "value": 1.0,
+          "ci95": [
+            0.510109,
+            1.0
+          ]
+        },
+        "config_regression": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "cpu_pressure": {
+          "k": 3,
+          "n": 5,
+          "value": 0.6,
+          "ci95": [
+            0.230724,
+            0.882379
+          ]
+        },
+        "database_connectivity": {
+          "k": 5,
+          "n": 5,
+          "value": 1.0,
+          "ci95": [
+            0.565518,
+            1.0
+          ]
+        },
+        "database_deadlock": {
+          "k": 4,
+          "n": 5,
+          "value": 0.8,
+          "ci95": [
+            0.375535,
+            0.963776
+          ]
+        },
+        "dependency_outage": {
+          "k": 6,
+          "n": 6,
+          "value": 1.0,
+          "ci95": [
+            0.609666,
+            1.0
+          ]
+        },
+        "infrastructure_failure": {
+          "k": 3,
+          "n": 4,
+          "value": 0.75,
+          "ci95": [
+            0.300642,
+            0.954413
+          ]
+        },
+        "latency_degradation": {
+          "k": 5,
+          "n": 5,
+          "value": 1.0,
+          "ci95": [
+            0.565518,
+            1.0
+          ]
+        },
+        "memory_pressure": {
+          "k": 0,
+          "n": 4,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.489891
+          ]
+        },
+        "network_degradation": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "pool_contention": {
+          "k": 4,
+          "n": 4,
+          "value": 1.0,
+          "ci95": [
+            0.510109,
+            1.0
+          ]
+        },
+        "retry_storm": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "slow_query": {
+          "k": 6,
+          "n": 7,
+          "value": 0.857143,
+          "ci95": [
+            0.486872,
+            0.97432
+          ]
+        },
+        "transient_error_rate": {
+          "k": 7,
+          "n": 7,
+          "value": 1.0,
+          "ci95": [
+            0.64567,
+            1.0
+          ]
+        }
+      },
+      "by_difficulty": {
+        "easy": {
+          "k": 10,
+          "n": 10,
+          "value": 1.0,
+          "ci95": [
+            0.722467,
+            1.0
+          ]
+        },
+        "hard": {
+          "k": 28,
+          "n": 34,
+          "value": 0.823529,
+          "ci95": [
+            0.664863,
+            0.91651
+          ]
+        },
+        "medium": {
+          "k": 21,
+          "n": 24,
+          "value": 0.875,
+          "ci95": [
+            0.689961,
+            0.956557
+          ]
+        }
+      }
+    },
+    {
+      "strategy": "agent_memory",
+      "cases": 84,
+      "rca_cases": 68,
+      "top1_accuracy": 0.823529,
+      "top1_accuracy_detail": {
+        "k": 56,
+        "n": 68,
+        "value": 0.823529,
+        "ci95": [
+          0.716396,
+          0.896064
+        ]
+      },
+      "service_accuracy": 0.882353,
+      "service_accuracy_detail": {
+        "k": 60,
+        "n": 68,
+        "value": 0.882353,
+        "ci95": [
+          0.784651,
+          0.939165
+        ]
+      },
+      "category_accuracy": 0.838235,
+      "category_accuracy_detail": {
+        "k": 57,
+        "n": 68,
+        "value": 0.838235,
+        "ci95": [
+          0.7331,
+          0.907199
+        ]
+      },
+      "recall_at_3": 0.882353,
+      "recall_at_3_detail": {
+        "k": 60,
+        "n": 68,
+        "value": 0.882353,
+        "ci95": [
+          0.784651,
+          0.939165
+        ]
+      },
+      "recall_at_5": 0.882353,
+      "recall_at_5_detail": {
+        "k": 60,
+        "n": 68,
+        "value": 0.882353,
+        "ci95": [
+          0.784651,
+          0.939165
+        ]
+      },
+      "compound_coverage": 1.0,
+      "compound_cases": 3,
+      "abstention_correct": 1.0,
+      "abstention_correct_detail": {
+        "k": 16,
+        "n": 16,
+        "value": 1.0,
+        "ci95": [
+          0.806392,
+          1.0
+        ]
+      },
+      "abstention_incorrect": 0.058824,
+      "abstention_incorrect_detail": {
+        "k": 4,
+        "n": 68,
+        "value": 0.058824,
+        "ci95": [
+          0.023111,
+          0.141717
+        ]
+      },
+      "citation_validity": 1.0,
+      "citation_validity_detail": {
+        "k": 2211,
+        "n": 2211,
+        "value": 1.0,
+        "ci95": [
+          0.998266,
+          1.0
+        ]
+      },
+      "leading_service_telemetry_rate": 1.0,
+      "leading_service_telemetry_detail": {
+        "k": 63,
+        "n": 63,
+        "value": 1.0,
+        "ci95": [
+          0.942529,
+          1.0
+        ]
+      },
+      "retrieval_recall_at_5": 0.547619,
+      "retrieval_mrr": 0.684325,
+      "retrieval_cases": 84,
+      "completion_rate": 0.988095,
+      "completion_rate_detail": {
+        "k": 83,
+        "n": 84,
+        "value": 0.988095,
+        "ci95": [
+          0.935605,
+          0.997895
+        ]
+      },
+      "tool_calls": 1002,
+      "generations": 143,
+      "input_tokens": 748354,
+      "output_tokens": 124051,
+      "embedding_tokens": 1892,
+      "tokens": 872405,
+      "total_cost_usd": 0.553822,
+      "cost_complete": false,
+      "median_latency_ms": 19207.01,
+      "p95_latency_ms": 36031.495,
+      "failed_cases": [],
+      "unknown_cases": [
+        "mc-i070"
+      ],
+      "undetected_cases": [
+        "mc-i055",
+        "mc-i058",
+        "mc-i072",
+        "mc-i073",
+        "mc-i074"
+      ],
+      "by_category": {
+        "bad_release": {
+          "k": 1,
+          "n": 3,
+          "value": 0.333333,
+          "ci95": [
+            0.061492,
+            0.79234
+          ]
+        },
+        "cache_failure": {
+          "k": 4,
+          "n": 4,
+          "value": 1.0,
+          "ci95": [
+            0.510109,
+            1.0
+          ]
+        },
+        "config_regression": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "cpu_pressure": {
+          "k": 2,
+          "n": 5,
+          "value": 0.4,
+          "ci95": [
+            0.117621,
+            0.769276
+          ]
+        },
+        "database_connectivity": {
+          "k": 5,
+          "n": 5,
+          "value": 1.0,
+          "ci95": [
+            0.565518,
+            1.0
+          ]
+        },
+        "database_deadlock": {
+          "k": 4,
+          "n": 5,
+          "value": 0.8,
+          "ci95": [
+            0.375535,
+            0.963776
+          ]
+        },
+        "dependency_outage": {
+          "k": 6,
+          "n": 6,
+          "value": 1.0,
+          "ci95": [
+            0.609666,
+            1.0
+          ]
+        },
+        "infrastructure_failure": {
+          "k": 2,
+          "n": 4,
+          "value": 0.5,
+          "ci95": [
+            0.150039,
+            0.849961
+          ]
+        },
+        "latency_degradation": {
+          "k": 5,
+          "n": 5,
+          "value": 1.0,
+          "ci95": [
+            0.565518,
+            1.0
+          ]
+        },
+        "memory_pressure": {
+          "k": 1,
+          "n": 4,
+          "value": 0.25,
+          "ci95": [
+            0.045587,
+            0.699358
+          ]
+        },
+        "network_degradation": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "pool_contention": {
+          "k": 4,
+          "n": 4,
+          "value": 1.0,
+          "ci95": [
+            0.510109,
+            1.0
+          ]
+        },
+        "retry_storm": {
+          "k": 3,
+          "n": 3,
+          "value": 1.0,
+          "ci95": [
+            0.438503,
+            1.0
+          ]
+        },
+        "slow_query": {
+          "k": 6,
+          "n": 7,
+          "value": 0.857143,
+          "ci95": [
+            0.486872,
+            0.97432
+          ]
+        },
+        "transient_error_rate": {
+          "k": 7,
+          "n": 7,
+          "value": 1.0,
+          "ci95": [
+            0.64567,
+            1.0
+          ]
+        }
+      },
+      "by_difficulty": {
+        "easy": {
+          "k": 10,
+          "n": 10,
+          "value": 1.0,
+          "ci95": [
+            0.722467,
+            1.0
+          ]
+        },
+        "hard": {
+          "k": 27,
+          "n": 34,
+          "value": 0.794118,
+          "ci95": [
+            0.632016,
+            0.896505
+          ]
+        },
+        "medium": {
+          "k": 19,
+          "n": 24,
+          "value": 0.791667,
+          "ci95": [
+            0.595295,
+            0.907552
+          ]
+        }
+      }
+    }
+  ],
+  "pairwise_mcnemar_top1": [
+    {
+      "strategy_a": "rules",
+      "strategy_b": "causal",
+      "n_paired": 68,
+      "b": 1,
+      "c": 49,
+      "n_discordant": 50,
+      "p_value": 0.0
+    },
+    {
+      "strategy_a": "rules",
+      "strategy_b": "llm_basic",
+      "n_paired": 68,
+      "b": 3,
+      "c": 26,
+      "n_discordant": 29,
+      "p_value": 1.5e-05
+    },
+    {
+      "strategy_a": "rules",
+      "strategy_b": "llm_rag",
+      "n_paired": 68,
+      "b": 2,
+      "c": 24,
+      "n_discordant": 26,
+      "p_value": 1e-05
+    },
+    {
+      "strategy_a": "rules",
+      "strategy_b": "llm_causal",
+      "n_paired": 68,
+      "b": 1,
+      "c": 49,
+      "n_discordant": 50,
+      "p_value": 0.0
+    },
+    {
+      "strategy_a": "rules",
+      "strategy_b": "agent",
+      "n_paired": 68,
+      "b": 1,
+      "c": 49,
+      "n_discordant": 50,
+      "p_value": 0.0
+    },
+    {
+      "strategy_a": "rules",
+      "strategy_b": "agent_memory",
+      "n_paired": 68,
+      "b": 1,
+      "c": 46,
+      "n_discordant": 47,
+      "p_value": 0.0
+    },
+    {
+      "strategy_a": "causal",
+      "strategy_b": "llm_basic",
+      "n_paired": 68,
+      "b": 26,
+      "c": 1,
+      "n_discordant": 27,
+      "p_value": 0.0
+    },
+    {
+      "strategy_a": "causal",
+      "strategy_b": "llm_rag",
+      "n_paired": 68,
+      "b": 27,
+      "c": 1,
+      "n_discordant": 28,
+      "p_value": 0.0
+    },
+    {
+      "strategy_a": "causal",
+      "strategy_b": "llm_causal",
+      "n_paired": 68,
+      "b": 0,
+      "c": 0,
+      "n_discordant": 0,
+      "p_value": 1.0
+    },
+    {
+      "strategy_a": "causal",
+      "strategy_b": "agent",
+      "n_paired": 68,
+      "b": 0,
+      "c": 0,
+      "n_discordant": 0,
+      "p_value": 1.0
+    },
+    {
+      "strategy_a": "causal",
+      "strategy_b": "agent_memory",
+      "n_paired": 68,
+      "b": 4,
+      "c": 1,
+      "n_discordant": 5,
+      "p_value": 0.375
+    },
+    {
+      "strategy_a": "llm_basic",
+      "strategy_b": "llm_rag",
+      "n_paired": 68,
+      "b": 2,
+      "c": 1,
+      "n_discordant": 3,
+      "p_value": 1.0
+    },
+    {
+      "strategy_a": "llm_basic",
+      "strategy_b": "llm_causal",
+      "n_paired": 68,
+      "b": 1,
+      "c": 26,
+      "n_discordant": 27,
+      "p_value": 0.0
+    },
+    {
+      "strategy_a": "llm_basic",
+      "strategy_b": "agent",
+      "n_paired": 68,
+      "b": 1,
+      "c": 26,
+      "n_discordant": 27,
+      "p_value": 0.0
+    },
+    {
+      "strategy_a": "llm_basic",
+      "strategy_b": "agent_memory",
+      "n_paired": 68,
+      "b": 2,
+      "c": 24,
+      "n_discordant": 26,
+      "p_value": 1e-05
+    },
+    {
+      "strategy_a": "llm_rag",
+      "strategy_b": "llm_causal",
+      "n_paired": 68,
+      "b": 1,
+      "c": 27,
+      "n_discordant": 28,
+      "p_value": 0.0
+    },
+    {
+      "strategy_a": "llm_rag",
+      "strategy_b": "agent",
+      "n_paired": 68,
+      "b": 1,
+      "c": 27,
+      "n_discordant": 28,
+      "p_value": 0.0
+    },
+    {
+      "strategy_a": "llm_rag",
+      "strategy_b": "agent_memory",
+      "n_paired": 68,
+      "b": 1,
+      "c": 24,
+      "n_discordant": 25,
+      "p_value": 2e-06
+    },
+    {
+      "strategy_a": "llm_causal",
+      "strategy_b": "agent",
+      "n_paired": 68,
+      "b": 0,
+      "c": 0,
+      "n_discordant": 0,
+      "p_value": 1.0
+    },
+    {
+      "strategy_a": "llm_causal",
+      "strategy_b": "agent_memory",
+      "n_paired": 68,
+      "b": 4,
+      "c": 1,
+      "n_discordant": 5,
+      "p_value": 0.375
+    },
+    {
+      "strategy_a": "agent",
+      "strategy_b": "agent_memory",
+      "n_paired": 68,
+      "b": 4,
+      "c": 1,
+      "n_discordant": 5,
+      "p_value": 0.375
+    }
+  ]
+}

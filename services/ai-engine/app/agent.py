@@ -60,6 +60,12 @@ CAUSAL_EVIDENCE: list[tuple[str, dict[str, Any]]] = [
     ("find_related_configuration_changes", {"limit": 6}),
     ("get_container_events", {"limit": 6}),
 ]
+# Which tool shows the events behind an infrastructure alert, by the source that reported them.
+ALERT_EVIDENCE = {
+    "ansible": "get_ansible_task_results", "terraform": "get_terraform_diagnostics", "helm": "get_helm_release_events",
+    "argocd": "get_argocd_sync_events", "kubernetes": "get_kubernetes_events", "linux": "get_system_logs", "nginx": "get_system_logs",
+    "postgresql": "get_system_logs", "redis": "get_system_logs",
+}
 MAX_PLANNED_CALLS = 6
 
 _RULES = """You investigate production incidents for engineers who review every conclusion.
@@ -84,8 +90,9 @@ cause_category is one of:
 How to decide:
 - affected_service is the service where the failure starts, not a caller that only passes it on. Use service names exactly as the evidence writes them.
 - Prefer the most specific category that measurements or logs show directly. A category that rests only on timing or documentation is weak.
+- transient_error_rate and latency_degradation only describe symptoms. Rank one of them first only when nothing in the evidence explains why that service fails or slows down.
 - Give two or three competing hypotheses when the evidence allows more than one, best first. If two unrelated failures happen together, give one hypothesis for each.
-- A deployment just before an incident is not proof. Say what links it to the failure, or keep its confidence low.
+- A deployment just before an incident is not proof. Say what links it to the failure, or keep its confidence low. If the service that changed is also the origin, its dependencies answer normally and no other mechanism is visible, the deployment is the best explanation.
 - Cite only evidence ids that are listed. State facts in observations and inferences in hypotheses.
 - Say what evidence is missing. If no service failed, slowed down or went silent, answer insufficient_evidence with no hypotheses.
 - At most 5 observations and 4 actions. Keep every text under 60 words."""
@@ -227,6 +234,10 @@ def context_initialization(run: Run) -> str:
 def initial_evidence(run: Run) -> str:
     for tool, args in BASIC_EVIDENCE + (CAUSAL_EVIDENCE if run.strategy.causal else []):
         run.call(tool, args, "initial_evidence")
+    if run.strategy.causal:
+        sources = [str(w.get("scope_key")).split(":")[-1] for w in run.registry.facts.windows.values() if w.get("rule_id") == "infrastructure_failure"]
+        for tool in list(dict.fromkeys(ALERT_EVIDENCE[s] for s in sources if s in ALERT_EVIDENCE))[:2]:
+            run.call(tool, {"limit": 6}, "initial_evidence")
     run.analysis = analyse(run.registry.facts)
     return f"{len(run.registry.entries)} pieces of evidence from {len(run.called)} tool calls"
 

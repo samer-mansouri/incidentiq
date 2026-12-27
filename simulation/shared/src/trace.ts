@@ -14,6 +14,8 @@ export interface TraceContext {
   traceFlags: string;
   requestId: string;
   traceparent: string;
+  /** Control requests are printed locally and never exported: they would name the injected fault. */
+  local?: boolean;
 }
 
 const TRACEPARENT_RE = /^00-([a-f0-9]{32})-([a-f0-9]{16})-([a-f0-9]{2})$/;
