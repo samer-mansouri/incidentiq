@@ -18,10 +18,11 @@ import { cx } from "@/components/ui/cx";
 
 export interface ConversationPanelProps {
   incidentId: string;
+  readOnly?: boolean;
   onOpenEvidence: (id: string, entries?: ConversationEvidence[]) => void;
 }
 
-export function ConversationPanel({ incidentId, onOpenEvidence }: ConversationPanelProps) {
+export function ConversationPanel({ incidentId, readOnly = false, onOpenEvidence }: ConversationPanelProps) {
   const list = useResource<IncidentConversation[]>(
     `convs:${incidentId}`,
     () => apiClient.listIncidentConversations(incidentId)
@@ -103,10 +104,12 @@ export function ConversationPanel({ incidentId, onOpenEvidence }: ConversationPa
               }))}
             />
           )}
-          <Button size="sm" onClick={() => void startConversation()} disabled={starting || pending !== null}>
-            <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
-            New thread
-          </Button>
+          {!readOnly && (
+            <Button size="sm" onClick={() => void startConversation()} disabled={starting || pending !== null}>
+              <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
+              New thread
+            </Button>
+          )}
         </div>
       }
     >
@@ -132,7 +135,7 @@ export function ConversationPanel({ incidentId, onOpenEvidence }: ConversationPa
           ) : items.length === 0 && !pending ? (
             <EmptyState
               title="No messages yet"
-              description="Ask about timelines, error spikes, deployments, or trace evidence for this incident."
+              description={readOnly ? "Nobody asked a question about this incident." : "Ask about timelines, error spikes, deployments, or trace evidence for this incident."}
             />
           ) : (
             <ol className="space-y-3">
@@ -198,38 +201,40 @@ export function ConversationPanel({ incidentId, onOpenEvidence }: ConversationPa
           />
         )}
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void send(draft);
-          }}
-          className="space-y-2 border-t border-line pt-3"
-        >
-          <Field label="Message">
-            {(props) => (
-              <textarea
-                {...props}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder="Ask why errors spiked or what changed around incident start…"
-                disabled={pending !== null}
-                className={cx(controlClass, "h-auto min-h-16 py-1.5")}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                    e.preventDefault();
-                    void send(draft);
-                  }
-                }}
-              />
-            )}
-          </Field>
-          <div className="flex justify-end">
-            <Button type="submit" variant="primary" disabled={pending !== null || !draft.trim()}>
-              <Send className="h-3.5 w-3.5" aria-hidden="true" />
-              {pending !== null ? "Waiting for reply…" : "Send"}
-            </Button>
-          </div>
-        </form>
+        {!readOnly && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void send(draft);
+            }}
+            className="space-y-2 border-t border-line pt-3"
+          >
+            <Field label="Message">
+              {(props) => (
+                <textarea
+                  {...props}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder="Ask why errors spiked or what changed around incident start…"
+                  disabled={pending !== null}
+                  className={cx(controlClass, "h-auto min-h-16 py-1.5")}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                      e.preventDefault();
+                      void send(draft);
+                    }
+                  }}
+                />
+              )}
+            </Field>
+            <div className="flex justify-end">
+              <Button type="submit" variant="primary" disabled={pending !== null || !draft.trim()}>
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                {pending !== null ? "Waiting for reply…" : "Send"}
+              </Button>
+            </div>
+          </form>
+        )}
       </div>
     </Panel>
   );

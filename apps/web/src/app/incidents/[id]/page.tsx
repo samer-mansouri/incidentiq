@@ -210,6 +210,7 @@ function IncidentDetail() {
                 ) : view === "conversation" ? (
                   <ConversationPanel
                     incidentId={incident.id}
+                    readOnly={isRecorded(selectedProject)}
                     onOpenEvidence={(id, entries) => {
                       if (entries && entries.length > 0) {
                         setExtraEvidence(
