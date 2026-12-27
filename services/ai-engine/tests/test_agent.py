@@ -13,7 +13,7 @@ from app.agent import build_agent_graph, run_agent
 from app.causal import Facts, analyse
 from app.config import Settings
 from app.contracts import ContractValidator
-from app.hypotheses import normalise
+from app.hypotheses import normalise, verify
 from app.knowledge import KnowledgeSearch
 from app.tools import EvidenceRegistry, ToolError, compress
 
@@ -142,7 +142,71 @@ def test_origin_is_the_deepest_failing_service() -> None:
 
 
 def test_slow_link_to_a_healthy_service_is_a_network_problem() -> None:
-    assert top(stat("order", 50, 0, 2100), stat("payment", 50, 0, 10), edge("order", "payment", 50, 0, 2050)) == ("payment", "network_degradation")
+    assert top(stat("order", 50, 0, 2100), stat("payment", 50, 0, 10), edge("order", "payment", 50, 0, 2050)) == ("order", "network_degradation")
+
+
+def test_an_unfamiliar_error_of_the_failing_service_supports_the_finding() -> None:
+    error = log("ledger", "Failed to open ledger data file", error_code="ENOENT")
+    items = [stat("storefront", 190, 139, 4), stat("ledger", 190, 139, 2), edge("storefront", "ledger", 190, 139, 4), error]
+    best = analyse(facts(*items))["candidates"][0]
+    assert (best["service"], best["category"]) == ("ledger", "dependency_outage")
+    assert set(best["evidence"]) == {"E2", "E3", "E4"}
+
+
+def test_a_caller_that_gives_up_early_is_not_a_network_problem() -> None:
+    items = [stat("order", 100, 70, 8), stat("payment", 60, 0, 4), edge("order", "payment", 60, 55, 3), log("order", "Payment authorization request timed out", error_code="ABORT_ERR")]
+    best = analyse(facts(*items))["candidates"][0]
+    assert (best["service"], best["category"]) == ("order", "dependency_outage")
+    assert any("order itself gave up" in reason for reason in best["reasons"])
+    assert top(*items, change("order", "2026-05-01T09:55:00Z")) == ("order", "bad_release")
+    # Calls that never reached the service, or that waited long, still point at the link.
+    assert top(stat("order", 100, 70, 8), stat("payment", 5, 0, 4), edge("order", "payment", 60, 55, 3)) == ("order", "network_degradation")
+    assert top(stat("order", 100, 70, 2100), stat("payment", 60, 0, 4), edge("order", "payment", 60, 55, 2000)) == ("order", "network_degradation")
+
+
+def test_a_stopped_container_explains_unanswered_calls() -> None:
+    items = [stat("order", 335, 174, 5020), stat("payment", 186, 0, 1), edge("order", "payment", 187, 174, 5001)]
+    paused = {"kind": "infra_event", "source_ref": "infra:1", "service": "payment", "time": ONSET, "excerpt": "error docker pause: Container payment paused",
+              "data": {"severity": "error", "operation": "pause", "source_type": "docker", "resource": "container/payment"}}
+    assert top(*items) == ("order", "network_degradation")
+    assert top(*items, paused) == ("payment", "infrastructure_failure")
+    known = facts(*items, paused)
+    analysis = analyse(known)
+    hypothesis = {"affected_service": "payment", "cause_category": "infrastructure_failure", "supporting_evidence": analysis["candidates"][0]["evidence"]}
+    checks = verify(hypothesis, known, analysis, lambda ids: {"infra_event"}, lambda ref: "container payment paused")
+    assert {c["result"] for c in checks} == {"supported"}
+    # Half of the calls arrived before the stop; the refused ones failed fast.
+    refused = [stat("order", 120, 60, 9), stat("payment", 60, 0, 1), edge("order", "payment", 120, 60, 3)]
+    assert top(*refused, paused) == ("payment", "infrastructure_failure")
+    # A stop on request is only a warning, and it must not hide the failed automation task behind it.
+    killed = {**paused, "source_ref": "infra:2", "data": {**paused["data"], "severity": "warning", "operation": "kill"}}
+    task = {**paused, "source_ref": "infra:3", "data": {**paused["data"], "operation": "task_failed", "source_type": "ansible"}}
+    assert top(*refused, killed) == ("payment", "infrastructure_failure")
+    best = analyse(facts(*refused, killed, task))["candidates"][0]
+    assert (best["service"], best["reasons"][0][:7]) == ("payment", "ansible")
+    # The same event on a service whose callers are fine does not take over.
+    assert top(*items, {**paused, "service": "catalog"}) == ("order", "network_degradation")
+
+
+def test_a_reported_failure_counts_before_requests_fail_but_not_hours_later() -> None:
+    healthy = [stat("order", 65, 0, 15), stat("payment", 66, 0, 1), edge("order", "payment", 65, 0, 3)]
+
+    def task(service: str, at: str) -> dict[str, Any]:
+        return {"kind": "infra_event", "source_ref": f"infra:{service}", "service": service, "time": at, "excerpt": "error ansible task_failed: Check the new settings",
+                "data": {"severity": "error", "operation": "task_failed", "source_type": "ansible", "resource": "ansible_task/settings", "last_seen": at}}
+
+    known = facts(*healthy, task("payment", ONSET), task("image", "2026-05-01T06:00:00Z"))
+    analysis = analyse(known)
+    assert [(c["service"], c["category"]) for c in analysis["candidates"]] == [("payment", "infrastructure_failure")]
+    hypothesis = {"affected_service": "payment", "cause_category": "infrastructure_failure", "supporting_evidence": analysis["candidates"][0]["evidence"]}
+    checks = verify(hypothesis, known, analysis, lambda ids: {"infra_event"}, lambda ref: "ansible task failed on payment")
+    assert {c["result"] for c in checks} == {"supported"}
+
+
+def test_a_few_slow_requests_before_the_incident_do_not_hide_a_slow_service() -> None:
+    payment = stat("payment", 50, 0, 230, before_p95=315)
+    payment["data"]["during"]["p50"], payment["data"]["before"]["p50"] = 218, 1
+    assert top(stat("order", 50, 0, 240), payment, edge("order", "payment", 50, 0, 235)) == ("payment", "latency_degradation")
 
 
 @pytest.mark.parametrize(
@@ -151,11 +215,20 @@ def test_slow_link_to_a_healthy_service_is_a_network_problem() -> None:
         ("Database connection pool exhausted: acquire timeout", "pool_acquire_timeout", "pool_contention"),
         ("Inventory database connection refused", "db_connection_unavailable", "database_connectivity"),
         ("Inventory database deadlock detected", "40P01", "database_deadlock"),
+        ("Inventory database lock wait timeout", "55P03", "database_deadlock"),
     ],
 )
 def test_logs_name_the_mechanism(message: str, code: str, category: str) -> None:
     items = [stat("order", 50, 30, 40), stat("inventory", 50, 30, 30), edge("order", "inventory", 50, 30, 30), log("inventory", message, dependency="database", error_code=code)]
     assert top(*items) == ("inventory", category)
+
+
+def test_failed_queries_explain_the_errors_of_the_service_that_sent_them() -> None:
+    items = (stat("orders", 150, 142, 5003), edge("orders", "db", 640, 142, 5001, kind="database"))
+    unhandled = log("orders", "Unhandled request error")
+    assert top(*items, unhandled) == ("orders", "database_connectivity")
+    named = log("orders", "Unhandled request error", error_message="canceling statement due to lock timeout")
+    assert top(*items, named) == ("orders", "database_deadlock")
 
 
 def test_cache_failure_is_found_although_requests_still_succeed() -> None:
@@ -167,6 +240,18 @@ def test_changes_count_only_before_the_incident_and_on_an_involved_service() -> 
     assert top(*failing, change("order", "2026-05-01T09:55:00Z")) == ("order", "bad_release")
     assert top(*failing, change("order", "2026-05-01T10:01:00Z")) == ("order", "dependency_outage")
     assert top(*failing, change("web", "2026-05-01T09:55:00Z")) == ("order", "dependency_outage")
+
+
+def test_a_changed_setting_leads_only_when_it_fits_the_observed_mechanism() -> None:
+    exhausted = [stat("inventory", 50, 30, 30), log("inventory", "Database connection pool exhausted: acquire timeout", dependency="database")]
+
+    def setting(key: str) -> dict[str, Any]:
+        record = change("inventory", "2026-05-01T09:55:00Z")
+        record["data"] = {**record["data"], "kind": "config_change", "config_changes": [{"key": key, "before": "10", "after": "2"}]}
+        return record
+
+    assert top(*exhausted, setting("DB_POOL_SIZE")) == ("inventory", "config_regression")
+    assert top(*exhausted, setting("LOG_LEVEL")) == ("inventory", "pool_contention")
 
 
 def test_agent_plans_calls_tools_and_reports_every_stage() -> None:
@@ -290,3 +375,33 @@ def test_registry_is_bounded_and_deduplicated() -> None:
     assert registry.add(log("b", "y" * 600)) is None and registry.dropped == 1
     text = "\n".join(["header", *["noise line"] * 50, "pool acquire timeout is 150 ms", *["noise line"] * 50])
     assert "pool acquire timeout" in compress(text, {"pool", "acquire"}, 120)
+
+
+def test_throttled_container_is_cpu_pressure_not_a_failed_container() -> None:
+    facts = Facts(onset="2026-12-26T10:00:00+00:00")
+    facts.infra["E1"] = {
+        "id": "E1", "service": "billing", "severity": "error", "operation": "cpu_throttled", "source_type": "docker",
+        "resource": "billing-1", "excerpt": "Container billing-1 was CPU throttled 80% of the time",
+    }
+    categories = {(c["service"], c["category"]) for c in analyse(facts)["candidates"]}
+    assert categories == {("billing", "cpu_pressure")}
+
+
+def test_measured_cpu_time_and_memory_growth_point_to_the_resource() -> None:
+    facts = Facts(onset="2026-12-26T10:00:00+00:00")
+    facts.logs["l1"] = {"id": "E1", "service": "billing", "severity": "WARN", "message": "Slow request completed", "count": 40, "cpu_share": 0.93}
+    facts.logs["l2"] = {"id": "E2", "service": "orders", "severity": "WARN", "message": "Slow request completed", "count": 40, "cpu_share": 0.04}
+    facts.metrics["m1"] = {"id": "E3", "service": "search", "metric": "container_memory_limit_ratio", "points": [[0, 0.25], [15, 0.31], [30, 0.62]]}
+    facts.metrics["m2"] = {"id": "E4", "service": "orders", "metric": "container_memory_limit_ratio", "points": [[0, 0.25], [15, 0.28]]}
+    categories = {(c["service"], c["category"]) for c in analyse(facts)["candidates"]}
+    assert categories == {("billing", "cpu_pressure"), ("search", "memory_pressure")}
+
+
+def test_restart_of_an_unrelated_container_does_not_outrank_the_failing_service() -> None:
+    facts = Facts(onset="2026-12-26T10:00:00+00:00")
+    facts.stats["billing"] = {"id": "E1", "during": {"requests": 40, "errors": 40, "p95": 5}, "before": {"requests": 40, "errors": 0, "p95": 5}}
+    for i, operation in enumerate(("kill", "die", "restart")):
+        facts.infra[f"i{i}"] = {"id": f"E{i + 2}", "service": "proxy", "severity": "warning", "operation": operation, "source_type": "docker", "excerpt": f"Container proxy {operation}"}
+    ranked = analyse(facts)["candidates"]
+    assert (ranked[0]["service"], ranked[0]["category"]) == ("billing", "dependency_outage")
+    assert ranked[1]["score"] < 1.0

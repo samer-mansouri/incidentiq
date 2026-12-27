@@ -202,7 +202,7 @@ describe('sim-order HTTP integration', () => {
     await httpJson(`${orderUrl}/internal/fault`, { method: 'DELETE' });
   });
 
-  it('supports retry_storm with one client span per attempt and bad_release 5ms timeout', async () => {
+  it('supports retry_storm with one client span per attempt and the bad_release timeout', async () => {
     const product = DEMO_PRODUCTS[0]!;
     const exported: OtlpExportTracesRequest[] = [];
     const orderRecorder = createSpanRecorder({
@@ -253,7 +253,7 @@ describe('sim-order HTTP integration', () => {
 
       await httpJson(`${payUrl}/internal/fault`, { method: 'DELETE' });
 
-      // bad_release against slow payment (60ms) aborts at 5ms
+      // bad_release against slow payment (60ms) is aborted almost at once
       await httpJson(`${payUrl}/internal/fault`, {
         method: 'POST',
         body: { mode: 'latency', latency_ms: 60, duration_seconds: 30 }
@@ -282,7 +282,7 @@ describe('sim-order HTTP integration', () => {
       await new Promise<void>((resolve) => tracedOrder.close(() => resolve()));
     }
 
-    // Also verify RELEASE_CHANNEL=canary activates defective 5ms timeout path
+    // Also verify RELEASE_CHANNEL=canary activates the defective timeout path
     const canaryOrder = createOrderServer({
       db,
       logger: createLogger('sim-order', { stream: silentStream }),

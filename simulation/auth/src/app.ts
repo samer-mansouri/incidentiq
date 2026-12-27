@@ -187,7 +187,8 @@ export function createAuthServer(options: {
   ): Promise<void> {
     const ttlSeconds = Math.max(1, Math.floor((entry.expiresAtMs - Date.now()) / 1000));
     const cacheKey = `session:${tokenHash}`;
-    if (redisCache) {
+    const refused = getActiveFault().mode === 'cache_unavailable';
+    if (redisCache || refused) {
       try {
         await withClientSpan(
           {
@@ -199,7 +200,10 @@ export function createAuthServer(options: {
             recorder: spanRecorder,
             attributes: { 'db.system': 'redis', 'db.operation': 'SET' }
           },
-          () => redisCache.set(cacheKey, JSON.stringify(entry), ttlSeconds)
+          async () => {
+            if (refused) throw Object.assign(new Error('Session cache connection refused'), { code: 'ECONNREFUSED' });
+            await redisCache!.set(cacheKey, JSON.stringify(entry), ttlSeconds);
+          }
         );
       } catch (err) {
         logger.warn('Session cache write failed', traceCtx, {
@@ -316,17 +320,15 @@ export function createAuthServer(options: {
           [user.id, tokenHash, expiresAt.toISOString()]
         );
 
-        if (getActiveFault().mode === 'none') {
-          await cacheSet(
-            tokenHash,
-            {
-              user,
-              expiresAtIso: expiresAt.toISOString(),
-              expiresAtMs: expiresAt.getTime()
-            },
-            traceCtx
-          );
-        }
+        await cacheSet(
+          tokenHash,
+          {
+            user,
+            expiresAtIso: expiresAt.toISOString(),
+            expiresAtMs: expiresAt.getTime()
+          },
+          traceCtx
+        );
 
         logger.info('Demo session created', traceCtx, { user_id: user.id });
         sendJson(

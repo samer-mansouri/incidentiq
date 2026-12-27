@@ -43,14 +43,19 @@ export async function groupedLogs(
             count(*)::int AS count, min(event_time) AS first_at, max(event_time) AS last_at,
             (array_agg(event_id ORDER BY event_time))[1] AS event_id,
             (array_agg(message ORDER BY event_time))[1] AS message,
+            left((array_agg(attributes->>'error_message' ORDER BY event_time) FILTER (WHERE attributes->>'error_message' <> ''))[1], 200) AS error_message,
             (array_agg(trace_id ORDER BY event_time) FILTER (WHERE trace_id IS NOT NULL))[1] AS trace_id,
-            max(CASE WHEN attributes->>'duration_ms' ~ '^[0-9.]+$' THEN (attributes->>'duration_ms')::float8 END) AS max_ms
+            max(CASE WHEN attributes->>'duration_ms' ~ '^[0-9.]+$' THEN (attributes->>'duration_ms')::float8 END) AS max_ms,
+            sum((attributes->>'process_cpu_ms')::float8) FILTER (WHERE attributes->>'process_cpu_ms' ~ '^[0-9.]+$')
+              / NULLIF(sum((attributes->>'duration_ms')::float8) FILTER (WHERE attributes->>'process_cpu_ms' ~ '^[0-9.]+$' AND attributes->>'duration_ms' ~ '^[0-9.]+$'), 0) AS cpu_share,
+            max(CASE WHEN attributes->>'timeout_ms' ~ '^[0-9.]+$' THEN (attributes->>'timeout_ms')::float8 END) AS timeout_ms,
+            max(CASE WHEN attributes->>'process_rss_mb' ~ '^[0-9.]+$' THEN (attributes->>'process_rss_mb')::float8 END) AS rss_mb
      FROM platform.telemetry_events
      WHERE project_id = $1 AND event_time >= $2::timestamptz AND event_time <= $3::timestamptz
        AND severity = ANY($4::text[]) AND ($5::text IS NULL OR service_slug = $5)
        AND ($6::text IS NULL OR trace_id = $6)
        AND ($7::text IS NULL OR to_tsvector('english', message) @@ websearch_to_tsquery('english', $7)
-            OR attributes->>'error_code' ILIKE '%' || $8 || '%')
+            OR attributes->>'error_code' ILIKE '%' || $8 || '%' OR attributes->>'error_message' ILIKE '%' || $8 || '%')
        AND COALESCE(attributes->>'path', '') !~ '^/(internal|health|ready)'
      GROUP BY 1, 2, 3, 4, 5, 6, 7
      ORDER BY array_position(ARRAY['FATAL','ERROR','WARN','INFO','DEBUG','TRACE'], severity), count(*) DESC, 2
@@ -61,10 +66,13 @@ export async function groupedLogs(
     ],
   );
   return res.rows.map((r) => {
+    const cpuShare = r.cpu_share === null ? null : Math.min(1, Number(r.cpu_share));
     const details = [
       r.path && `path=${r.path}`, r.status_code && `status=${r.status_code}`, r.error_code && `error_code=${r.error_code}`,
+      r.error_message && `error=${r.error_message}`,
       r.dependency && `dependency=${r.dependency}`, r.cache_status && `cache_status=${r.cache_status}`,
-      r.max_ms !== null && `max_duration=${ms(r.max_ms)}`,
+      r.timeout_ms !== null && `configured_timeout=${r.timeout_ms}ms`, r.max_ms !== null && `max_duration=${ms(r.max_ms)}`, cpuShare !== null && `time_on_cpu=${Math.round(cpuShare * 100)}%`,
+      r.rss_mb !== null && `process_memory=${Math.round(r.rss_mb)}MB`,
     ].filter(Boolean).join(' ');
     return {
       kind: 'log_event',
@@ -72,7 +80,7 @@ export async function groupedLogs(
       excerpt: `${r.severity} ${r.service_slug}: ${r.message} ${details ? `[${details}] ` : ''}seen ${r.count} time(s) from ${clock(r.first_at)} to ${clock(r.last_at)} UTC${r.trace_id ? `, example trace ${r.trace_id}` : ''}`.slice(0, 1500),
       time: iso(r.first_at),
       service: r.service_slug,
-      data: { count: r.count, severity: r.severity, error_code: r.error_code, dependency: r.dependency, cache_status: r.cache_status, status_code: r.status_code, message: r.message },
+      data: { count: r.count, severity: r.severity, error_code: r.error_code, error_message: r.error_message, dependency: r.dependency, cache_status: r.cache_status, status_code: r.status_code, message: r.message, cpu_share: cpuShare },
     };
   });
 }
@@ -119,6 +127,84 @@ export async function requestStats(db: DatabaseService, projectId: string, range
   return rows.map((r) => ({ service: r.service, requests: r.requests, errors: r.errors, p50: num(r.p50), p95: num(r.p95) }));
 }
 
+const ONSET_BUCKET_MS = 10_000;
+const ONSET_LOOKBACK_MS = 10 * 60_000;
+const ALERT_WINDOW_MS = 30_000;
+
+interface Bucket {
+  at: number;
+  requests: number;
+  errors: number;
+  p95: number | null;
+}
+
+/**
+ * When the deviation that raised the alert began. A detector confirms a change over one or more windows, so its alert
+ * is later than the change, and "before the alert" would already contain the failure. This walks back from the alert
+ * while the service was failing or slow at a comparable level. A failure that began inside the alert window starts at
+ * its first deviating seconds, so that the healthy ones do not dilute it. It returns null when there is no such level,
+ * and when the level never changes, because then no start was seen.
+ */
+export function onsetFrom(buckets: Bucket[], alertAt: number): number | null {
+  const window = buckets.filter((b) => b.at >= alertAt && b.at < alertAt + ALERT_WINDOW_MS && b.requests > 0);
+  const requests = window.reduce((n, b) => n + b.requests, 0);
+  if (!requests) return null;
+  const errorRate = window.reduce((n, b) => n + b.errors, 0) / requests;
+  const slowest = Math.max(...window.map((b) => b.p95 ?? 0));
+  const deviates = (b: Bucket) =>
+    errorRate >= 0.03 ? b.errors / b.requests >= Math.max(0.03, errorRate * 0.3) : slowest >= 100 && (b.p95 ?? 0) >= slowest * 0.5;
+  const first = Math.min(...window.filter(deviates).map((b) => b.at));
+  if (!Number.isFinite(first)) return null;
+  if (first > alertAt) return first;
+  let onset = alertAt;
+  for (const b of buckets.filter((x) => x.at < alertAt && x.requests > 0).sort((x, y) => y.at - x.at)) {
+    // Quiet for longer than two buckets: what lies before is a different episode.
+    if (onset - b.at > 3 * ONSET_BUCKET_MS) return onset;
+    if (!deviates(b)) return onset;
+    onset = b.at;
+  }
+  return null;
+}
+
+export async function incidentOnset(db: DatabaseService, projectId: string, services: string[], alertAt: Date): Promise<Date> {
+  if (!services.length) return alertAt;
+  const params = [projectId, new Date(alertAt.getTime() - ONSET_LOOKBACK_MS), new Date(alertAt.getTime() + ALERT_WINDOW_MS), services, alertAt];
+  const bucket = (time: string) => `floor(extract(epoch FROM ${time} - $5::timestamptz) / ${ONSET_BUCKET_MS / 1000})::int`;
+  const spans = await db.query(
+    `SELECT service_slug AS service, ${bucket('start_time')} AS n, count(*)::int AS requests,
+            count(*) FILTER (WHERE status = 'error' OR COALESCE(http_status, 0) >= 500)::int AS errors,
+            percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95
+     FROM platform.trace_spans
+     WHERE project_id = $1 AND start_time >= $2 AND start_time < $3 AND service_slug = ANY($4::text[]) AND kind IN ('server', 'consumer')
+     GROUP BY 1, 2`,
+    params,
+  );
+  const rows = spans.rows.length
+    ? spans.rows
+    : (
+        await db.query(
+          `SELECT service_slug AS service, ${bucket('event_time')} AS n, count(*)::int AS requests,
+                  count(*) FILTER (WHERE COALESCE(attributes->>'status_code', attributes->>'http.status_code') ~ '^5[0-9]{2}$')::int AS errors,
+                  percentile_cont(0.95) WITHIN GROUP (ORDER BY (attributes->>'duration_ms')::float8) AS p95
+           FROM platform.telemetry_events
+           WHERE project_id = $1 AND event_time >= $2 AND event_time < $3 AND service_slug = ANY($4::text[])
+             AND COALESCE(attributes->>'path', '') !~ '^/(internal|health|ready)' AND attributes->>'duration_ms' ~ '^[0-9]+(\\.[0-9]+)?$'
+           GROUP BY 1, 2`,
+          params,
+        )
+      ).rows;
+  const start = alertAt.getTime();
+  const onsets = services
+    .map((service) => onsetFrom(
+      rows
+        .filter((r) => r.service === service)
+        .map((r) => ({ at: start + r.n * ONSET_BUCKET_MS, requests: r.requests, errors: r.errors, p95: r.p95 === null ? null : Number(r.p95) })),
+      start,
+    ))
+    .filter((at): at is number => at !== null);
+  return new Date(onsets.length ? Math.min(...onsets) : start);
+}
+
 export function describeStats(now: ServiceStats | undefined, before: ServiceStats | undefined, service: string): string {
   const part = (s: ServiceStats | undefined) =>
     s?.requests ? `${s.requests} requests, ${s.errors} failed (${pct(s.errors, s.requests)}), p50 ${ms(s.p50)}, p95 ${ms(s.p95)}` : 'no requests recorded';
@@ -157,7 +243,7 @@ export async function infraEvents(
       excerpt: `${r.severity} ${r.source_type} ${r.operation} ${target}${r.service_slug ? ` (service ${r.service_slug})` : ''}: ${r.message}${attrs ? ` [${attrs}]` : ''} at ${iso(r.event_time)}${r.occurrences > 1 ? `, ${r.occurrences} times until ${clock(r.last_seen_at)}` : ''}`.slice(0, 2000),
       time: iso(r.event_time),
       service: r.service_slug,
-      data: { source_type: r.source_type, category: r.category, operation: r.operation, severity: r.severity, resource: target, occurrences: r.occurrences, attributes: r.attributes },
+      data: { source_type: r.source_type, category: r.category, operation: r.operation, severity: r.severity, resource: target, occurrences: r.occurrences, last_seen: iso(r.last_seen_at), attributes: r.attributes },
     };
   });
 }

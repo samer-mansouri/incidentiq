@@ -76,7 +76,8 @@ const DEFAULT_ORDER_FAULT: OrderFaultState = {
 };
 
 // Defective release constant: seconds value passed to an API expecting milliseconds
-const CANARY_PAYMENT_TIMEOUT_MS = 5;
+// The defective release reads its timeout, given in seconds, as milliseconds. A payment never answers that fast.
+const CANARY_PAYMENT_TIMEOUT_MS = 1;
 const STABLE_PAYMENT_TIMEOUT_MS = 5000;
 
 function sleep(ms: number): Promise<void> {

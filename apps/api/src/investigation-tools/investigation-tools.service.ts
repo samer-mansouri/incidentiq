@@ -8,7 +8,8 @@ import { redactText, redactUnknown } from '../telemetry/redact';
 import { type Topology, TopologyService } from '../topology/topology.service';
 import { type Args, type ArgSpecs, clampRange, parseArgs } from './tool-args';
 import {
-  deployments, describeStats, groupedLogs, infraEvents, iso, memory, type Range, requestStats, searchChunks, type ToolItem,
+  deployments, describeStats, groupedLogs, incidentOnset, infraEvents, iso, memory, type Range, requestStats, searchChunks, type ServiceStats,
+  type ToolItem,
 } from './tool-queries';
 
 export type SessionKind = 'investigation' | 'conversation';
@@ -22,8 +23,8 @@ interface Session {
   telemetry: Range;
   /** Deployments, configuration and infrastructure history reach further back. */
   history: Range;
-  /** Start of the first breached detector window, which separates "before" from "during". */
-  breachAt: string;
+  /** When the deviation behind the first alert began, which separates "before" from "during". */
+  onsetAt: string;
   revisions: string[];
 }
 
@@ -318,19 +319,20 @@ export class InvestigationToolsService {
     if (!Number.isFinite(start) || !Number.isFinite(end)) {
       throw new ApiException(HttpStatus.CONFLICT, 'SESSION_INVALID', 'The session has no time window');
     }
-    const breach = await this.db.query<{ at: Date | null }>(
-      `SELECT min((a.evidence->>'window_start')::timestamptz) AS at
+    const breach = await this.db.query<{ at: Date | null; services: string[] | null }>(
+      `SELECT min((a.evidence->>'window_start')::timestamptz) AS at, (SELECT affected_services FROM platform.incidents WHERE id = $1 AND project_id = $2) AS services
        FROM platform.alerts a JOIN platform.incident_alerts ia ON ia.alert_id = a.id AND ia.project_id = a.project_id
        WHERE ia.incident_id = $1 AND ia.project_id = $2`,
       [row.incident_id, row.project_id],
     );
-    const at = breach.rows[0]?.at ? new Date(breach.rows[0].at).getTime() : start;
+    const alert = breach.rows[0];
+    const at = alert?.at ? (await incidentOnset(this.db, row.project_id, alert.services ?? [], new Date(alert.at))).getTime() : start;
     const to = new Date(end + TRAIL_MS).toISOString();
     return {
       kind, id, projectId: row.project_id, incidentId: row.incident_id,
       telemetry: { from: new Date(start - TELEMETRY_LEAD_MS).toISOString(), to },
       history: { from: new Date(start - HISTORY_LEAD_MS).toISOString(), to },
-      breachAt: new Date(Math.min(Math.max(at, start - TELEMETRY_LEAD_MS), end)).toISOString(),
+      onsetAt: new Date(Math.min(Math.max(at, start - TELEMETRY_LEAD_MS), end)).toISOString(),
       revisions: Array.isArray(row.pinned_revisions) ? row.pinned_revisions.filter((r: unknown) => typeof r === 'string' && UUID.test(r)) : [],
     };
   }
@@ -390,8 +392,8 @@ export class InvestigationToolsService {
     const results: MetricResult[] = await Promise.all(names.map((metric) => this.metrics.queryRange(s.projectId, { metric, service, ...range })));
     const items = results.flatMap((r) =>
       r.series.slice(0, 8).map((x): ToolItem => {
-        const before = x.points.filter(([t]) => t < s.breachAt).map(([, v]) => v);
-        const during = x.points.filter(([t]) => t >= s.breachAt).map(([, v]) => v);
+        const before = x.points.filter(([t]) => t < s.onsetAt).map(([, v]) => v);
+        const during = x.points.filter(([t]) => t >= s.onsetAt).map(([, v]) => v);
         const fmt = (v: number) => Number(v.toPrecision(4));
         const part = (vs: number[]) => (vs.length ? `average ${fmt(vs.reduce((a, b) => a + b, 0) / vs.length)}, peak ${fmt(Math.max(...vs))}` : 'no samples');
         return {
@@ -411,8 +413,8 @@ export class InvestigationToolsService {
 
   private async serviceStats(s: Session, service?: string) {
     const [now, before] = await Promise.all([
-      requestStats(this.db, s.projectId, { from: s.breachAt, to: s.telemetry.to }, service),
-      requestStats(this.db, s.projectId, { from: s.telemetry.from, to: s.breachAt }, service),
+      requestStats(this.db, s.projectId, { from: s.onsetAt, to: s.telemetry.to }, service),
+      requestStats(this.db, s.projectId, { from: s.telemetry.from, to: s.onsetAt }, service),
     ]);
     const names = [...new Set([...now, ...before].map((r) => r.service))].sort();
     return {
@@ -420,7 +422,7 @@ export class InvestigationToolsService {
         const n = now.find((r) => r.service === name);
         const b = before.find((r) => r.service === name);
         return {
-          kind: 'metric_series', source_ref: `requests:${name}`, time: s.breachAt, service: name,
+          kind: 'metric_series', source_ref: `requests:${name}`, time: s.onsetAt, service: name,
           excerpt: describeStats(n, b, name), data: { during: n ?? null, before: b ?? null },
         };
       }),
@@ -428,13 +430,14 @@ export class InvestigationToolsService {
     };
   }
 
+  /** Windows of this incident come first; those of an earlier one can fall into the same range. */
   private async detectorWindows(s: Session, range: Range, service?: string, result?: string, max = 12): Promise<ToolItem[]> {
     const res = await this.db.query(
       `SELECT id, rule_id, rule_version, scope_key, window_start, window_end, metrics, result FROM platform.detector_windows
        WHERE project_id = $1 AND window_end >= $2::timestamptz AND window_start <= $3::timestamptz
          AND ($4::text IS NULL OR split_part(scope_key, ':', 2) = $4 OR split_part(scope_key, ':', 3) = $4) AND ($5::text IS NULL OR result = $5)
-       ORDER BY array_position(ARRAY['breached','silence','healthy','insufficient_sample'], result), window_start LIMIT $6`,
-      [s.projectId, range.from, range.to, service ?? null, result ?? null, max],
+       ORDER BY array_position(ARRAY['breached','silence','healthy','insufficient_sample'], result), window_end <= $7::timestamptz, window_start LIMIT $6`,
+      [s.projectId, range.from, range.to, service ?? null, result ?? null, max, s.onsetAt],
     );
     return res.rows.map((w) => ({
       kind: 'detector_window', source_ref: w.id, time: iso(w.window_start), service: String(w.scope_key).split(':')[1] ?? null,
@@ -444,11 +447,11 @@ export class InvestigationToolsService {
   }
 
   private async dependencyItems(s: Session, service?: string) {
-    const graph = await this.topology.build(s.projectId, s.breachAt, s.telemetry.to);
+    const graph = await this.topology.build(s.projectId, s.onsetAt, s.telemetry.to);
     const edges = graph.edges.filter((e) => !service || e.from === service || e.to === service).slice(0, 50);
     return {
       items: edges.map((e): ToolItem => ({
-        kind: 'service_dependency', source_ref: `edge:${e.from}>${e.to}`, service: e.from, time: s.breachAt,
+        kind: 'service_dependency', source_ref: `edge:${e.from}>${e.to}`, service: e.from, time: s.onsetAt,
         excerpt: e.basis === 'trace'
           ? `${e.from} called ${e.to} (${e.to_kind}) ${e.calls} times during the incident: ${e.errors} failed, p95 ${e.p95_ms ?? 'unknown'} ms`
           : `${e.from} is declared to depend on ${e.to}, but no call was traced during the incident`,
@@ -459,11 +462,14 @@ export class InvestigationToolsService {
   }
 
   private async affectedServices(s: Session) {
-    const [graph, stats] = await Promise.all([this.topology.build(s.projectId, s.breachAt, s.telemetry.to), this.serviceStats(s)]);
+    const [graph, stats] = await Promise.all([this.topology.build(s.projectId, s.onsetAt, s.telemetry.to), this.serviceStats(s)]);
     const affected = stats.items.filter((i) => {
-      const { during: n, before: b } = i.data as { during: { requests: number; errors: number; p95: number | null } | null; before: { requests: number; p95: number | null } | null };
+      const { during: n, before: b } = i.data as { during: ServiceStats | null; before: ServiceStats | null };
       if (!n) return Boolean(b && b.requests >= 5);
-      return n.errors > 0 || Boolean(n.p95 && b?.p95 && b.requests >= 5 && n.p95 > 3 * b.p95 && n.p95 > 100);
+      if (n.errors > 0) return true;
+      if (!n.p95 || n.p95 <= 100 || !b?.p95 || b.requests < 5) return false;
+      // A few slow requests before the incident raise the earlier p95 but not the earlier median.
+      return n.p95 > 3 * b.p95 || (n.p50 !== null && b.p50 !== null && n.p50 > 100 && n.p50 > 3 * b.p50);
     });
     return {
       items: affected.map((i) => ({ ...i, source_ref: `affected:${i.service}`, excerpt: `${i.excerpt} Callers: ${this.callers(graph, i.service!).join(', ') || 'none traced'}.` })),

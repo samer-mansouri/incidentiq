@@ -1,0 +1,197 @@
+{
+  "version": 1,
+  "incidents": [
+    {
+      "from_case": "mc-d03",
+      "cause_category": "dependency_outage",
+      "origin_service": "sim-payment",
+      "affected_services": [
+        "sim-order",
+        "sim-payment"
+      ],
+      "signals": [
+        "error rate",
+        "checkout failures"
+      ],
+      "summary": "Checkout failed because the payment service answered every authorization with an unavailable response. Order and gateway only passed the failure on.",
+      "resolution": "Payment was restored; checkout recovered without a change to order."
+    },
+    {
+      "from_case": "mc-d04",
+      "cause_category": "latency_degradation",
+      "origin_service": "sim-inventory",
+      "affected_services": [
+        "sim-inventory"
+      ],
+      "signals": [
+        "slow requests"
+      ],
+      "summary": "Inventory answered correctly but far slower than usual, and checkout slowed down with it. Its database queries were fast.",
+      "resolution": "The slow handler in inventory was removed."
+    },
+    {
+      "from_case": "mc-d05",
+      "cause_category": "database_connectivity",
+      "origin_service": "sim-inventory",
+      "affected_services": [
+        "sim-inventory"
+      ],
+      "signals": [
+        "error rate",
+        "connection errors"
+      ],
+      "summary": "Inventory could not open connections to its database, so reservations failed.",
+      "resolution": "Database connectivity was restored."
+    },
+    {
+      "from_case": "mc-d06",
+      "cause_category": "pool_contention",
+      "origin_service": "sim-order",
+      "affected_services": [
+        "sim-order"
+      ],
+      "signals": [
+        "error rate",
+        "connection wait"
+      ],
+      "summary": "Order requests waited for a free database connection and timed out while the database itself was idle.",
+      "resolution": "The connection pool was enlarged and long transactions were shortened."
+    },
+    {
+      "from_case": "mc-d07",
+      "cause_category": "cache_failure",
+      "origin_service": "sim-auth",
+      "affected_services": [
+        "sim-auth"
+      ],
+      "signals": [
+        "failed cache lookups"
+      ],
+      "summary": "The session cache of auth was unreachable and sign-in fell back or failed.",
+      "resolution": "The cache was restored."
+    },
+    {
+      "from_case": "mc-d08",
+      "cause_category": "slow_query",
+      "origin_service": "sim-inventory",
+      "affected_services": [
+        "sim-inventory"
+      ],
+      "signals": [
+        "slow requests"
+      ],
+      "summary": "One inventory query took most of the request time while other queries stayed fast.",
+      "resolution": "The query was rewritten."
+    },
+    {
+      "from_case": "mc-d09",
+      "cause_category": "database_deadlock",
+      "origin_service": "sim-inventory",
+      "affected_services": [
+        "sim-inventory"
+      ],
+      "signals": [
+        "error rate"
+      ],
+      "summary": "Concurrent reservations locked the same rows in a different order, and the database aborted one of them.",
+      "resolution": "Rows are now locked in a fixed order."
+    },
+    {
+      "from_case": "mc-d10",
+      "cause_category": "retry_storm",
+      "origin_service": "sim-order",
+      "affected_services": [
+        "sim-order",
+        "sim-payment"
+      ],
+      "signals": [
+        "error rate",
+        "repeated calls"
+      ],
+      "summary": "Order repeated failed payment calls without waiting, which multiplied the load on payment.",
+      "resolution": "Retries were limited and spaced out."
+    },
+    {
+      "from_case": "mc-d13",
+      "cause_category": "bad_release",
+      "origin_service": "sim-order",
+      "affected_services": [
+        "sim-order"
+      ],
+      "signals": [
+        "error rate",
+        "recent deployment"
+      ],
+      "summary": "Order failed from the moment a new revision went live. Its dependencies were healthy.",
+      "resolution": "The previous revision was restored."
+    },
+    {
+      "from_case": "mc-d14",
+      "cause_category": "config_regression",
+      "origin_service": "sim-inventory",
+      "affected_services": [
+        "sim-inventory"
+      ],
+      "signals": [
+        "connection wait",
+        "recent configuration change"
+      ],
+      "summary": "A configuration change lowered the connection limit of inventory, and requests began to time out waiting for a connection.",
+      "resolution": "The setting was reverted."
+    },
+    {
+      "from_case": "mc-d15",
+      "cause_category": "cpu_pressure",
+      "origin_service": "sim-payment",
+      "affected_services": [
+        "sim-payment"
+      ],
+      "signals": [
+        "slow requests",
+        "high CPU use"
+      ],
+      "summary": "Payment used all of its CPU time and every request slowed down, without errors from its dependencies.",
+      "resolution": "The expensive computation was moved out of the request."
+    },
+    {
+      "from_case": "mc-d16",
+      "cause_category": "memory_pressure",
+      "origin_service": "sim-payment",
+      "affected_services": [
+        "sim-payment"
+      ],
+      "signals": [
+        "slow requests",
+        "high memory use"
+      ],
+      "summary": "Memory use of payment grew with each request until responses slowed down.",
+      "resolution": "The buffers are now released after each request."
+    },
+    {
+      "from_case": "mc-d17",
+      "cause_category": "transient_error_rate",
+      "origin_service": "sim-payment",
+      "affected_services": [
+        "sim-payment"
+      ],
+      "signals": [
+        "partial error rate"
+      ],
+      "summary": "A small, steady share of payment authorizations failed while most succeeded.",
+      "resolution": "The unstable upstream route was removed."
+    },
+    {
+      "from_case": "mc-d18",
+      "cause_category": "network_degradation",
+      "origin_service": "sim-order",
+      "affected_services": [
+        "sim-order"
+      ],
+      "signals": [
+        "slow calls"
+      ],
+      "summary": "Calls from order to payment were slow, but payment itself handled them quickly. The time was lost between the two services.",
+      "resolution": "The network path was repaired."
+    }
+  ]
+}

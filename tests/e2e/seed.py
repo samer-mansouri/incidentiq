@@ -95,18 +95,29 @@ VALUES
   ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', '22222222-2222-4222-8222-222222222222', 'Other Tenant App', 'other-tenant', 'simulation')
 ON CONFLICT DO NOTHING;
 
+-- A slug has to match the service name in telemetry. Earlier seeds left out the prefix.
+UPDATE platform.services s SET slug = 'sim-' || s.slug
+WHERE s.project_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  AND s.slug IN ('gateway', 'auth', 'inventory', 'payment', 'order')
+  AND NOT EXISTS (SELECT 1 FROM platform.services o WHERE o.project_id = s.project_id AND o.slug = 'sim-' || s.slug);
+
 INSERT INTO platform.services (project_id, slug, display_name, environment, dependencies)
 VALUES
-  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'gateway', 'Gateway', 'simulation', '{{}}'),
-  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'auth', 'Auth', 'simulation', '{{}}'),
-  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'inventory', 'Inventory', 'simulation', '{{}}'),
-  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'payment', 'Payment', 'simulation', '{{}}'),
-  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'order', 'Order', 'simulation', '{{}}')
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'sim-gateway', 'Gateway', 'simulation', '{{sim-auth,sim-inventory,sim-order}}'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'sim-auth', 'Auth', 'simulation', '{{}}'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'sim-inventory', 'Inventory', 'simulation', '{{}}'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'sim-payment', 'Payment', 'simulation', '{{}}'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'sim-order', 'Order', 'simulation', '{{sim-inventory,sim-payment}}')
 ON CONFLICT DO NOTHING;
+
+UPDATE platform.services s SET dependencies = d.deps
+FROM (VALUES ('sim-gateway', ARRAY['sim-auth','sim-inventory','sim-order']), ('sim-order', ARRAY['sim-inventory','sim-payment'])) AS d(slug, deps)
+WHERE s.project_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND s.slug = d.slug AND s.dependencies = '{{}}';
 
 INSERT INTO platform.knowledge_sources (id, project_id, type, uri, display_name, status)
 VALUES
-  ('7a2b5475-9dab-4ee5-b0fc-9a8d27b0a94d', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'code', 'simulation/payment', 'Payment Service Source', 'active')
+  ('7a2b5475-9dab-4ee5-b0fc-9a8d27b0a94d', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'code', 'simulation/payment', 'Payment Service Source', 'active'),
+  ('7a2b5475-9dab-4ee5-b0fc-9a8d27b0a94e', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'runbook', 'simulation/fixtures/knowledge', 'Service Runbooks', 'active')
 ON CONFLICT DO NOTHING;
 """
     run_psql(platform_sql)

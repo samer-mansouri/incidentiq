@@ -220,12 +220,7 @@ export function createPaymentServer(options: {
         }
 
         if (activeFault.mode === 'cpu_pressure') {
-          const cpuStart = Date.now();
           runBoundedHashing(activeFault.cpuIterations, orderRef);
-          logger.warn('Elevated CPU latency during payment processing', traceCtx, {
-            order_ref: orderRef,
-            duration_ms: Date.now() - cpuStart
-          });
         }
 
         let allocatedBuffer: Buffer | null = null;
@@ -237,11 +232,6 @@ export function createPaymentServer(options: {
           if (allocatedBytes > 0) {
             allocatedBuffer = Buffer.alloc(allocatedBytes, 1);
             activeAllocatedBytes += allocatedBytes;
-            logger.warn('Elevated memory usage during payment processing', traceCtx, {
-              order_ref: orderRef,
-              allocated_mb: Math.round(allocatedBytes / (1024 * 1024)),
-              active_allocated_mb: Math.round(activeAllocatedBytes / (1024 * 1024))
-            });
           }
         }
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -611,6 +612,51 @@ describe('telemetry-adapter traces, routing, and retries', () => {
       assert.equal(attempts, 3);
     } finally {
       await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
+});
+
+describe('ingestion key file', () => {
+  it('uses the key that the file holds at the time of each request', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adapter-key-'));
+    const file = join(dir, 'key');
+    const seen: Array<string | undefined> = [];
+    const server = createAdapterServer({
+      port: 0,
+      apiBaseUrl: 'http://127.0.0.1:1',
+      ingestionKey: '',
+      ingestionKeyFile: file,
+      defaultEnvironment: 'simulation',
+      maxBodyBytes: 1024 * 1024,
+      maxBatchEvents: 500,
+      maxBatchBytes: 1024 * 1024,
+      forwarder: async (_batch, key) => {
+        seen.push(key);
+        return { ok: true, status: 202 };
+      },
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const send = () =>
+      fetch(`${base}/v1/logs`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          resourceLogs: [{
+            resource: { attributes: [{ key: 'service.name', value: { stringValue: 'sim-payment' } }] },
+            scopeLogs: [{ logRecords: [{ timeUnixNano: '1797604328157000000', severityText: 'INFO', body: { stringValue: 'ok' } }] }],
+          }],
+        }),
+      });
+    try {
+      writeFileSync(file, 'first\n');
+      assert.equal((await send()).ok, true);
+      writeFileSync(file, 'second\n');
+      assert.equal((await send()).ok, true);
+      assert.deepEqual(seen, ['first', 'second']);
+    } finally {
+      server.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

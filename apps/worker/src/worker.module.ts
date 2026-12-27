@@ -109,7 +109,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnModuleDestroy {
     const redisUrl = process.env.REDIS_URL ?? 'redis://127.0.0.1:6379';
     const qdrantUrl = process.env.QDRANT_URL ?? 'http://127.0.0.1:6333';
 
-    this.pool = new Pool({ connectionString: dbUrl, max: 10 });
+    this.pool = new Pool({ connectionString: dbUrl, max: 10, statement_timeout: 30_000 });
     this.redis = new IORedis(redisUrl, { maxRetriesPerRequest: null });
 
     const dbPool: DbPool = {

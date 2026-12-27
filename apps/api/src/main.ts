@@ -16,6 +16,8 @@ async function bootstrap(): Promise<void> {
   });
   app.useGlobalFilters(new ApiErrorFilter());
 
+  // Without this the process ignores the stop signal and is killed in the middle of its requests.
+  app.enableShutdownHooks();
   await app.listen(config.port, '0.0.0.0');
 }
 
