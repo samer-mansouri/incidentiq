@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ChevronRight, LogOut, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, Search, UserRound, X } from "lucide-react";
-import { roleOf } from "@/lib/access";
+import { isRecorded, roleOf } from "@/lib/access";
 import { useAuth } from "@/lib/auth-context";
 import { humanize } from "@/lib/format";
 import { type ThemePreference, usePreference, useTheme } from "@/lib/theme";
@@ -17,6 +17,7 @@ import { IconButton } from "@/components/ui/Button";
 import { Menu, menuItemClass } from "@/components/ui/Menu";
 import { useModal } from "@/components/ui/Overlay";
 import { Segmented } from "@/components/ui/Tabs";
+import { Notice } from "@/components/ui/Panel";
 import { cx } from "@/components/ui/cx";
 
 const CommandPalette = dynamic(() => import("@/components/CommandPalette").then((m) => m.CommandPalette), { ssr: false });
@@ -260,6 +261,13 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
         </header>
 
         <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1680px] flex-1 px-3 py-4 focus:outline-none sm:px-5">
+          {isRecorded(selectedProject) && (
+            <div className="mb-4">
+              <Notice title="Recorded demonstrations, read only">
+                Real results from earlier runs, kept as they were stored. No system sends data here now. Traces and logs are limited to those that an investigation cited, so counts are lower than during the run.
+              </Notice>
+            </div>
+          )}
           <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
             <div className="min-w-0">
               {nested && (

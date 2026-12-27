@@ -92,6 +92,7 @@ class InMemoryKnowledgeDb {
   ): Promise<QueryResult<T>> {
     const normalized = sql.replace(/\s+/g, ' ').trim();
 
+    if (normalized.includes("settings->>'read_only'")) return { rows: [], rowCount: 0 } as never;
     if (
       normalized.startsWith(
         'SELECT p.id AS project_id, p.workspace_id, m.role FROM platform.projects p',

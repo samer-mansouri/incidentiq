@@ -89,6 +89,7 @@ class TelemetryInMemoryDb {
       return { rows: (user ? [user] : []) as T[] };
     }
 
+    if (norm.includes("settings->>'read_only'")) return { rows: [], rowCount: 0 } as never;
     if (
       norm.includes('FROM platform.projects p') &&
       norm.includes('JOIN platform.memberships m')

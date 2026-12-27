@@ -11,7 +11,7 @@ import { ErrorState } from "@/components/ErrorState";
 import { EventLinks } from "@/components/infrastructure/EventLinks";
 import { InfraEventDrawer } from "@/components/infrastructure/InfraEventDrawer";
 import { LogLevel } from "@/components/SeverityBadge";
-import { buttonClass } from "@/components/ui/Button";
+import { Button, buttonClass } from "@/components/ui/Button";
 import { Panel } from "@/components/ui/Panel";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { Table, Td, Th } from "@/components/ui/Table";
@@ -21,7 +21,12 @@ import { Time } from "@/components/ui/Time";
 export function InfraEvents({ incident }: { incident: Incident }) {
   const events = useResource(`${incident.id}:${incident.version}`, () => apiClient.listIncidentInfraEvents(incident.id));
   const [selected, setSelected] = useState<string | null>(null);
-  const items = events.data?.items ?? [];
+  const [showAll, setShowAll] = useState(false);
+  const all = events.data?.items ?? [];
+  // An event that raised an alert or that a hypothesis cites says more than one that was only read.
+  const relevant = all.filter(({ links }) => links.some((l) => l.type === "alert" || l.use !== "collected"));
+  const others = all.filter((item) => !relevant.includes(item));
+  const items = showAll ? [...relevant, ...others] : relevant;
   const older = events.data?.alerts_without_events ?? 0;
   const service = incident.affected_services[0];
   return (
@@ -41,8 +46,10 @@ export function InfraEvents({ incident }: { incident: Incident }) {
         <SkeletonRows label="Loading infrastructure events" />
       ) : (
         <>
-          {items.length === 0 ? (
+          {all.length === 0 ? (
             <EmptyState title="No linked infrastructure events" description="No alert or investigation of this incident recorded one." />
+          ) : items.length === 0 ? (
+            <p className="p-3 text-sm text-ink-3">No event raised an alert or is cited by a hypothesis.</p>
           ) : (
             <Table label="Infrastructure events of this incident">
               <thead>
@@ -60,7 +67,7 @@ export function InfraEvents({ incident }: { incident: Incident }) {
                 {items.map(({ event, links }) => (
                   <tr key={event.id} className="align-top hover:bg-sunken">
                     <Td className="whitespace-nowrap font-mono text-xs">
-                      <Time value={event.event_time} format="clock" />
+                      <Time value={event.event_time} />
                     </Td>
                     <Td>
                       <LogLevel level={event.severity.toUpperCase()} />
@@ -84,6 +91,13 @@ export function InfraEvents({ incident }: { incident: Incident }) {
                 ))}
               </tbody>
             </Table>
+          )}
+          {others.length > 0 && (
+            <div className="px-3 py-2">
+              <Button variant="ghost" size="sm" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
+                {showAll ? "Hide events that were only read" : `Show ${formatNumber(others.length)} more that were read but not cited`}
+              </Button>
+            </div>
           )}
           {older > 0 && (
             <p className="px-3 py-2 text-xs text-ink-3">

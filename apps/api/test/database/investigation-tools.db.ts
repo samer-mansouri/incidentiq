@@ -257,6 +257,20 @@ describe('investigation data plane on PostgreSQL', () => {
     await db.query(`DELETE FROM platform.findings WHERE investigation_id = $1`, [a.investigation]);
   });
 
+  it('refuses every change to a project that holds recorded results', async () => {
+    const auth = { Authorization: `Bearer ${a.userToken}` };
+    await db.query(`UPDATE platform.projects SET settings = '{"read_only": true}' WHERE id = $1`, [a.project]);
+    try {
+      const refused = await request(app.getHttpServer()).post(`/api/v1/incidents/${a.incident}/investigations`).set(auth).send({}).expect(403);
+      expect(refused.body.code ?? refused.body.error?.code).toBe('READ_ONLY_PROJECT');
+      await request(app.getHttpServer()).post(`/api/v1/investigations/${a.investigation}/cancel`).set(auth).expect(403);
+      await request(app.getHttpServer()).post(`/api/v1/incidents/${a.incident}/conversations`).set(auth).send({}).expect(403);
+      await request(app.getHttpServer()).get(`/api/v1/incidents/${a.incident}`).set(auth).expect(200);
+    } finally {
+      await db.query(`UPDATE platform.projects SET settings = '{}' WHERE id = $1`, [a.project]);
+    }
+  });
+
   it('answers every tool with a valid, bounded result', async () => {
     const samples: Record<string, Record<string, unknown>> = {
       get_log_event: { event_id: 'evt-0' }, get_trace: { trace_id: failing }, query_metric_range: { metric: 'db_up' }, query_infrastructure_metrics: { metric: 'container_cpu_cores' },

@@ -23,3 +23,6 @@ export const TRANSITIONS: Record<IncidentState, IncidentState[]> = {
 export function safeNextPath(next: string | null): string {
   return next && /^\/(?![/\\])/.test(next) ? next : "/";
 }
+
+/** Holds recorded results. The API refuses changes to it, so the console does not offer any. */
+export const isRecorded = (project?: { slug?: string } | null): boolean => project?.slug === "recorded-demonstrations";

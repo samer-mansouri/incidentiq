@@ -3,7 +3,7 @@
 import React, { Suspense, useState } from "react";
 import { useParams } from "next/navigation";
 import { Download, FileJson, FileText } from "lucide-react";
-import { TRANSITIONS, canLead, roleOf } from "@/lib/access";
+import { TRANSITIONS, canLead, roleOf, isRecorded } from "@/lib/access";
 import { ApiClientError, apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { useQueryState } from "@/lib/query";
@@ -90,7 +90,7 @@ function IncidentDetail() {
   const result = run?.result ?? null;
 
   const lead = canLead(roleOf(selectedProject, user));
-  const canInvestigate = incident !== null && !isActiveRun(latest) && (incident.state === "INVESTIGATING" || TRANSITIONS[incident.state].includes("INVESTIGATING"));
+  const canInvestigate = incident !== null && !isRecorded(selectedProject) && !isActiveRun(latest) && (incident.state === "INVESTIGATING" || TRANSITIONS[incident.state].includes("INVESTIGATING"));
 
   const reload = async () => {
     await Promise.all([detail.reload(), reviews.reload()]);
