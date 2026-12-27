@@ -49,6 +49,23 @@ function classifyK8sEvent(reason: string, type: string): { severity: Severity; c
   return { severity: 'info', category: 'lifecycle' };
 }
 
+// Characters that Kubernetes uses in generated names.
+const GENERATED = 'bcdfghjklmnpqrstvwxz2456789';
+const POD_SUFFIX = new RegExp(`-(?:(?:[${GENERATED}]{6,10}-)?[${GENERATED}]{5}|\\d+)$`);
+const REPLICA_SET_SUFFIX = new RegExp(`-[${GENERATED}]{6,10}$`);
+
+/** The workload that owns a pod or replica set. Events carry no labels, and the generated names change on every rollout. */
+function workloadOf(kind: string, name: string | null): string | null {
+  switch (kind.toLowerCase()) {
+    case 'pod':
+      return name?.replace(POD_SUFFIX, '') ?? null;
+    case 'replicaset':
+      return name?.replace(REPLICA_SET_SUFFIX, '') ?? null;
+    default:
+      return name;
+  }
+}
+
 function getMetadataLabels(obj: Record<string, unknown>): Record<string, unknown> {
   const meta = isRecord(obj.metadata) ? obj.metadata : {};
   return isRecord(meta.labels) ? meta.labels : {};
@@ -77,7 +94,7 @@ function normalizeK8sEventObject(raw: Record<string, unknown>, ctx: AdapterConte
     ctx,
     asString(labels['app.kubernetes.io/name']),
     asString(labels.app),
-    resourceName,
+    workloadOf(involvedKind, resourceName),
   );
 
   return [
@@ -96,7 +113,7 @@ function normalizeK8sEventObject(raw: Record<string, unknown>, ctx: AdapterConte
         service,
         resource_kind: involvedKind || 'Event',
         resource_name: resourceName,
-        workload: involvedKind.toLowerCase() === 'deployment' ? resourceName : null,
+        workload: ['deployment', 'replicaset', 'pod'].includes(involvedKind.toLowerCase()) ? workloadOf(involvedKind, resourceName) : null,
         event_time: eventTime,
         observed_time: observed,
         severity,
@@ -126,7 +143,7 @@ function normalizePodStatus(raw: Record<string, unknown>, ctx: AdapterContext): 
     ctx,
     asString(labels['app.kubernetes.io/name']),
     asString(labels.app),
-    podName,
+    workloadOf('pod', podName),
   );
   const events: InfraEvent[] = [];
 
@@ -399,7 +416,11 @@ export function normalizeKubernetes(raw: unknown, ctx: AdapterContext): InfraEve
   }
 
   if (kind.endsWith('list') && Array.isArray(raw.items)) {
-    return raw.items.flatMap((item) => normalizeKubernetes(item, ctx));
+    // The API server leaves the kind out of list items; only the list names it.
+    const itemKind = kind.slice(0, -'list'.length);
+    return raw.items.flatMap((item) =>
+      normalizeKubernetes(isRecord(item) && itemKind && !asString(item.kind) ? { ...item, kind: itemKind } : item, ctx),
+    );
   }
 
   if (kind === 'event' || (asString(raw.reason) && isRecord(raw.involvedObject))) {
