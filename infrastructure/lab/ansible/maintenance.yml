@@ -1,0 +1,18 @@
+---
+# Maintenance of one service: stop it, check its new settings, start it. With broken settings the run ends
+# halfway and leaves the service stopped, which is the failure the automation demonstration needs.
+- name: Change the settings of a service
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Stop the service
+      ansible.builtin.command: "docker stop --time 5 {{ container }}"
+      changed_when: true
+
+    - name: Check the new settings
+      ansible.builtin.command: "python3 -m json.tool {{ settings_file }}"
+      changed_when: false
+
+    - name: Start the service
+      ansible.builtin.command: "docker start {{ container }}"
+      changed_when: true

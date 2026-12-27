@@ -2,7 +2,7 @@ COMPOSE_PROJECT_NAME ?= incidentiq
 COMPOSE := docker compose -p $(COMPOSE_PROJECT_NAME) -f compose.yaml
 PYTHON := $(shell if [ -x .venv/bin/python ]; then echo .venv/bin/python; else echo python3; fi)
 
-.PHONY: help bootstrap up up-full down ps logs seed demo demo-dependency demo-release demo-external demo-recorded eval traffic test-e2e test-perf test-contracts test-migrations check-hygiene verify-setup test
+.PHONY: help bootstrap up up-full down ps logs migrate seed demo demo-dependency demo-release demo-external demo-automation demo-database demo-kubernetes demo-recorded eval traffic test-e2e test-perf test-contracts test-migrations check-hygiene verify-setup test
 
 help:
 	@echo "IncidentIQ commands:"
@@ -13,9 +13,10 @@ help:
 	@echo "  make down             - Stop containers (preserves persistent volumes)"
 	@echo "  make ps               - Show container status and health"
 	@echo "  make logs             - Tail container logs"
+	@echo "  make migrate          - Create or update the database schemas; safe to repeat"
 	@echo "  make seed             - Idempotently seed simulation and platform demo fixtures"
 	@echo "  make demo             - Run seeded traffic and S01 fault/recovery demo"
-	@echo "  make demo-dependency  - Full incident: payment outage, investigation, review, recovery (also demo-release, demo-external)"
+	@echo "  make demo-dependency  - Full incident: payment outage, investigation, review, recovery (also demo-release, demo-external, demo-automation, demo-database, demo-kubernetes)"
 	@echo "  make demo-recorded    - Load the results of real demonstrations into a read-only project, no lab needed"
 	@echo "  make traffic          - Send bounded simulator traffic (RPS, DURATION, SEED)"
 	@echo "  make eval             - Run fixture-mode evaluation harness (dev dataset)"
@@ -66,13 +67,16 @@ test-contracts:
 test-migrations:
 	bash infrastructure/migrations/verify_migrations.sh
 
+migrate:
+	bash infrastructure/migrations/verify_migrations.sh
+
 seed:
 	$(PYTHON) tests/e2e/seed.py
 
 demo: seed
 	$(PYTHON) tests/e2e/run_e2e.py --demo-only
 
-demo-dependency demo-release demo-external: seed
+demo-dependency demo-release demo-external demo-automation demo-database demo-kubernetes: seed
 	$(PYTHON) tests/e2e/demos.py $(@:demo-%=%)
 
 demo-recorded: seed
