@@ -2,7 +2,7 @@
 
 import React, { Suspense, useState } from "react";
 import { Plus } from "lucide-react";
-import { isAdmin, roleOf } from "@/lib/access";
+import { assignedRole, isAdmin, roleOf } from "@/lib/access";
 import { apiClient, getApiBaseUrl } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { humanize, shortId } from "@/lib/format";
@@ -123,7 +123,7 @@ function NewProject({ workspaceId, onClose }: { workspaceId: string | undefined;
 function Project() {
   const { user, selectedProject } = useAuth();
   const [creating, setCreating] = useState(false);
-  const role = roleOf(selectedProject, user);
+  const role = assignedRole(selectedProject, user);
   return (
     <div className="grid items-start gap-4 lg:grid-cols-2">
       {creating && <NewProject workspaceId={selectedProject?.workspace_id} onClose={() => setCreating(false)} />}

@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ChevronRight, LogOut, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, Search, UserRound, X } from "lucide-react";
-import { isRecorded, roleOf } from "@/lib/access";
+import { assignedRole, isRecorded } from "@/lib/access";
 import { useAuth } from "@/lib/auth-context";
 import { humanize } from "@/lib/format";
 import { type ThemePreference, usePreference, useTheme } from "@/lib/theme";
@@ -156,7 +156,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
     );
   }
 
-  const role = roleOf(selectedProject, user);
+  const role = assignedRole(selectedProject, user);
 
   return (
     <div className="flex min-h-screen">

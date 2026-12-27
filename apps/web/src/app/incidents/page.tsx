@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
+import { isRecorded } from "@/lib/access";
 import { useAuth } from "@/lib/auth-context";
 import { formatBetween, formatNumber } from "@/lib/format";
 import { useQueryState } from "@/lib/query";
@@ -148,7 +149,7 @@ function ReportIncident({ projectId, services, onClose }: { projectId: string; s
 }
 
 function Incidents() {
-  const { status, selectedProjectId } = useAuth();
+  const { status, selectedProjectId, selectedProject } = useAuth();
   const [params, setParams] = useQueryState();
   const [reporting, setReporting] = useState(false);
   const project = status === "authenticated" ? selectedProjectId : null;
@@ -207,10 +208,12 @@ function Incidents() {
       title="Incidents"
       subtitle="Detected and reported problems, most recently active first"
       actions={
-        <Button variant="primary" onClick={() => setReporting(true)} disabled={!project}>
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          Report incident
-        </Button>
+        isRecorded(selectedProject) ? undefined : (
+          <Button variant="primary" onClick={() => setReporting(true)} disabled={!project}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Report incident
+          </Button>
+        )
       }
     >
       {!project ? (
