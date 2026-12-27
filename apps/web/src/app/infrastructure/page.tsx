@@ -80,11 +80,10 @@ const RANGE_MINUTES: Record<TimeRange, number> = {
 
 const SEVERITY_OPTIONS = [
   { value: "", label: "All severities" },
-  { value: "fatal", label: "Fatal" },
+  { value: "critical", label: "Critical" },
   { value: "error", label: "Error" },
-  { value: "warn", label: "Warn" },
+  { value: "warning", label: "Warning" },
   { value: "info", label: "Info" },
-  { value: "debug", label: "Debug" },
 ];
 
 const METRIC_NAMES: MetricName[] = [

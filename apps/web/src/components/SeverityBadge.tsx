@@ -29,8 +29,10 @@ export function SeverityBadge({ severity }: { severity: string }) {
 
 const LOG_TONES: Record<string, string> = {
   FATAL: "text-critical",
+  CRITICAL: "text-critical",
   ERROR: "text-critical",
   WARN: "text-warning",
+  WARNING: "text-warning",
   INFO: "text-ink-2",
   DEBUG: "text-ink-3",
   TRACE: "text-ink-3",

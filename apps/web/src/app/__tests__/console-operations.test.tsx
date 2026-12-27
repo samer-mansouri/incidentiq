@@ -51,6 +51,17 @@ describe("Console operations features", () => {
     search.params = new URLSearchParams();
   });
 
+  it("filters infrastructure events by the severities that events are stored with", async () => {
+    search.params = new URLSearchParams({ view: "events", severity: "critical" });
+    vi.spyOn(apiClient, "listProjectServices").mockResolvedValue([]);
+    const list = vi.spyOn(apiClient, "listInfraEvents").mockResolvedValue({ items: [], next_cursor: null, has_more: false });
+    render(<InfrastructurePage />);
+    const filter = await screen.findByLabelText("Severity");
+    expect(filter).toHaveValue("critical");
+    expect(within(filter).getAllByRole("option").map((o) => (o as HTMLOptionElement).value)).toEqual(["", "critical", "error", "warning", "info"]);
+    expect(list).toHaveBeenCalledWith("proj-1", expect.objectContaining({ severity: "critical" }));
+  });
+
   it("shows explicit reason for unavailable metric instead of empty chart or zero", () => {
     const unavailable: MetricResult = {
       metric: "container_cpu_cores",
