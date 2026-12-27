@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { Download, FileJson, FileText } from "lucide-react";
 import { TRANSITIONS, canLead, roleOf, isRecorded } from "@/lib/access";
@@ -55,12 +55,20 @@ function IncidentDetail() {
   const [params, setParams] = useQueryState();
   const view = TABS.find((tab) => tab.id === params.get("view"))?.id ?? "investigation";
 
-  const [selectedRun, setSelectedRun] = useState<string | null>(() => params.get("run"));
-  const [evidenceId, setEvidenceId] = useState<string | null>(() => params.get("evidence"));
+  const [selectedRun, setSelectedRun] = useState<string | null>(null);
+  const [evidenceId, setEvidenceId] = useState<string | null>(null);
   const [extraEvidence, setExtraEvidence] = useState<EvidenceRegistryEntry[]>([]);
   const [traceId, setTraceId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState(false);
+
+  // A link to one piece of evidence may come from another page or from this one.
+  const linkedRun = params.get("run");
+  const linkedEvidence = params.get("evidence");
+  useEffect(() => {
+    if (linkedRun) setSelectedRun(linkedRun);
+    if (linkedEvidence) setEvidenceId(linkedEvidence);
+  }, [linkedRun, linkedEvidence]);
 
   const key = status === "authenticated" ? incidentId : null;
   const detail = useResource(

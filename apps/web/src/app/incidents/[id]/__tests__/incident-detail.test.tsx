@@ -175,4 +175,23 @@ describe("IncidentDetailPage", () => {
     expect(screen.getByText(/role is required to submit review decisions/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Submit Review" })).not.toBeInTheDocument();
   });
+
+  it("opens the evidence that a link names, in the run that collected it", async () => {
+    vi.spyOn(apiClient, "getIncident").mockResolvedValue({ id: "inc-42", project_id: "proj-1", title: "OOMKilled on storefront", state: "RESOLVED", severity: "high", origin: "detector", affected_services: ["storefront"], occurrence_count: 1, version: 2, opened_at: "2026-01-01T00:00:00Z", last_seen_at: "2026-01-01T00:05:00Z" } as never);
+    const run = (id: string, attempt: number, excerpt: string) =>
+      ({ id, attempt, incident_id: "inc-42", status: "SUCCEEDED", strategy: "agent_memory", result: { observations: [], hypotheses: [], recommended_actions: [], limitations: [], model: { id: "m", prompt_version: "v" }, evidence_registry: [{ local_id: "E7", kind: "infra_event", source_ref: "infra:e2", excerpt, content_hash: "h" }] } }) as never;
+    vi.spyOn(apiClient, "listIncidentInvestigations").mockResolvedValue([run("run-2", 2, "newer"), run("run-1", 1, "older")]);
+    vi.spyOn(apiClient, "getInvestigation").mockResolvedValue(run("run-1", 1, "Container was OOMKilled"));
+    vi.spyOn(apiClient, "getInvestigationSteps").mockResolvedValue([]);
+    const { rerender } = render(<IncidentDetailPage />);
+    await screen.findByText("Enabled, not looked up");
+    search.params = new URLSearchParams("run=run-1&evidence=E7");
+    try {
+      rerender(<IncidentDetailPage />);
+      expect(await screen.findByText("Container was OOMKilled")).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Open infrastructure event" })).toHaveAttribute("href", "/infrastructure?view=events&range=all&project=proj-1&event=e2");
+    } finally {
+      search.params = new URLSearchParams();
+    }
+  });
 });
