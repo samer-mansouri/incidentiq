@@ -72,7 +72,7 @@ seed:
 demo: seed
 	$(PYTHON) tests/e2e/run_e2e.py --demo-only
 
-demo-dependency demo-release demo-external demo-kubernetes: seed
+demo-dependency demo-release demo-external: seed
 	$(PYTHON) tests/e2e/demos.py $(@:demo-%=%)
 
 demo-recorded: seed
