@@ -80,3 +80,29 @@ export function humanize(value?: string | null): string {
   const text = value.replace(/[_-]+/g, " ").trim().toLowerCase();
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
+
+export function formatBytes(bytes?: number | null): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return DASH;
+  if (bytes === 0) return "0 B";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  const idx = Math.min(units.length - 1, Math.floor(Math.log(Math.abs(bytes)) / Math.log(1024)));
+  const scaled = bytes / 1024 ** idx;
+  return `${scaled >= 100 || idx === 0 ? scaled.toFixed(0) : scaled.toFixed(1)} ${units[idx]}`;
+}
+
+/** Neutral timing relative to an incident start — never implies causation. */
+export function formatChangeTiming(changedAt: string, referenceAt: string): string {
+  const changed = valid(changedAt);
+  const reference = valid(referenceAt);
+  if (!changed || !reference) return DASH;
+  const diffSeconds = Math.round((reference.getTime() - changed.getTime()) / 1000);
+  const abs = Math.abs(diffSeconds);
+  if (abs < 30) return "changed at incident start";
+  const amount =
+    abs < 3600
+      ? `${Math.max(1, Math.round(abs / 60))} min`
+      : abs < 86_400
+        ? `${Math.round(abs / 3600)} h`
+        : `${Math.round(abs / 86_400)} d`;
+  return diffSeconds > 0 ? `changed ${amount} before` : `changed ${amount} after`;
+}

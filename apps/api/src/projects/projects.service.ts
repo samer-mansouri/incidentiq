@@ -38,6 +38,7 @@ export interface IngestionKeyRecord {
   created_at: string;
 }
 
+const PROJECT_ENVIRONMENTS = ['simulation', 'staging', 'development', 'test'];
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -61,6 +62,60 @@ export class ProjectsService {
       ...row,
       created_at: new Date(row.created_at).toISOString(),
     }));
+  }
+
+  /** Creates a project in a workspace the caller administers. */
+  async createProject(
+    userId: string,
+    body: { name?: unknown; slug?: unknown; environment?: unknown; workspace_id?: unknown },
+  ): Promise<ProjectSummary> {
+    const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+    const name = text(body.name);
+    const slug = text(body.slug);
+    const environment = text(body.environment);
+    if (
+      !name ||
+      name.length > 120 ||
+      !/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) ||
+      !PROJECT_ENVIRONMENTS.includes(environment) ||
+      (body.workspace_id !== undefined && !UUID_RE.test(text(body.workspace_id)))
+    ) {
+      throw new ApiException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        `name, slug (lowercase letters, numbers, hyphens) and environment (${PROJECT_ENVIRONMENTS.join(', ')}) are required`,
+      );
+    }
+    return this.db.withTransaction(async (client) => {
+      const allowed = await client.query<{ workspace_id: string }>(
+        `SELECT workspace_id FROM platform.memberships
+         WHERE user_id = $1 AND role = 'admin' AND ($2::uuid IS NULL OR workspace_id = $2::uuid)
+         ORDER BY created_at LIMIT 2`,
+        [userId, body.workspace_id === undefined ? null : text(body.workspace_id)],
+      );
+      if (allowed.rows.length === 0) {
+        throw new ApiException(HttpStatus.FORBIDDEN, 'FORBIDDEN', 'Only a workspace admin can create a project');
+      }
+      if (allowed.rows.length > 1) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'workspace_id is required because you administer several workspaces');
+      }
+      const workspaceId = allowed.rows[0]!.workspace_id;
+      const res = await client.query<ProjectSummary>(
+        `INSERT INTO platform.projects (workspace_id, name, slug, environment) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (workspace_id, slug) DO NOTHING
+         RETURNING id, workspace_id, name, slug, environment, settings_version, 'admin' AS role, created_at`,
+        [workspaceId, name, slug, environment],
+      );
+      const created = res.rows[0];
+      if (!created) {
+        throw new ApiException(HttpStatus.CONFLICT, 'PROJECT_EXISTS', 'A project with this slug already exists in the workspace');
+      }
+      await this.auditService.recordEvent(
+        { workspaceId, projectId: created.id, actorId: userId, actorType: 'user', action: 'project.created', resourceType: 'project', resourceId: created.id, metadata: { slug, environment } },
+        client,
+      );
+      return { ...created, created_at: new Date(created.created_at).toISOString() };
+    });
   }
 
   async listServices(projectId: string): Promise<ServiceRecord[]> {

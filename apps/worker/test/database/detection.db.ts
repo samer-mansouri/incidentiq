@@ -147,6 +147,41 @@ describe('infrastructure events', () => {
     expect(found).toHaveLength(1);
     expect(found[0]!.affected_services).toEqual(['billing']);
     expect(await incidents(routine)).toHaveLength(0);
+    const linked = await pool.query(
+      `SELECT a.evidence->'infra_event_ids' AS stored, (SELECT jsonb_agg(id::text) FROM platform.infra_events WHERE project_id = $1) AS events
+       FROM platform.alerts a JOIN platform.incident_alerts ia ON ia.alert_id = a.id WHERE ia.incident_id = $2`,
+      [failing, found[0]!.id],
+    );
+    expect(linked.rows).toEqual([{ stored: linked.rows[0].events, events: [expect.any(String)] }]);
+  });
+
+  it('records the strategy that an investigation really runs with', async () => {
+    const p = await project();
+    await event(p, 'error', 'resource');
+    await evaluate(p, 0);
+    const { rows } = await pool.query(`SELECT id, incident_id, strategy FROM platform.investigations WHERE project_id = $1`, [p]);
+    expect(rows).toEqual([expect.objectContaining({ strategy: null })]);
+    const read = async () => (await pool.query(`SELECT strategy FROM platform.investigations WHERE id = $1`, [rows[0].id])).rows[0].strategy;
+    process.env.INVESTIGATION_STRATEGY = 'causal';
+    try {
+      await repo.markInvestigationRunning(rows[0].id, rows[0].incident_id);
+      expect(await read()).toBe('causal');
+      await repo.completeInvestigationSuccess({
+        projectId: p,
+        investigationId: rows[0].id,
+        incidentId: rows[0].incident_id,
+        latencyMs: 5,
+        response: {
+          status: 'insufficient_evidence',
+          model: { id: 'fixture', prompt_version: 'v1', provider_mode: 'fixture' },
+          execution: { strategy: 'agent_memory' },
+          evidence_registry: [],
+        },
+      } as unknown as Parameters<DetectionRepository['completeInvestigationSuccess']>[0]);
+      expect(await read()).toBe('agent_memory');
+    } finally {
+      delete process.env.INVESTIGATION_STRATEGY;
+    }
   });
 });
 

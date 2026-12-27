@@ -1,24 +1,30 @@
 "use client";
 
-import React, { Suspense, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { Download, FileJson, FileText } from "lucide-react";
-import { TRANSITIONS, canLead, roleOf } from "@/lib/access";
+import { TRANSITIONS, canLead, roleOf, isRecorded } from "@/lib/access";
 import { ApiClientError, apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { useQueryState } from "@/lib/query";
 import { toResourceError, useResource } from "@/lib/use-resource";
-import type { InvestigationRun } from "@/types/api";
+import type { EvidenceRegistryEntry, InvestigationRun } from "@/types/api";
 import { AppShell } from "@/components/AppShell";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
 import { Chronology } from "@/components/incident/Chronology";
+import { ConversationPanel } from "@/components/incident/ConversationPanel";
 import { DecisionRail } from "@/components/incident/DecisionRail";
+import { DeploymentsStrip } from "@/components/incident/DeploymentsStrip";
 import { EvidenceDrawer } from "@/components/incident/EvidenceDrawer";
 import { Findings } from "@/components/incident/Findings";
 import { FollowUp } from "@/components/incident/FollowUp";
+import { InfraEvents } from "@/components/incident/InfraEvents";
+import { MemoryPanel } from "@/components/incident/MemoryPanel";
+import { PostmortemPanel } from "@/components/incident/PostmortemPanel";
 import { RunPanel, isActiveRun } from "@/components/incident/RunPanel";
 import { Signals } from "@/components/incident/Signals";
+import { SimilarIncidents } from "@/components/incident/SimilarIncidents";
 import { SeverityBadge } from "@/components/SeverityBadge";
 import { StatusBadge } from "@/components/StatusBadge";
 import { TraceDrawer } from "@/components/telemetry/TraceDrawer";
@@ -29,11 +35,13 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { type TabItem, TabPanel, Tabs } from "@/components/ui/Tabs";
 import { notify } from "@/components/ui/Toast";
 
-type View = "investigation" | "signals" | "timeline";
+type View = "investigation" | "signals" | "conversation" | "postmortem" | "timeline";
 
 const TABS: Array<TabItem<View>> = [
   { id: "investigation", label: "Investigation" },
-  { id: "signals", label: "Traces and logs" },
+  { id: "signals", label: "Signals" },
+  { id: "conversation", label: "Conversation" },
+  { id: "postmortem", label: "Postmortem" },
   { id: "timeline", label: "Chronology" },
 ];
 
@@ -49,9 +57,18 @@ function IncidentDetail() {
 
   const [selectedRun, setSelectedRun] = useState<string | null>(null);
   const [evidenceId, setEvidenceId] = useState<string | null>(null);
+  const [extraEvidence, setExtraEvidence] = useState<EvidenceRegistryEntry[]>([]);
   const [traceId, setTraceId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState(false);
+
+  // A link to one piece of evidence may come from another page or from this one.
+  const linkedRun = params.get("run");
+  const linkedEvidence = params.get("evidence");
+  useEffect(() => {
+    if (linkedRun) setSelectedRun(linkedRun);
+    if (linkedEvidence) setEvidenceId(linkedEvidence);
+  }, [linkedRun, linkedEvidence]);
 
   const key = status === "authenticated" ? incidentId : null;
   const detail = useResource(
@@ -81,7 +98,7 @@ function IncidentDetail() {
   const result = run?.result ?? null;
 
   const lead = canLead(roleOf(selectedProject, user));
-  const canInvestigate = incident !== null && !isActiveRun(latest) && (incident.state === "INVESTIGATING" || TRANSITIONS[incident.state].includes("INVESTIGATING"));
+  const canInvestigate = incident !== null && !isRecorded(selectedProject) && !isActiveRun(latest) && (incident.state === "INVESTIGATING" || TRANSITIONS[incident.state].includes("INVESTIGATING"));
 
   const reload = async () => {
     await Promise.all([detail.reload(), reviews.reload()]);
@@ -180,53 +197,97 @@ function IncidentDetail() {
           <Skeleton className="h-72" />
         </div>
       ) : (
-        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_21rem]">
-          <div className="min-w-0">
-            <Tabs label="Incident views" idBase="incident" items={TABS} value={view} onChange={(next) => setParams({ view: next === "investigation" ? null : next })} />
-            <TabPanel idBase="incident" id={view} key={view}>
-              {view === "timeline" ? (
-                <Chronology incidentId={incident.id} version={incident.version} />
-              ) : view === "signals" ? (
-                <Signals incident={incident} result={latest?.result ?? null} onTrace={setTraceId} />
-              ) : !run ? (
-                <Panel>
-                  <EmptyState
-                    title="Not investigated yet"
-                    description="An investigation collects logs, traces and knowledge for the affected services, then proposes causes with citations."
-                    action={
-                      canInvestigate ? (
-                        <Button variant="primary" disabled={busy} onClick={investigate}>
-                          Start investigation
-                        </Button>
-                      ) : undefined
-                    }
+        <div className="space-y-4">
+          <DeploymentsStrip incident={incident} />
+          <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_21rem]">
+            <div className="min-w-0">
+              <Tabs label="Incident views" idBase="incident" items={TABS} value={view} onChange={(next) => setParams({ view: next === "investigation" ? null : next })} />
+              <TabPanel idBase="incident" id={view} key={view}>
+                {view === "timeline" ? (
+                  <Chronology incidentId={incident.id} version={incident.version} />
+                ) : view === "signals" ? (
+                  <Signals incident={incident} result={latest?.result ?? null} onTrace={setTraceId} />
+                ) : view === "conversation" ? (
+                  <ConversationPanel
+                    incidentId={incident.id}
+                    onOpenEvidence={(id, entries) => {
+                      if (entries && entries.length > 0) {
+                        setExtraEvidence(
+                          entries.map((e) => ({
+                            local_id: e.evidence_id,
+                            kind: e.kind,
+                            source_ref: e.source_ref,
+                            excerpt: e.excerpt,
+                            content_hash: "—",
+                          }))
+                        );
+                      }
+                      setEvidenceId(id);
+                    }}
                   />
-                </Panel>
-              ) : (
-                <div className="space-y-4">
-                  <RunPanel
-                    runs={runs}
-                    run={run}
-                    onSelect={setSelectedRun}
-                    onCancel={(id) => void act(() => apiClient.cancelInvestigation(id), "Investigation cancelled.")}
-                    onRetry={() => void act(() => apiClient.retryInvestigation(incidentId), "Investigation queued.")}
-                    canRetry={canInvestigate}
-                    busy={busy}
-                  />
-                  {older.error && <ErrorState title="Run unavailable" {...older.error} onRetry={() => void older.reload()} />}
-                  {olderId && older.loading && <Skeleton className="h-60" />}
-                  {result && <Findings result={result} onOpen={setEvidenceId} />}
-                  {result && <FollowUp incidentId={incident.id} onOpen={setEvidenceId} />}
-                </div>
-              )}
-            </TabPanel>
+                ) : view === "postmortem" ? (
+                  <PostmortemPanel incidentId={incident.id} canLead={lead} />
+                ) : !run ? (
+                  <div className="space-y-4">
+                    <Panel>
+                      <EmptyState
+                        title="Not investigated yet"
+                        description="An investigation collects logs, traces and knowledge for the affected services, then proposes causes with citations."
+                        action={
+                          canInvestigate ? (
+                            <Button variant="primary" disabled={busy} onClick={investigate}>
+                              Start investigation
+                            </Button>
+                          ) : undefined
+                        }
+                      />
+                    </Panel>
+                    <InfraEvents incident={incident} />
+                    <SimilarIncidents incident={incident} />
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <RunPanel
+                      runs={runs}
+                      run={run}
+                      onSelect={setSelectedRun}
+                      onCancel={(id) => void act(() => apiClient.cancelInvestigation(id), "Investigation cancelled.")}
+                      onRetry={() => void act(() => apiClient.retryInvestigation(incidentId), "Investigation queued.")}
+                      onOpenEvidence={setEvidenceId}
+                      canRetry={canInvestigate}
+                      busy={busy}
+                    />
+                    {older.error && <ErrorState title="Run unavailable" {...older.error} onRetry={() => void older.reload()} />}
+                    {olderId && older.loading && <Skeleton className="h-60" />}
+                    {result && <Findings result={result} onOpen={setEvidenceId} />}
+                    {result && <FollowUp incidentId={incident.id} onOpen={setEvidenceId} />}
+                    <SimilarIncidents incident={incident} />
+                  </div>
+                )}
+              </TabPanel>
+            </div>
+            <div className="space-y-4">
+              <DecisionRail incident={incident} canReview={Boolean(latest?.result)} reviews={reviews.data ?? []} canLead={lead} onChanged={() => void reload()} />
+              <MemoryPanel incident={incident} hasReview={(reviews.data?.length ?? 0) > 0} canLead={lead} onRecorded={() => void reload()} />
+            </div>
           </div>
-          <DecisionRail incident={incident} reviews={reviews.data ?? []} canLead={lead} onChanged={() => void reload()} />
         </div>
       )}
 
-      {evidenceId && result && !traceId && (
-        <EvidenceDrawer evidenceId={evidenceId} result={result} onSelect={setEvidenceId} onTrace={setTraceId} onClose={() => setEvidenceId(null)} />
+      {evidenceId && (result || extraEvidence.length > 0) && !traceId && (
+        <EvidenceDrawer
+          evidenceId={evidenceId}
+          result={result}
+          extraEntries={extraEvidence}
+          onSelect={setEvidenceId}
+          projectId={incident?.project_id}
+          onTrace={setTraceId}
+          onClose={() => {
+            setEvidenceId(null);
+            setExtraEvidence([]);
+            if (params.get("evidence")) setParams({ evidence: null, run: null });
+          }}
+        />
       )}
       {traceId && incident && <TraceDrawer projectId={incident.project_id} traceId={traceId} onClose={() => setTraceId(null)} />}
     </AppShell>

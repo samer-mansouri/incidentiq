@@ -84,6 +84,11 @@ export interface IncidentReport {
   };
 }
 
+function recoverySummary(metadata: Record<string, unknown> | null): string {
+  const windows = metadata?.['consecutive_healthy_windows'];
+  return `Recovery observed by the detector${typeof windows === 'number' ? ` after ${windows} healthy windows in a row` : ''}`;
+}
+
 @Injectable()
 export class ReportsService {
   constructor(private readonly db: DatabaseService) {}
@@ -308,6 +313,13 @@ export class ReportsService {
           summary: `State changed from ${String(meta['from_state'] ?? '?')} to ${String(meta['to_state'] ?? '?')}`,
           metadata: meta,
         });
+      } else if (audit.action === 'incident.recovery_observed') {
+        timeline.push({
+          timestamp: new Date(audit.created_at).toISOString(),
+          event_type: audit.action,
+          summary: recoverySummary(audit.metadata),
+          metadata: audit.metadata ?? {},
+        });
       }
     }
 
@@ -337,6 +349,8 @@ export class ReportsService {
     } else {
       recoveryNotes.push(`Incident is currently in ${inc.state} state.`);
     }
+    const recovery = auditRes.rows.filter((a) => a.action === 'incident.recovery_observed').pop();
+    recoveryNotes.push(recovery ? `${recoverySummary(recovery.metadata)}.` : 'The detector has not observed a recovery.');
     if (recentEvents.length > 0) {
       recoveryNotes.push(
         `Observed ${recentEvents.length} telemetry events since incident opened (${errorCount} ERROR/FATAL).`,

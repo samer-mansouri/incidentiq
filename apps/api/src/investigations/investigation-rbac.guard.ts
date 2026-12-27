@@ -7,6 +7,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { ApiException } from '../common/api-exception';
 import { DatabaseService } from '../database/database.service';
+import { assertWritable } from '../auth/read-only-project';
 import type { AuthenticatedRequest } from '../auth/jwt-auth.guard';
 import { PlatformRole, ROLES_KEY } from '../auth/roles.decorator';
 
@@ -82,6 +83,8 @@ export class InvestigationRbacGuard implements CanActivate {
         'Insufficient role permissions for this action',
       );
     }
+
+    await assertWritable(this.db, req.method, membership.project_id);
 
     req.projectContext = {
       projectId: membership.project_id,

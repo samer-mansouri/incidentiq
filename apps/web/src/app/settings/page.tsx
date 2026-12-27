@@ -15,7 +15,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
 import { Button } from "@/components/ui/Button";
 import { CopyButton } from "@/components/ui/CopyButton";
-import { TextField } from "@/components/ui/Field";
+import { SelectField, TextField } from "@/components/ui/Field";
 import { Dialog } from "@/components/ui/Overlay";
 import { Facts, Notice, Panel } from "@/components/ui/Panel";
 import { SkeletonRows } from "@/components/ui/Skeleton";
@@ -37,7 +37,7 @@ const PERMISSIONS: Array<{ action: string; roles: string }> = [
   { action: "View telemetry, incidents, knowledge and evaluations", roles: "Every member" },
   { action: "Report incidents, start investigations, ask follow-up questions", roles: "Every member" },
   { action: "Review findings and change incident state", roles: "Admin, incident lead" },
-  { action: "Manage services, ingestion keys and knowledge sources", roles: "Admin" },
+  { action: "Create projects, manage services, keys and knowledge sources", roles: "Admin" },
   { action: "Run the simulator", roles: "Admin" },
 ];
 
@@ -72,12 +72,72 @@ function Account() {
   );
 }
 
+const ENVIRONMENTS = ["development", "staging", "test", "simulation"].map((value) => ({ value, label: humanize(value) }));
+
+function NewProject({ workspaceId, onClose }: { workspaceId: string | undefined; onClose: () => void }) {
+  const { addProject } = useAuth();
+  const [name, setName] = useState("");
+  const [slug, setSlug] = useState("");
+  const [environment, setEnvironment] = useState("development");
+  const [invalid, setInvalid] = useState<{ name?: string; slug?: string }>({});
+  const [error, setError] = useState<ResourceError | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const problems = {
+      name: name.trim() ? undefined : "Enter a name.",
+      slug: /^[a-z0-9][a-z0-9-]{0,62}$/.test(slug.trim()) ? undefined : "Use lowercase letters, numbers and hyphens.",
+    };
+    setInvalid(problems);
+    if (problems.name || problems.slug) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const project = await apiClient.createProject({ name: name.trim(), slug: slug.trim(), environment, workspace_id: workspaceId });
+      onClose();
+      addProject(project);
+      notify("Project created.");
+    } catch (err) {
+      setError(toResourceError(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog title="New project" onClose={onClose}>
+      <form onSubmit={(e) => void submit(e)} noValidate className="space-y-4">
+        {error && <ErrorState title="Project not created" {...error} />}
+        <TextField label="Name" data-autofocus value={name} onChange={setName} error={invalid.name} placeholder="Shop" />
+        <TextField label="Slug" mono value={slug} onChange={setSlug} error={invalid.slug} placeholder="shop" />
+        <SelectField label="Environment" value={environment} onChange={setEnvironment} options={ENVIRONMENTS} />
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" disabled={busy}>
+            Create project
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 function Project() {
   const { user, selectedProject } = useAuth();
+  const [creating, setCreating] = useState(false);
   const role = roleOf(selectedProject, user);
   return (
     <div className="grid items-start gap-4 lg:grid-cols-2">
-      <Panel title="Project">
+      {creating && <NewProject workspaceId={selectedProject?.workspace_id} onClose={() => setCreating(false)} />}
+      <Panel
+        title="Project"
+        actions={
+          isAdmin(role) ? (
+            <Button size="sm" onClick={() => setCreating(true)}>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              New project
+            </Button>
+          ) : undefined
+        }
+      >
         <Facts
           className="grid-cols-1 sm:grid-cols-2"
           items={[

@@ -213,6 +213,64 @@ describe('investigation data plane on PostgreSQL', () => {
     expect(events.body.items).toHaveLength(0);
   });
 
+  it('relates events to incidents only through stored links and only inside the project', async () => {
+    const source = await addSource(a, 'kubernetes');
+    const names = ['linked', 'read', 'unrelated'];
+    await post('events', source.key, { schema_version: 1, events: names.map((key) => infraEvent({ event_key: key, source_type: 'kubernetes', operation: key, service: 'orders' })) }).expect(202);
+    const { rows } = await db.query(`SELECT id, operation FROM platform.infra_events WHERE source_id = $1`, [source.id]);
+    const id = (name: string) => rows.find((r) => r.operation === name)!.id as string;
+    const link = (t: Tenant, ids: string[]) =>
+      db.query(`UPDATE platform.alerts SET evidence = evidence || $2::jsonb WHERE project_id = $1`, [t.project, JSON.stringify({ rule_id: 'infrastructure_failure', infra_event_ids: ids })]);
+    await link(a, [id('linked')]);
+    // A foreign identifier in another tenant's record must not open this event to that tenant.
+    await link(b, [id('linked')]);
+    await db.query(`INSERT INTO platform.findings (project_id, investigation_id, structured_output, validation_status) VALUES ($1, $2, $3::jsonb, 'valid')`, [
+      a.project,
+      a.investigation,
+      JSON.stringify({
+        evidence_registry: [{ local_id: 'E1', source_ref: `infra:${id('linked')}` }, { local_id: 'E2', source_ref: `infra:${id('read')}` }],
+        hypotheses: [{ rank: 1, state: 'leading', cause_category: 'infrastructure_failure', affected_service: 'orders', supporting_evidence: ['E1'], contradicting_evidence: [] }],
+      }),
+    ]);
+    const get = (t: Tenant, path: string) => request(app.getHttpServer()).get(`/api/v1/${path}`).set('Authorization', `Bearer ${t.userToken}`);
+
+    const list = (await get(a, `incidents/${a.incident}/infrastructure-events`).expect(200)).body;
+    expect(list.alerts_without_events).toBe(0);
+    expect(list.items.map((i: { event: { operation: string } }) => i.event.operation).sort()).toEqual(['linked', 'read']);
+    const linked = list.items.find((i: { event: { operation: string } }) => i.event.operation === 'linked').links;
+    expect(linked).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'alert' }),
+      expect.objectContaining({ type: 'investigation', investigation_id: a.investigation, evidence_id: 'E1', use: 'supports', hypothesis: expect.objectContaining({ rank: 1 }) }),
+    ]));
+    const read = (await get(a, `projects/${a.project}/infrastructure/events/${id('read')}`).expect(200)).body;
+    expect(read.incidents).toHaveLength(1);
+    expect(read.incidents[0].links).toEqual([expect.objectContaining({ use: 'collected', hypothesis: null })]);
+    expect((await get(a, `projects/${a.project}/infrastructure/events/${id('unrelated')}`).expect(200)).body.incidents).toEqual([]);
+
+    await get(b, `incidents/${a.incident}/infrastructure-events`).expect(403);
+    await get(b, `projects/${a.project}/infrastructure/events/${id('linked')}`).expect(403);
+    await get(b, `projects/${b.project}/infrastructure/events/${id('linked')}`).expect(404);
+    expect((await get(b, `incidents/${b.incident}/infrastructure-events`).expect(200)).body.items).toEqual([]);
+    await request(app.getHttpServer()).get(`/api/v1/incidents/${a.incident}/infrastructure-events`).expect(401);
+    await db.query(`UPDATE platform.alerts SET evidence = evidence - 'infra_event_ids' WHERE project_id = $1`, [a.project]);
+    expect((await get(a, `incidents/${a.incident}/infrastructure-events`).expect(200)).body.alerts_without_events).toBe(1);
+    await db.query(`DELETE FROM platform.findings WHERE investigation_id = $1`, [a.investigation]);
+  });
+
+  it('refuses every change to a project that holds recorded results', async () => {
+    const auth = { Authorization: `Bearer ${a.userToken}` };
+    await db.query(`UPDATE platform.projects SET settings = '{"read_only": true}' WHERE id = $1`, [a.project]);
+    try {
+      const refused = await request(app.getHttpServer()).post(`/api/v1/incidents/${a.incident}/investigations`).set(auth).send({}).expect(403);
+      expect(refused.body.code ?? refused.body.error?.code).toBe('READ_ONLY_PROJECT');
+      await request(app.getHttpServer()).post(`/api/v1/investigations/${a.investigation}/cancel`).set(auth).expect(403);
+      await request(app.getHttpServer()).post(`/api/v1/incidents/${a.incident}/conversations`).set(auth).send({}).expect(403);
+      await request(app.getHttpServer()).get(`/api/v1/incidents/${a.incident}`).set(auth).expect(200);
+    } finally {
+      await db.query(`UPDATE platform.projects SET settings = '{}' WHERE id = $1`, [a.project]);
+    }
+  });
+
   it('answers every tool with a valid, bounded result', async () => {
     const samples: Record<string, Record<string, unknown>> = {
       get_log_event: { event_id: 'evt-0' }, get_trace: { trace_id: failing }, query_metric_range: { metric: 'db_up' }, query_infrastructure_metrics: { metric: 'container_cpu_cores' },

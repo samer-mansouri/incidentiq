@@ -20,6 +20,8 @@ const STATUSES: Record<string, [label: string, tone: Tone, mark: Mark]> = {
   unknown: ["Unknown", "neutral", "ring"],
   breached: ["Breaching", "critical", "solid"],
   no_data: ["No data", "neutral", "ring"],
+  silence: ["No telemetry", "warning", "ring"],
+  insufficient_sample: ["Too few requests", "neutral", "ring"],
 
   QUEUED: ["Queued", "neutral", "pulse"],
   RUNNING: ["Running", "info", "pulse"],
@@ -41,6 +43,31 @@ const STATUSES: Record<string, [label: string, tone: Tone, mark: Mark]> = {
   failed: ["Failed", "critical", "solid"],
   deactivated: ["Deactivated", "neutral", "ring"],
   superseded: ["Superseded", "neutral", "ring"],
+
+  reporting: ["Reporting", "ok", "solid"],
+  silent: ["Silent", "warning", "solid"],
+  never_seen: ["Never seen", "neutral", "ring"],
+  revoked: ["Revoked", "critical", "ring"],
+
+  none: ["On target", "ok", "solid"],
+  slow_burn: ["Slow burn", "warning", "solid"],
+  fast_burn: ["Fast burn", "critical", "pulse"],
+
+  validated: ["Validated", "ok", "solid"],
+  unverified: ["Unverified", "warning", "ring"],
+  rejected: ["Rejected", "critical", "ring"],
+
+  delivered: ["Delivered", "ok", "solid"],
+  leading: ["Leading", "info", "solid"],
+  alternative: ["Alternative", "neutral", "ring"],
+
+  ok: ["OK", "ok", "solid"],
+  empty: ["Empty", "neutral", "ring"],
+  error: ["Error", "critical", "solid"],
+  skipped: ["Skipped", "neutral", "ring"],
+  succeeded: ["Succeeded", "ok", "solid"],
+  running: ["Running", "info", "pulse"],
+  completed: ["Completed", "ok", "solid"],
 };
 
 const TONES: Record<Tone, string> = {

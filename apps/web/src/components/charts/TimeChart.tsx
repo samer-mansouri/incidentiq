@@ -12,6 +12,8 @@ export interface TimeSeries {
 
 export interface TimeChartProps {
   title: string;
+  /** For cards that already print the title; it stays available to screen readers. */
+  hideTitle?: boolean;
   times: string[];
   series: TimeSeries[];
   format: (value: number | null) => string;
@@ -21,7 +23,7 @@ export interface TimeChartProps {
   emptyLabel?: string;
 }
 
-const MARGIN = { top: 8, right: 8, bottom: 20, left: 44 };
+const EDGE = { top: 8, right: 8, bottom: 20, left: 44 };
 
 function useWidth(): [React.RefObject<HTMLDivElement | null>, number] {
   const ref = useRef<HTMLDivElement>(null);
@@ -43,20 +45,23 @@ function axisLabel(iso: string, spanMs: number): string {
   return spanMs > 2 * 86_400_000 ? `${two(d.getMonth() + 1)}-${two(d.getDate())}` : `${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
-export function TimeChart({ title, times, series, format, kind = "line", height = 168, emptyLabel = "No data in this range" }: TimeChartProps) {
+export function TimeChart({ title, hideTitle = false, times, series, format, kind = "line", height = 168, emptyLabel = "No data in this range" }: TimeChartProps) {
   const [ref, width] = useWidth();
   const [active, setActive] = useState<number | null>(null);
   const captionId = useId();
 
-  const plotW = width - MARGIN.left - MARGIN.right;
-  const plotH = height - MARGIN.top - MARGIN.bottom;
   const count = times.length;
-  const slot = plotW / Math.max(1, count);
-  const x = (index: number) => MARGIN.left + slot * (index + 0.5);
-
   const totals = times.map((_, i) => series.reduce((sum, s) => sum + (s.values[i] ?? 0), 0));
   const peak = kind === "columns" ? Math.max(0, ...totals) : Math.max(0, ...series.flatMap((s) => s.values.map((v) => v ?? 0)));
   const max = niceMax(peak);
+  // Room for the longest axis label at 10px, so units such as "0.400 cores" are not cut off.
+  const longest = Math.max(...[0, 0.5, 1].map((fraction) => format(max * fraction).length));
+  const MARGIN = { ...EDGE, left: Math.max(EDGE.left, longest * 6 + 10) };
+  const plotW = width - MARGIN.left - MARGIN.right;
+  const plotH = height - MARGIN.top - MARGIN.bottom;
+  const slot = plotW / Math.max(1, count);
+  const x = (index: number) => MARGIN.left + slot * (index + 0.5);
+
   const y = (value: number) => MARGIN.top + plotH - (value / max) * plotH;
   const hasData = series.some((s) => s.values.some((v) => v !== null && (kind === "line" || v > 0)));
 
@@ -70,7 +75,7 @@ export function TimeChart({ title, times, series, format, kind = "line", height 
   return (
     <figure ref={ref} className="min-w-0">
       <figcaption id={captionId} className="mb-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3">
-        <span className="font-medium text-ink-2">{title}</span>
+        <span className={hideTitle ? "sr-only" : "font-medium text-ink-2"}>{title}</span>
         {series.length > 1 &&
           series.map((s) => (
             <span key={s.key} className="inline-flex items-center gap-1.5">

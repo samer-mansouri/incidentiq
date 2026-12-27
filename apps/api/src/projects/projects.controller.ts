@@ -26,6 +26,15 @@ export class ProjectsController {
     return { items };
   }
 
+  /** The role check is in the service: there is no project yet to take a role from. */
+  @Post()
+  async createProject(
+    @Req() req: AuthenticatedRequest,
+    @Body() body: { name?: unknown; slug?: unknown; environment?: unknown; workspace_id?: unknown },
+  ) {
+    return this.projectsService.createProject(req.user!.id, body ?? {});
+  }
+
   @Get(':id/services')
   @UseGuards(ProjectRbacGuard)
   @ProjectScope('project')

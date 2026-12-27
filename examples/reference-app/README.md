@@ -4,7 +4,7 @@ Standalone zero-dependency Node 22 sample showing how to onboard an external app
 
 ## Integration Steps
 
-1. **Create a project** in the platform API (or operations console) and note its project ID.
+1. **Create a project** under **Settings → Project → New project**, or with `POST /api/v1/projects` (`name`, `slug`, `environment`), as a workspace admin. Note its project ID.
 2. **Register the services** under that project: `storefront` and `ledger`.
 3. **Create an ingestion key** for the project.
 4. **Configure the telemetry adapter** with multi-project namespace routing:

@@ -303,7 +303,8 @@ export type EvidenceKind =
   | "error_group"
   | "knowledge_chunk"
   | "deployment"
-  | "detector_window";
+  | "detector_window"
+  | (string & {});
 
 export interface EvidenceRegistryEntry {
   local_id: string;
@@ -319,6 +320,14 @@ export interface InvestigationObservation {
   evidence_ids: string[];
 }
 
+export type HypothesisState = "leading" | "alternative" | "rejected";
+
+export interface HypothesisSupportCheck {
+  check: string;
+  result: "supported" | "contradicted" | "not_tested";
+  evidence_ids?: string[];
+}
+
 export interface InvestigationHypothesis {
   rank: number;
   cause_category: string;
@@ -329,11 +338,79 @@ export interface InvestigationHypothesis {
   confidence: ConfidenceLevel;
   limitations: string;
   verification_steps: string[];
+  state?: HypothesisState;
+  missing_evidence?: string[];
+  uncertainties?: string[];
+  support_checks?: HypothesisSupportCheck[];
 }
 
 export interface InvestigationRecommendedAction {
   action: string;
   requires_review: true;
+  kind?: string;
+  rationale?: string;
+  risk?: string;
+  prerequisites?: string;
+  rollback?: string;
+  expected_effect?: string;
+  evidence_ids?: string[];
+}
+
+export type CausalNodeKind =
+  | "service"
+  | "database"
+  | "cache"
+  | "queue"
+  | "external"
+  | "infrastructure";
+
+export type CausalNodeRole =
+  | "origin"
+  | "upstream_symptom"
+  | "downstream_failure"
+  | "secondary"
+  | "unrelated";
+
+export interface CausalGraphNode {
+  id: string;
+  kind: CausalNodeKind;
+  role: CausalNodeRole;
+  score?: number;
+  reasons?: string[];
+}
+
+export interface CausalGraphEdge {
+  from: string;
+  to: string;
+  basis: "trace" | "declared";
+  calls?: number;
+  errors?: number;
+  p95_ms?: number | null;
+}
+
+export interface CausalGraph {
+  nodes: CausalGraphNode[];
+  edges: CausalGraphEdge[];
+}
+
+export type InvestigationStrategy =
+  | "rules"
+  | "causal"
+  | "llm_basic"
+  | "llm_rag"
+  | "llm_causal"
+  | "agent"
+  | "agent_memory";
+
+export interface InvestigationExecution {
+  strategy: InvestigationStrategy;
+  stages: Array<Record<string, unknown>>;
+  tool_calls: number;
+  generations: number;
+  embedding_tokens?: number;
+  retrieval_rounds?: number;
+  estimated_cost_usd?: number | null;
+  stop_reason: string;
 }
 
 export interface InvestigationModelInfo {
@@ -354,6 +431,64 @@ export interface InvestigationResponsePayload {
   limitations: string[];
   model: InvestigationModelInfo;
   evidence_registry?: EvidenceRegistryEntry[];
+  causal_graph?: CausalGraph;
+  execution?: InvestigationExecution;
+}
+
+export type InvestigationStepKind = "stage" | "tool" | "model" | "retrieval" | "decision";
+export type InvestigationStepStatus = "ok" | "empty" | "error" | "rejected" | "skipped";
+
+export interface InvestigationStep {
+  seq: number;
+  kind: InvestigationStepKind;
+  stage: string;
+  name: string;
+  status: InvestigationStepStatus;
+  input: Record<string, unknown>;
+  summary: string;
+  evidence_ids: string[];
+  duration_ms: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cost_usd: number | null;
+  created_at: string;
+}
+
+// Incident Conversations
+export interface IncidentConversation {
+  id: string;
+  incident_id: string;
+  created_at: string;
+}
+
+export interface ConversationEvidence {
+  evidence_id: string;
+  kind: string;
+  source_ref: string;
+  excerpt: string;
+  time?: string | null;
+  service?: string | null;
+}
+
+export interface ConversationToolCall {
+  tool: string;
+  status: string;
+  summary: string;
+}
+
+export interface ConversationMessage {
+  id: string;
+  seq: number;
+  role: "user" | "assistant";
+  content: string;
+  evidence: ConversationEvidence[];
+  tool_calls: ConversationToolCall[];
+  created_at: string;
+}
+
+export interface ConversationSendResponse {
+  user: ConversationMessage;
+  assistant: ConversationMessage;
 }
 
 export interface InvestigationRun {
@@ -370,6 +505,7 @@ export interface InvestigationRun {
   prompt_version?: string | null;
   provider_mode?: "fixture" | "openai";
   latency_ms?: number | null;
+  strategy?: string | null;
   token_usage?: InvestigationTokenUsage | null;
   input_window?: { start: string; end: string } | null;
   pinned_revisions?: string[];
@@ -583,4 +719,480 @@ export interface AuditEvent {
   resource_type?: string | null;
   resource_id?: string | null;
   created_at: string;
+}
+
+// Infrastructure & Event Sources
+export type TimeRange = "15m" | "1h" | "6h" | "24h" | "7d";
+
+export type EventSourceType =
+  | "docker"
+  | "kubernetes"
+  | "terraform"
+  | "ansible"
+  | "helm"
+  | "argocd"
+  | "nginx"
+  | "postgresql"
+  | "redis"
+  | "linux"
+  | "prometheus"
+  | "deployment"
+  | "configuration";
+
+export type EventSourceState = "reporting" | "degraded" | "silent" | "never_seen" | "revoked";
+
+export interface EventSourceHealth {
+  collector_version?: string | null;
+  queue_depth?: number;
+  delivered?: number;
+  dropped?: number;
+  last_error?: string | null;
+}
+
+export interface EventSource {
+  id: string;
+  name: string;
+  source_type: EventSourceType;
+  source_instance: string;
+  environment: string;
+  cluster: string | null;
+  key_prefix: string;
+  health: EventSourceHealth | null;
+  last_event_at: string | null;
+  last_heartbeat_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+  event_count: number;
+  state: EventSourceState;
+}
+
+export interface CreateEventSourceRequest {
+  name: string;
+  source_type: EventSourceType;
+  source_instance: string;
+  environment: string;
+  cluster?: string;
+}
+
+export interface CreatedEventSourceKey {
+  id: string;
+  key: string;
+  key_prefix: string;
+}
+
+export interface RotatedEventSourceKey extends CreatedEventSourceKey {
+  previous_key_valid_until: string;
+}
+
+export interface InfraEvent {
+  id: string;
+  source_id: string;
+  source_type: string;
+  source_instance: string;
+  environment: string;
+  cluster: string | null;
+  namespace: string | null;
+  service_slug: string | null;
+  resource_kind: string | null;
+  resource_name: string | null;
+  workload: string | null;
+  container: string | null;
+  host: string | null;
+  event_time: string;
+  last_seen_at: string;
+  observed_time: string;
+  severity: string;
+  category: string;
+  operation: string;
+  revision: string | null;
+  previous_revision: string | null;
+  trace_id: string | null;
+  message: string;
+  attributes: Record<string, unknown>;
+  occurrences: number;
+}
+
+/** A stored reason why an event belongs to an incident. */
+export type EventLink =
+  | { type: "alert"; alert_id: string; summary: string; created_at: string }
+  | {
+      type: "investigation";
+      investigation_id: string;
+      attempt: number;
+      created_at: string;
+      evidence_id: string;
+      use: "supports" | "contradicts" | "collected";
+      hypothesis: { rank: number; state: string | null; cause_category: string; affected_service: string | null } | null;
+    };
+
+export interface InfraEventDetail {
+  event: InfraEvent;
+  incidents: Array<{ id: string; title: string; state: IncidentState; severity: string; opened_at: string; links: EventLink[] }>;
+}
+
+export interface IncidentInfraEvents {
+  items: Array<{ event: InfraEvent; links: EventLink[] }>;
+  alerts_without_events: number;
+}
+
+export interface InfraEventFilters {
+  source_type?: string;
+  service?: string;
+  severity?: string;
+  category?: string;
+  q?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface DeploymentConfigChange {
+  key: string;
+  before: string | null;
+  after: string | null;
+}
+
+export interface DeploymentRecord {
+  id: string;
+  service_slug: string;
+  environment: string;
+  kind: string;
+  revision: string;
+  previous_revision: string | null;
+  commit_sha: string | null;
+  image_digest: string | null;
+  status: string;
+  change_summary: string;
+  config_changes: DeploymentConfigChange[];
+  source: string;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface DeploymentFilters {
+  service?: string;
+  from?: string;
+  to?: string;
+}
+
+// Metrics
+export type MetricName =
+  | "container_cpu_cores"
+  | "container_cpu_throttled_ratio"
+  | "container_memory_bytes"
+  | "container_memory_limit_ratio"
+  | "container_restarts"
+  | "db_connections"
+  | "db_max_connections"
+  | "db_deadlocks"
+  | "db_locks"
+  | "db_longest_transaction_seconds"
+  | "db_transactions"
+  | "db_rollbacks"
+  | "db_up"
+  | "cache_memory_bytes"
+  | "cache_memory_limit_bytes"
+  | "cache_evictions"
+  | "cache_rejected_connections"
+  | "cache_up";
+
+export interface MetricSeries {
+  label: string;
+  points: Array<[string, number]>;
+  min: number;
+  max: number;
+  last: number;
+  avg: number;
+}
+
+export interface MetricResult {
+  metric: MetricName;
+  unit: string;
+  available: boolean;
+  reason?: string;
+  series: MetricSeries[];
+}
+
+// Topology
+export type TopologyNodeKind = "service" | "database" | "cache" | "queue" | "external";
+
+export interface TopologyEdge {
+  from: string;
+  to: string;
+  to_kind: TopologyNodeKind;
+  basis: "trace" | "declared";
+  calls: number;
+  errors: number;
+  p95_ms: number | null;
+}
+
+export interface TopologyNode {
+  id: string;
+  kind: TopologyNodeKind;
+  requests: number;
+  errors: number;
+  p95_ms: number | null;
+}
+
+export interface Topology {
+  from: string;
+  to: string;
+  nodes: TopologyNode[];
+  edges: TopologyEdge[];
+}
+
+// Trace Spans
+export interface TraceSpan {
+  trace_id: string;
+  span_id: string;
+  parent_span_id: string | null;
+  service_slug: string;
+  environment: string;
+  service_version: string | null;
+  operation: string;
+  kind: string;
+  start_time: string;
+  duration_ms: number;
+  status: string;
+  http_status: number | null;
+  peer_service: string | null;
+  peer_kind: string | null;
+  attributes: Record<string, unknown>;
+}
+
+export interface TraceSpansResponse {
+  trace_id: string;
+  spans: TraceSpan[];
+}
+
+export interface TraceSummary {
+  trace_id: string;
+  started_at: string;
+  duration_ms: number;
+  spans: number;
+  error_spans: number;
+  services: string[];
+  operation: string;
+}
+
+export interface TraceSearchParams {
+  from?: string;
+  to?: string;
+  service?: string;
+  outcome?: "all" | "error";
+  min_duration_ms?: number;
+  limit?: number;
+}
+
+// SLOs & Reliability
+export type SloIndicator = "availability" | "latency";
+export type SloAlertLevel = "none" | "slow_burn" | "fast_burn" | "no_data";
+export type ReliabilityRange = "24h" | "7d" | "30d";
+
+export interface BurnRates {
+  "1h": number | null;
+  "6h": number | null;
+  "24h": number | null;
+}
+
+export interface SloRecord {
+  id: string;
+  project_id: string;
+  service_slug: string;
+  name: string;
+  indicator: SloIndicator;
+  objective: number;
+  latency_threshold_ms: number | null;
+  window_hours: number;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface SloReportItem {
+  slo: SloRecord;
+  good: number;
+  total: number;
+  sli: number | null;
+  objective: number;
+  error_budget_remaining: number | null;
+  burn_rate: BurnRates;
+  alert: SloAlertLevel;
+}
+
+export interface CreateSloRequest {
+  service_slug: string;
+  name: string;
+  indicator: SloIndicator;
+  objective: number;
+  latency_threshold_ms?: number;
+  window_hours?: number;
+}
+
+export interface ReliabilitySummary {
+  range: ReliabilityRange;
+  from: string;
+  to: string;
+  incidents_opened: number;
+  incidents_resolved: number;
+  mttr_seconds: { value: number | null; sample_count: number };
+  time_to_detect_seconds: { value: number | null; sample_count: number };
+  incidents_per_service: Array<{ service_slug: string; count: number }>;
+  recurring_fingerprints: Array<{ fingerprint: string; count: number; last_seen_at: string }>;
+  availability_per_service: Array<{
+    service_slug: string;
+    good: number;
+    total: number;
+    availability: number | null;
+  }>;
+}
+
+// Incident Memory
+export type MemoryTrust = "validated" | "unverified" | "rejected" | "superseded";
+
+export interface IncidentMemoryRecord {
+  id: string;
+  project_id: string;
+  incident_id: string;
+  investigation_id: string | null;
+  revision: number;
+  trust: MemoryTrust;
+  cause_category: string;
+  origin_service: string;
+  affected_services: string[];
+  signals: string[];
+  summary: string;
+  resolution: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  expires_at: string | null;
+  occurred_at: string;
+  created_at: string;
+}
+
+export interface RecordMemoryRequest {
+  resolution?: string;
+  cause_category?: string;
+  origin_service?: string;
+}
+
+// Notifications
+export interface NotificationChannelRecord {
+  id: string;
+  project_id: string;
+  name: string;
+  url: string;
+  min_severity: IncidentSeverity;
+  enabled: boolean;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface CreateNotificationChannelRequest {
+  name: string;
+  url: string;
+  min_severity: IncidentSeverity;
+  enabled?: boolean;
+}
+
+export interface UpdateNotificationChannelRequest {
+  name?: string;
+  url?: string;
+  min_severity?: IncidentSeverity;
+  enabled?: boolean;
+}
+
+export interface NotificationDeliveryRecord {
+  id: string;
+  project_id: string;
+  channel_id: string;
+  channel_name: string;
+  channel_url: string;
+  incident_id: string;
+  event: string;
+  state: "pending" | "delivered" | "failed";
+  attempts: number;
+  next_attempt_at: string;
+  response_code: number | null;
+  created_at: string;
+  delivered_at: string | null;
+}
+
+// Postmortems
+export interface PostmortemTimelineEntry {
+  at: string;
+  label: string;
+  source: string;
+}
+
+export interface PostmortemFollowUp {
+  action: string;
+  owner: string | null;
+}
+
+export interface PostmortemEvidenceItem {
+  id: string;
+  kind: string;
+  source_ref: string;
+  excerpt: string;
+}
+
+export interface PostmortemBody {
+  summary: string | null;
+  impact: {
+    affected_services: string[];
+    failed_requests: number | null;
+    total_requests: number | null;
+    duration_seconds: number | null;
+  };
+  timeline: PostmortemTimelineEntry[];
+  detection: string | null;
+  root_cause: {
+    text: string | null;
+    basis: "reviewed" | "unreviewed" | "undetermined";
+    evidence_ids: string[];
+  };
+  contributing_factors: string[];
+  mitigation: string | null;
+  recovery: string | null;
+  lessons: string[];
+  follow_ups: PostmortemFollowUp[];
+  evidence: PostmortemEvidenceItem[];
+}
+
+export interface PostmortemRecord {
+  id: string;
+  project_id: string;
+  incident_id: string;
+  version: number;
+  body: PostmortemBody;
+  origin: "generated" | "edited";
+  created_by: string;
+  created_at: string;
+}
+
+// Evaluation Comparisons
+export interface EvaluationComparisonStrategy {
+  strategy: string;
+  cases: number;
+  top1_accuracy: number | null;
+  recall_at_5: number | null;
+  service_accuracy: number | null;
+  abstention_correct: number | null;
+  abstention_incorrect: number | null;
+  citation_validity: number | null;
+  median_latency_ms: number | null;
+  total_cost_usd: number | null;
+  tokens: number | null;
+}
+
+export interface EvaluationComparison {
+  id: string;
+  name: string;
+  created_at: string;
+  dataset: string;
+  split: string;
+  case_count: number;
+  strategies: EvaluationComparisonStrategy[];
+  notes?: string | null;
 }

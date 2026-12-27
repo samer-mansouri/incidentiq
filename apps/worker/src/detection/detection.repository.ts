@@ -375,10 +375,11 @@ export class DetectionRepository implements OnModuleDestroy {
     projectId: string,
     startIso: string,
     endIso: string,
-  ): Promise<Array<{ environment: string; target: string; source_type: string; operation: string; message: string; events: number }>> {
-    const res = await this.db.query<{ environment: string; target: string; source_type: string; operation: string; message: string; events: number }>(
+  ): Promise<Array<{ environment: string; target: string; source_type: string; operation: string; message: string; events: number; event_ids: string[] }>> {
+    const res = await this.db.query<{ environment: string; target: string; source_type: string; operation: string; message: string; events: number; event_ids: string[] }>(
       `SELECT environment, COALESCE(service_slug, workload, resource_name, host, source_instance) AS target, source_type,
-              (array_agg(operation ORDER BY event_time))[1] AS operation, (array_agg(message ORDER BY event_time))[1] AS message, count(*)::int AS events
+              (array_agg(operation ORDER BY event_time))[1] AS operation, (array_agg(message ORDER BY event_time))[1] AS message, count(*)::int AS events,
+              (array_agg(id::text ORDER BY event_time))[1:50] AS event_ids
        FROM platform.infra_events
        WHERE project_id = $1 AND severity IN ('error', 'critical')
          AND category IN ('lifecycle', 'health', 'resource', 'scheduling', 'deployment', 'provisioning', 'automation')
@@ -580,12 +581,14 @@ export class DetectionRepository implements OnModuleDestroy {
     investigationId: string,
     incidentId: string,
   ): Promise<void> {
+    const limits = investigationLimits();
     await this.db.withTransaction(async (client) => {
       await client.query(
         `UPDATE platform.investigations
-         SET state = 'RUNNING', started_at = COALESCE(started_at, now())
+         SET state = 'RUNNING', started_at = COALESCE(started_at, now()), strategy = $2,
+             config_hash = encode(sha256(convert_to(jsonb_build_object('provider_mode', provider_mode)::text || $3, 'UTF8')), 'hex')
          WHERE id = $1 AND state = 'QUEUED'`,
-        [investigationId],
+        [investigationId, limits.strategy, JSON.stringify(limits)],
       );
       await client.query(
         `UPDATE platform.incidents
@@ -631,6 +634,7 @@ export class DetectionRepository implements OnModuleDestroy {
              provider_mode = $5,
              langfuse_trace_id = $6,
              latency_ms = $7,
+             strategy = COALESCE($8, strategy),
              finished_at = now()
          WHERE id = $1 AND state IN ('QUEUED', 'RUNNING')`,
         [
@@ -641,6 +645,8 @@ export class DetectionRepository implements OnModuleDestroy {
           params.response.model.provider_mode ?? 'fixture',
           params.response.model.langfuse_trace_id ?? null,
           params.latencyMs,
+          // What the engine says it ran outranks what it was asked to run.
+          params.response.execution?.strategy ?? null,
         ],
       );
       if (updateRes.rowCount === 0) {

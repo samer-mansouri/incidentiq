@@ -263,6 +263,7 @@ export class InMemoryDatabaseService {
     }
 
     // RBAC membership lookups
+    if (sql.includes("settings->>'read_only'")) return { rows: [], rowCount: 0 } as never;
     if (sql.startsWith('SELECT p.id AS project_id, p.workspace_id, m.role FROM platform.projects p JOIN platform.memberships m')) {
       const projectId = String(params[0]);
       const userId = String(params[1]);

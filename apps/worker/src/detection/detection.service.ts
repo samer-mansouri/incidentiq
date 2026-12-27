@@ -312,6 +312,7 @@ export class DetectionService {
           target: f.target,
           affectedServices: [f.target],
           signature: `${INFRASTRUCTURE_RULE_ID}:${f.source_type}`,
+          infraEventIds: f.event_ids,
           title: `${f.operation.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())} on ${f.target} (${f.environment}), reported by ${f.source_type}`,
         },
         outcome,
@@ -343,6 +344,8 @@ export class DetectionService {
       affectedServices: string[];
       signature: string;
       title: string;
+      /** Infrastructure events that made the rule fire; stored with the alert so that they stay traceable. */
+      infraEventIds?: string[];
     },
     outcome: DetectionEvaluationOutcome,
   ): Promise<void> {
@@ -384,6 +387,7 @@ export class DetectionService {
           window_start: params.window.window_start,
           window_end: params.window.window_end,
           metrics: params.window.metrics,
+          ...(params.infraEventIds ? { infra_event_ids: params.infraEventIds } : {}),
         },
         created_at: params.window.window_end,
       };
