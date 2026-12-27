@@ -1,28 +1,123 @@
 # IncidentIQ
 
-IncidentIQ investigates production incidents. It collects telemetry and infrastructure events, detects failures with deterministic rules, and lets a bounded agent look for the cause with read-only tools. Every conclusion cites the evidence it rests on, and a person reviews it.
+**Finds the likely cause of a production incident, and shows the evidence for it.**
 
-It is built for local use with Docker Compose and includes a shop simulator with real, reversible faults, so that each claim about its accuracy can be measured.
+[![CI](https://github.com/samer-mansouri/incidentiq/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/samer-mansouri/incidentiq/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/samer-mansouri/incidentiq)](https://github.com/samer-mansouri/incidentiq/releases/latest)
 
-## The Problem
+IncidentIQ collects logs, traces and infrastructure events, detects failures with fixed rules, and works out where they started. A tool-using agent with strict limits checks competing explanations and cites its evidence. A person makes the final decision.
 
-When a service fails, its callers fail too. The loudest alert is often a symptom, and the most recent deployment is often blamed only because it is recent. An engineer has to join logs, traces, metrics, deployments, container events and runbooks before the origin is clear. A language model given a pile of logs repeats the same mistakes with more confidence.
+It runs on one computer with Docker Compose. A simulated shop with real, reversible faults is included, so its accuracy can be measured.
 
-IncidentIQ separates the two jobs. Code measures who called whom, what failed first and what changed. The model plans further checks and explains the result, and code verifies what it says.
+![An investigation of a database lock that spread from inventory to checkout, with its causal path](docs/images/investigation.png)
 
-## Capabilities
+[Screenshots](#a-look-at-the-console) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Results](#evaluation) · [Demonstrations](#demonstrations) · [Documentation](#documentation)
 
-- **Telemetry:** OTLP/HTTP logs and traces, with redaction, revocable keys and limits per batch. A service map is built from the calls that were actually recorded.
-- **Infrastructure events:** adapters for Docker, Kubernetes, Helm, Argo CD, Terraform, Ansible, Nginx, Linux, PostgreSQL, Redis and Prometheus alerts, each with its own key and an allowlist of fields.
-- **Detection:** error rate, failing dependencies, latency compared with what is normal for the service, infrastructure failures and services that went silent. No language model is involved.
-- **Investigation:** a LangGraph workflow with 31 read-only tools and limits on calls, tokens, time and cost. It weighs competing hypotheses, looks for contradictions and abstains when the evidence is missing.
-- **Causal analysis:** follows failing and slow calls to their origin and links deployments or configuration changes only when they fit the failure that was measured.
-- **Knowledge retrieval:** vector and full-text search over source code and runbooks, with grading and a second attempt when the first results are weak.
-- **Human review:** accept, change or reject a finding, ask follow-up questions, write a postmortem, and keep validated findings as memory for later incidents. Nothing is changed in production automatically.
-- **Reliability:** objectives, error budgets, burn rates and webhook notifications to allowed hosts.
-- **Fault simulation and evaluation:** a five-service shop with bounded faults, an infrastructure lab, and a comparison of seven investigation strategies on the same incidents.
+## Why
 
-## Architecture
+When a service fails, its callers fail too. The loudest alert is often only a symptom, and the latest deployment gets blamed because it is recent. A language model given a pile of logs can make the same mistakes and sound more certain.
+
+IncidentIQ splits the work. **Code measures** who called whom, what failed first and what changed. **The model** plans further checks and explains the result. **Code then verifies** that each claim points to evidence that was really collected.
+
+## Results in short
+
+Measured on 84 cases that were frozen before the run: 68 failures and 16 healthy cases.
+
+| | Result |
+|---|---:|
+| Failures detected | 63 of 68 |
+| False alerts in healthy cases | 0 of 16 |
+| Right cause and service named first | 59 of 68 |
+| The same, by a model without the causal analysis | 34 of 68 |
+
+The causal analysis reaches 59 of 68 without any model. The model did not find more causes; it adds explanations and answers to questions. [Evaluation](#evaluation) compares all seven strategies.
+
+## A look at the console
+
+All screens show recorded runs of the simulated shop and the infrastructure lab.
+
+### Competing explanations, each one checked
+
+The agent gives more than one possible cause, with what supports it, what is missing and how to verify it. Code runs the support checks at the bottom.
+
+![Leading hypothesis with its evidence, uncertainties and support checks](docs/images/hypotheses.png)
+
+### Every claim leads to its source
+
+Selecting an evidence number opens the stored log line, measurement or event, and lists the statements that rely on it.
+
+![Evidence drawer with a lock timeout log and the hypothesis it supports](docs/images/evidence.png)
+
+### Infrastructure events tied to incidents
+
+Here an Ansible run stopped halfway and left the payment service down. Each event says how it relates to the incident: it raised the alert, or the investigation cited it.
+
+![Infrastructure events of an incident with links to the evidence](docs/images/linked-events.png)
+
+### The path of a failing request
+
+A payment outage reaches the customer as a failed checkout. The trace shows the first service that failed, not the one that complained.
+
+![Failure path and trace of a checkout that failed in the payment service](docs/images/failure-path.png)
+
+### More screens
+
+| Overview | Service map |
+|---|---|
+| [![Overview with traffic, error rate and service health](docs/images/overview.png)](docs/images/overview.png) | [![Service map with failing calls in red](docs/images/topology.png)](docs/images/topology.png) |
+| Service health and recent incidents | Built from recorded calls, with failing ones in red |
+
+## Quick start
+
+You need Docker with Compose v2, Node.js `22.22.2`, Python `3.11.9` and `pnpm` `9.15.4`. No OpenAI key is required: the default `fixture` mode is deterministic and makes no paid calls.
+
+```bash
+git clone https://github.com/samer-mansouri/incidentiq.git
+cd incidentiq
+cp .env.example .env
+nvm use
+make bootstrap
+make verify-setup
+docker compose -p incidentiq -f compose.yaml --profile telemetry up -d --wait
+make migrate
+make demo-recorded
+```
+
+The last command creates the sample accounts and loads 15 real incidents, so there is something to explore at once. Open `http://localhost:3000`, sign in with an account from [`tests/e2e/seed.py`](tests/e2e/seed.py), and choose **Recorded demonstrations** at the top.
+
+`make ps` and `make logs` show the containers. `make down` stops them and keeps the data.
+
+<details>
+<summary><b>Settings and optional services</b></summary>
+
+Key environment variables in [`.env.example`](.env.example):
+- `APP_ENV=simulation`: Enables the simulation fault controller (`sim-controller`).
+- `AI_PROVIDER=fixture`: Default offline deterministic mode (zero paid API calls). Set `AI_PROVIDER=openai` and `OPENAI_API_KEY` only for controlled real-model runs.
+- `AI_MAX_RUN_BUDGET_USD=0.05` / `AI_TOTAL_DEMO_BUDGET_USD=2.00`: Hard USD spend caps.
+- `INVESTIGATION_DAILY_BUDGET_USD=0.25`: Daily limit for investigations that start automatically.
+- `NOTIFICATION_ALLOWED_HOSTS`: Hosts that may receive webhook notifications.
+- `DATABASE_URL_PLATFORM`, `DATABASE_URL_SIMULATION`, `DATABASE_URL_BENCHMARK`: Role-isolated PostgreSQL connection strings.
+
+To add Prometheus, Loki, Tempo, cAdvisor and the exporters (about 1.4 GB more memory at most):
+
+```bash
+./infrastructure/observability/configure.sh <project-id>
+make up-full
+```
+
+</details>
+
+## What it does
+
+- **Telemetry:** receives OpenTelemetry logs and traces, removes secrets, and builds a service map from recorded calls.
+- **Infrastructure events:** reads Docker, Kubernetes, Helm, Argo CD, Terraform, Ansible, Nginx, Linux, PostgreSQL, Redis and Prometheus alerts. Each source has its own key and a list of allowed fields.
+- **Detection:** finds high error rates, failing dependencies, unusual latency and infrastructure failures without a language model. It also records services that go silent.
+- **Investigation:** uses 31 read-only tools, with limits on calls, tokens, time and cost. It abstains when evidence is missing.
+- **Knowledge search:** looks through runbooks and source code by meaning and by keyword, and searches again when the first results are weak.
+- **Human review:** accept, change or reject a finding, ask questions, and write a postmortem. Nothing is changed in production automatically.
+- **Reliability:** service objectives, error budgets, burn rates and signed webhooks to allowed hosts.
+
+## How it works
 
 ```mermaid
 flowchart LR
@@ -41,15 +136,92 @@ flowchart LR
   AI --> M[OpenAI or<br/>deterministic fixture]
 ```
 
-| Read more | |
-|---|---|
-| [Architecture overview](docs/architecture/overview.md) | Services, data stores, isolation |
-| [How an investigation works](docs/architecture/investigation.md) | Detection, tools, causal analysis, retrieval |
-| [Security model](docs/architecture/security.md) | Boundaries, untrusted content, known advisories |
-| [Connect your own application](docs/guides/connect-your-application.md) | From an empty project to objectives |
-| [Infrastructure lab](docs/infrastructure-lab.md) | Kubernetes, Terraform, Ansible, Argo CD and others |
-| [Evaluation method](docs/evaluation.md) and [results](docs/evaluation-results.md) | How accuracy is measured, and the numbers |
-| [Web console guide](docs/architecture/web-ui.md), [runbook](docs/architecture/runbook.md) | Daily use and troubleshooting |
+1. The adapter and the collector clean incoming data and store it under one project.
+2. The worker checks each 30-second window and opens an incident when a rule is broken.
+3. The AI engine follows failing calls to their origin, asks for more evidence through read-only tools, and compares explanations.
+4. Citations are checked against the collected evidence. Unknown ones are removed.
+5. A person reviews the finding. Accepted ones can be saved as memory for later incidents.
+
+The AI engine has no database access and cannot change an incident. Logs, documents and model answers are treated as untrusted. The [security model](docs/architecture/security.md) explains these boundaries.
+
+## Evaluation
+
+Seven strategies investigated the same incidents with the same telemetry. Cases, prompts and code were frozen before the run, and the expected causes are stored where neither the platform nor the AI engine can read them. The model was `gpt-4.1-mini`.
+
+| Strategy | Correct cause named first | Median time |
+|---|---:|---:|
+| Fixed rules | 11 of 68 (16%) | 119 ms |
+| Causal analysis, no model | 59 of 68 (87%) | 231 ms |
+| Model, basic telemetry | 34 of 68 (50%) | 8.9 s |
+| Model with documents | 33 of 68 (49%) | 11.0 s |
+| Model with causal analysis | 59 of 68 (87%) | 9.3 s |
+| Tool-using agent | 59 of 68 (87%) | 19.6 s |
+| Agent with memory | 56 of 68 (82%) | 20.6 s |
+
+The table counts the 68 failures. The console, shown below, counts all 84 cases, so its numbers differ slightly.
+
+![Comparison of the seven strategies in the console](docs/images/evaluations.png)
+
+The model hardly used incident memory, so its value is not measured. [Evaluation results](docs/evaluation-results.md) lists the intervals, the misses and the limits.
+
+To check the pipeline for free, without judging a model:
+
+```bash
+make eval
+pytest evaluations/tests
+```
+
+## Demonstrations
+
+`make demo-recorded` needs no lab. It loads 15 real results into a read-only project, including Kubernetes and Ansible failures and one wrong diagnosis. Choose **All time** under **Infrastructure > Events** to see their events.
+
+`make demo` runs a short payment outage and its recovery.
+
+Six longer demonstrations follow an incident from healthy traffic to the exported report and check each of the 15 steps in between:
+
+```bash
+make demo-dependency   # a payment outage
+make demo-release      # a release that breaks order handling, then an operator rollback in the simulation
+make demo-external     # a storage failure in the separate application in examples/reference-app
+make demo-automation   # an Ansible run that fails halfway and leaves the payment service stopped
+make demo-database     # a PostgreSQL table lock that spreads from inventory to checkout
+make demo-kubernetes   # a release in a local cluster that passes its health check and still fails, then a rollback
+```
+
+`demo-external` creates its own project through the API and needs the telemetry adapter built once with `pnpm --filter @incidentiq/telemetry-adapter build`.
+
+To drive a scenario from the console instead, sign in as an administrator, open **Simulator**, start a run, and send traffic from a terminal:
+
+```bash
+make traffic RPS=10 DURATION=120
+```
+
+With `AI_PROVIDER=openai`, a detected incident starts a paid investigation. Use `fixture` mode for free practice runs.
+
+See the full step-by-step guide in [Demo Walkthrough](docs/demo/walkthrough.md) and [Release Notes](docs/demo/release-notes.md).
+
+## Testing and Verification
+
+```bash
+# Repository hygiene (blocks tracked/staged .env files and private keys)
+make check-hygiene
+
+# Cross-language JSON Schema contract validation (TypeScript and Python)
+make test-contracts
+
+# PostgreSQL migrations, idempotency, and role-isolation checks
+make test-migrations
+
+# TypeScript typecheck and unit/integration suites
+pnpm typecheck
+pnpm test
+
+# Automated fixture-mode end-to-end suite (checkout -> OTLP -> detector -> investigation -> review -> resolution -> reports)
+make test-e2e
+
+# Bounded local performance and resource benchmark
+make test-perf
+```
 
 ## Technology Stack
 
@@ -62,7 +234,8 @@ flowchart LR
 - **AI Provider & Observability:** OpenAI with deterministic `fixture` mode; optional Langfuse (disabled by default)
 - **Tooling:** `pnpm`, Docker Compose, GitHub Actions
 
-## Repository Structure
+<details>
+<summary><b>Repository structure</b></summary>
 
 ```text
 apps/
@@ -100,148 +273,20 @@ docs/
   demo/              # Walkthrough, interview script, release notes
 ```
 
-## Installation and Environment Configuration
+</details>
 
-### Prerequisites
+## Documentation
 
-- Node.js `22.22.2` (pinned in [`.nvmrc`](.nvmrc))
-- Python `3.11.9` (pinned in [`.python-version`](.python-version))
-- `pnpm` `9.15.4` (pinned in [`package.json`](package.json))
-- Docker Engine and Docker Compose v2
-
-### Clean-Clone Setup
-
-```bash
-cp .env.example .env
-nvm use
-make bootstrap
-make verify-setup
-```
-
-Key environment variables in [`.env.example`](.env.example):
-- `APP_ENV=simulation`: Enables the simulation fault controller (`sim-controller`).
-- `AI_PROVIDER=fixture`: Default offline deterministic mode (zero paid API calls). Set `AI_PROVIDER=openai` and `OPENAI_API_KEY` only for controlled real-model runs.
-- `AI_MAX_RUN_BUDGET_USD=0.05` / `AI_TOTAL_DEMO_BUDGET_USD=2.00`: Hard USD spend caps.
-- `INVESTIGATION_DAILY_BUDGET_USD=0.25`: Daily limit for investigations that start automatically.
-- `NOTIFICATION_ALLOWED_HOSTS`: Hosts that may receive webhook notifications.
-- `DATABASE_URL_PLATFORM`, `DATABASE_URL_SIMULATION`, `DATABASE_URL_BENCHMARK`: Role-isolated PostgreSQL connection strings.
-
-## Local Development and Usage
-
-Start the full local stack (including the `telemetry` profile for `otel-collector`) and seed demo data:
-
-```bash
-docker compose -p incidentiq -f compose.yaml --profile telemetry up -d --wait
-make migrate
-make seed
-```
-
-Inspect running containers and logs:
-
-```bash
-make ps
-make logs
-```
-
-Stop containers while preserving persistent volumes:
-
-```bash
-make down
-```
-
-Add Prometheus, Loki, Tempo, cAdvisor and the exporters when you want resource metrics (about 1.4 GB more memory at most):
-
-```bash
-./infrastructure/observability/configure.sh <project-id>
-make up-full
-```
-
-Open `http://127.0.0.1:3000` or `http://localhost:3000` and sign in with a seeded account.
-
-## Demo Instructions
-
-Run a reproducible seeded traffic and `S01` payment outage/recovery demo:
-
-```bash
-make demo
-```
-
-Six longer demonstrations follow an incident from healthy traffic to the exported report and check each of the 15 steps in between:
-
-```bash
-make demo-dependency   # a payment outage
-make demo-release      # a release that breaks order handling, then an operator rollback in the simulation
-make demo-external     # a storage failure in the separate application in examples/reference-app
-make demo-automation   # an Ansible run that fails halfway and leaves the payment service stopped
-make demo-database     # a PostgreSQL table lock that spreads from inventory to checkout
-make demo-kubernetes   # a release in a local cluster that passes its health check and still fails, then a rollback
-```
-
-`demo-external` creates its own project through the API and needs the telemetry adapter built once with `pnpm --filter @incidentiq/telemetry-adapter build`.
-
-To look at real results without running anything, load the recorded demonstrations:
-
-```bash
-make demo-recorded
-```
-
-This adds a read-only project with 15 incidents from earlier runs, including Kubernetes and Ansible failures and one wrong diagnosis. Choose **All time** under **Infrastructure > Events** to see their events.
-
-To drive a scenario from the console instead, sign in as an administrator, open **Simulator**, start a run, and send traffic from a terminal:
-
-```bash
-make traffic RPS=10 DURATION=120
-```
-
-With `AI_PROVIDER=openai`, a detected incident starts a paid investigation. Use `fixture` mode for free practice runs.
-
-See the full step-by-step guide in [Demo Walkthrough](docs/demo/walkthrough.md) and [Release Notes](docs/demo/release-notes.md).
-
-## Testing and Verification
-
-```bash
-# Repository hygiene (blocks tracked/staged .env files and private keys)
-make check-hygiene
-
-# Cross-language JSON Schema contract validation (TypeScript and Python)
-make test-contracts
-
-# PostgreSQL migrations, idempotency, and role-isolation checks
-make test-migrations
-
-# TypeScript typecheck and unit/integration suites
-pnpm typecheck
-pnpm test
-
-# Automated fixture-mode end-to-end suite (checkout -> OTLP -> detector -> investigation -> review -> resolution -> reports)
-make test-e2e
-
-# Bounded local performance and resource benchmark
-make test-perf
-```
-
-## Evaluation
-
-Seven strategies investigate the same incident with the same telemetry: fixed rules, causal analysis without a model, a model with basic telemetry, a model with document retrieval, a model with causal evidence, the tool-using agent, and the agent with validated memory. The independent set has 84 cases that were frozen, together with the prompts and code, before the run. Expected causes live in a separate database schema that the platform and the AI engine cannot read.
-
-| Strategy | Correct cause named first | Median time |
-|---|---:|---:|
-| Fixed rules | 11 of 68 (16%) | 119 ms |
-| Causal analysis, no model | 59 of 68 (87%) | 231 ms |
-| Model, basic telemetry | 34 of 68 (50%) | 8.9 s |
-| Model with documents | 33 of 68 (49%) | 11.0 s |
-| Model with causal analysis | 59 of 68 (87%) | 9.3 s |
-| Tool-using agent | 59 of 68 (87%) | 19.6 s |
-| Agent with memory | 56 of 68 (82%) | 20.6 s |
-
-Detection raised 63 alerts for 68 failures and none for the 16 healthy cases. The causal analysis did the work: the model and the agent matched it and did not beat it, and the model hardly used memory, so its value is not measured. [Evaluation results](docs/evaluation-results.md) lists the intervals, the misses and the limits.
-
-The free fixture run checks the plumbing, not the quality of a model:
-
-```bash
-make eval
-pytest evaluations/tests
-```
+| Topic | |
+|---|---|
+| [Architecture overview](docs/architecture/overview.md) | Services, data stores, isolation |
+| [How an investigation works](docs/architecture/investigation.md) | Detection, tools, causal analysis, retrieval |
+| [Security model](docs/architecture/security.md) | Boundaries, untrusted content, known advisories |
+| [Connect your own application](docs/guides/connect-your-application.md) | From an empty project to objectives |
+| [Infrastructure lab](docs/infrastructure-lab.md) | Kubernetes, Terraform, Ansible, Argo CD and others |
+| [Evaluation method](docs/evaluation.md) and [results](docs/evaluation-results.md) | How accuracy is measured, and the numbers |
+| [Case study](docs/case-study.md) | The problem, the decisions and what was learned |
+| [Web console guide](docs/architecture/web-ui.md) and [runbook](docs/architecture/runbook.md) | Daily use and troubleshooting |
 
 ## Troubleshooting
 
