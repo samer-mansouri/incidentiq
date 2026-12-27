@@ -117,6 +117,11 @@ describe('sim-auth HTTP service', () => {
     assert.equal(fallbackVerify.data.valid, true);
     assert.ok(Date.now() - t0 >= 70);
 
+    // A login still works, and reports that its session could not be cached
+    const during = await httpJson(`${baseUrl}/auth/login`, { method: 'POST', body: { email: DEMO_USERS[0]!.email } });
+    assert.equal(during.status, 200);
+    assert.ok(logLines.some((l) => l.includes('Session cache write failed')));
+
     // Enable fail_requests=true
     await httpJson(`${baseUrl}/internal/fault`, {
       method: 'POST',

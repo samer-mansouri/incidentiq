@@ -312,7 +312,7 @@ export class DetectionService {
           target: f.target,
           affectedServices: [f.target],
           signature: `${INFRASTRUCTURE_RULE_ID}:${f.source_type}`,
-          title: `${f.source_type} reported ${f.operation} for ${f.target} (${f.environment})`,
+          title: `${f.operation.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())} on ${f.target} (${f.environment}), reported by ${f.source_type}`,
         },
         outcome,
       );

@@ -74,6 +74,14 @@ export default function () {
       }
     );
     check(res, { 'auth status 200': (r) => r.status === 200 });
+    // A session is used after it is created, which is what reads the session cache.
+    const token = res.status === 200 ? res.json('token') : null;
+    if (token) {
+      http.get(`${config.gatewayUrl}/auth/verify`, {
+        headers: { Authorization: `Bearer ${token}` },
+        tags: { endpoint: 'auth_verify' }
+      });
+    }
   } else if (op === 'checkout') {
     const qty = 1 + Math.floor(rand() * 2);
     res = http.post(

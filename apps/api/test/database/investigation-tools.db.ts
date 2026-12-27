@@ -3,6 +3,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import * as jwt from 'jsonwebtoken';
 import request from 'supertest';
 import type { DatabaseService } from '../../src/database/database.service';
+import { TopologyService } from '../../src/topology/topology.service';
 import { at, createTenant, hex, SECRET, startApp, stopApp, type Tenant } from './support';
 
 let app: NestExpressApplication;
@@ -118,6 +119,25 @@ describe('investigation data plane on PostgreSQL', () => {
     const other = await call(b, 'get_service_dependencies').expect(200);
     expect(other.body.items[0].data).toMatchObject({ basis: 'declared', calls: 0 });
   });
+
+  it('builds the graph of a busy new project within seconds', async () => {
+    const busy = await createTenant(db, 'tenant-busy');
+    try {
+      await db.query(
+        `INSERT INTO platform.trace_spans (project_id, trace_id, span_id, parent_span_id, service_slug, environment, operation, kind, start_time, duration_ms, status)
+         SELECT $1, md5('t' || n), left(md5(s || 'x' || n), 16), CASE WHEN s = 'a' THEN NULL ELSE left(md5('ax' || n), 16) END,
+                CASE s WHEN 'a' THEN 'orders' ELSE 'billing' END, 'test', 'op', 'server', $2::timestamptz + n * interval '5 ms', 5, 'ok'
+         FROM generate_series(1, 6000) n, (VALUES ('a'), ('b')) v(s)`,
+        [busy.project, at(0)],
+      );
+      const started = Date.now();
+      const graph = await app.get(TopologyService).build(busy.project, at(-60), at(120));
+      expect(graph.edges.find((e) => e.from === 'orders' && e.to === 'billing')).toMatchObject({ calls: 6000, basis: 'trace' });
+      expect(Date.now() - started).toBeLessThan(4000);
+    } finally {
+      await db.query('DELETE FROM platform.trace_spans WHERE project_id = $1', [busy.project]);
+    }
+  }, 60_000);
 
   it('returns a trace as a tree and never one of another project', async () => {
     const res = await call(a, 'get_trace', { trace_id: failing }).expect(200);

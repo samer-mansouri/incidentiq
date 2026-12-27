@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import {
   createServer,
   type IncomingMessage,
@@ -46,6 +47,16 @@ export interface AdapterConfig {
   retryBaseDelayMs?: number;
   forwarder?: BatchForwarder;
   spanForwarder?: SpanBatchForwarder;
+  /** Read for every request, so a rotated key is used without a restart. */
+  ingestionKeyFile?: string;
+}
+
+function readKeyFile(path: string): string {
+  try {
+    return readFileSync(path, 'utf8').trim();
+  } catch {
+    return '';
+  }
 }
 
 export function parseProjectKeys(
@@ -99,6 +110,7 @@ export function loadAdapterConfig(): AdapterConfig {
     apiBaseUrl,
     ingestionKey,
     ...(projectKeys ? { projectKeys } : {}),
+    ...(process.env.INGESTION_KEY_FILE ? { ingestionKeyFile: process.env.INGESTION_KEY_FILE } : {}),
     defaultEnvironment,
     maxBodyBytes: Number(process.env.ADAPTER_MAX_BODY_BYTES ?? 4 * 1024 * 1024),
     maxBatchEvents: Number(process.env.INGESTION_MAX_BATCH_EVENTS ?? 500),
@@ -235,7 +247,8 @@ function resolveNamespaceKey(
     }
     return { ok: true, key: mapped };
   }
-  return { ok: true, key: config.ingestionKey ? config.ingestionKey : headerKey };
+  const fileKey = config.ingestionKeyFile ? readKeyFile(config.ingestionKeyFile) : '';
+  return { ok: true, key: fileKey || config.ingestionKey || headerKey };
 }
 
 export function createAdapterServer(config: AdapterConfig): Server {
@@ -276,6 +289,7 @@ export function createAdapterServer(config: AdapterConfig): Server {
         Object.keys(config.projectKeys).length > 0;
       if (
         !config.ingestionKey &&
+        !(config.ingestionKeyFile && readKeyFile(config.ingestionKeyFile)) &&
         !hasProjectKeys &&
         !config.forwarder &&
         !config.spanForwarder

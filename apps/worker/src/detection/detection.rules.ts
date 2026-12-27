@@ -20,12 +20,12 @@ export const DEPENDENCY_RULE_VERSION = '1.0.0';
 export const DEPENDENCY_FAILURE_THRESHOLD = 5;
 
 export const LATENCY_RULE_ID = 'latency_degradation';
-export const LATENCY_RULE_VERSION = '1.1.0';
+export const LATENCY_RULE_VERSION = '1.2.0';
 export const LATENCY_P95_THRESHOLD_MS = 1000;
 /** A service that normally answers in 20 ms is in trouble long before one second. */
 export const LATENCY_BASELINE_FACTOR = 5;
-export const LATENCY_RELATIVE_FLOOR_MS = 250;
-export const LATENCY_BASELINE_MIN_WINDOWS = 3;
+export const LATENCY_RELATIVE_FLOOR_MS = 200;
+export const LATENCY_BASELINE_FULL_WINDOWS = 3;
 export const LATENCY_CONSECUTIVE_WINDOWS = 2;
 
 export const INFRASTRUCTURE_RULE_ID = 'infrastructure_failure';
@@ -200,12 +200,20 @@ export function evaluateErrorRateWindow(params: {
   events: TelemetryEventRecord[];
   previousWindow: DetectorWindowRecord | null;
 }): DetectorWindowRecord {
-  const requestEvents = params.events.filter(isCompletedRequestEvent);
-  const requestCount = requestEvents.length;
-  const errorCount = requestEvents.filter(is5xxErrorEvent).length;
-  const latencies = requestEvents
-    .map((e) => extractLatencyMs(e.attributes))
-    .filter((v): v is number => v !== null);
+  // One request can log several lines with a status, for example its cause and then its completion.
+  const requests = new Map<string, { failed: boolean; latencyMs: number | null }>();
+  for (const event of params.events.filter(isCompletedRequestEvent)) {
+    const key = event.span_id ?? event.event_id;
+    const known = requests.get(key);
+    const latencyMs = extractLatencyMs(event.attributes);
+    requests.set(key, {
+      failed: is5xxErrorEvent(event) || (known?.failed ?? false),
+      latencyMs: latencyMs === null ? (known?.latencyMs ?? null) : Math.max(latencyMs, known?.latencyMs ?? 0),
+    });
+  }
+  const requestCount = requests.size;
+  const errorCount = [...requests.values()].filter((r) => r.failed).length;
+  const latencies = [...requests.values()].map((r) => r.latencyMs).filter((v): v is number => v !== null);
 
   const errorRatio = requestCount > 0 ? Number((errorCount / requestCount).toFixed(6)) : null;
   const p95LatencyMs = computeP95(latencies);
@@ -278,16 +286,20 @@ export function evaluateDependencyWindow(params: {
   };
 }
 
-/** The fixed limit, or a lower one when enough earlier healthy windows show what is normal for this service. */
+/**
+ * The fixed limit, or a lower one when earlier healthy windows show what is normal for this service. A short history
+ * proves less, so it demands a larger jump instead of being ignored: 15 times after one window, 5 times after three.
+ */
 export function latencyThreshold(healthyWindows: DetectorWindowRecord[]): number {
   const values = healthyWindows
     .filter((w) => w.result === 'healthy' && w.metrics.request_count >= MIN_REQUEST_VOLUME)
     .map((w) => w.metrics.p95_latency_ms)
     .filter((v): v is number => v !== null)
     .sort((a, b) => a - b);
-  if (values.length < LATENCY_BASELINE_MIN_WINDOWS) return LATENCY_P95_THRESHOLD_MS;
+  if (!values.length) return LATENCY_P95_THRESHOLD_MS;
   const median = values[Math.floor(values.length / 2)]!;
-  return Math.min(LATENCY_P95_THRESHOLD_MS, Math.max(LATENCY_RELATIVE_FLOOR_MS, median * LATENCY_BASELINE_FACTOR));
+  const factor = LATENCY_BASELINE_FACTOR * Math.max(1, LATENCY_BASELINE_FULL_WINDOWS / values.length);
+  return Math.min(LATENCY_P95_THRESHOLD_MS, Math.max(LATENCY_RELATIVE_FLOOR_MS, median * factor));
 }
 
 export function evaluateLatencyWindow(params: {

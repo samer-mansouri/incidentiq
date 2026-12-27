@@ -203,6 +203,8 @@ export interface RequestContext {
   logger: Logger;
 }
 
+const SLOW_REQUEST_MS = 250;
+
 export type RequestHandler = (ctx: RequestContext) => Promise<void>;
 
 export function createServiceServer(options: {
@@ -218,7 +220,9 @@ export function createServiceServer(options: {
   return http.createServer(async (req, res) => {
     const traceCtx = extractOrCreateTraceContext(req.headers);
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+    if (url.pathname.startsWith('/internal/')) traceCtx.local = true;
     const startedAt = Date.now();
+    const cpuStart = process.cpuUsage();
     const skipSpans = shouldSkipSpanPath(url.pathname);
     const spanTimer = skipSpans ? null : startSpanTimer();
     const method = req.method ?? 'UNKNOWN';
@@ -270,11 +274,21 @@ export function createServiceServer(options: {
       }
 
       recordServerSpan(res.statusCode);
-      logger.info('Request completed', traceCtx, {
+      const durationMs = Date.now() - startedAt;
+      const slow = durationMs >= SLOW_REQUEST_MS;
+      const cpu = process.cpuUsage(cpuStart);
+      logger.log(slow ? 'WARN' : 'INFO', slow ? 'Slow request completed' : 'Request completed', traceCtx, {
         method,
         path: sanitizedPath,
         status_code: res.statusCode,
-        duration_ms: Date.now() - startedAt
+        duration_ms: durationMs,
+        // Measured for the whole process, so they show whether the time went into computing or waiting.
+        ...(slow
+          ? {
+              process_cpu_ms: Math.round((cpu.user + cpu.system) / 1000),
+              process_rss_mb: Math.round(process.memoryUsage.rss() / 1_048_576)
+            }
+          : {})
       });
     } catch (err) {
       const durationMs = Date.now() - startedAt;

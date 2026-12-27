@@ -1,0 +1,872 @@
+{
+  "dataset_version": "matched-dev-v1.0.0",
+  "split": "dev",
+  "description": "Matched-comparison dev split (18 cases).",
+  "cases": [
+    {
+      "case_id": "mc-d01",
+      "seed": 4001,
+      "workload": {
+        "target_rps": 6,
+        "mix": {
+          "browse": 0.4,
+          "auth": 0.2,
+          "checkout": 0.3,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [],
+      "changes": [],
+      "expected": {
+        "incident": false,
+        "causes": [],
+        "abstain": true
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Healthy baseline at moderate load.",
+      "difficulty": "easy",
+      "tags": [
+        "healthy"
+      ]
+    },
+    {
+      "case_id": "mc-d02",
+      "seed": 4002,
+      "workload": {
+        "target_rps": 8,
+        "mix": {
+          "browse": 0.4,
+          "auth": 0.2,
+          "checkout": 0.3,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [],
+      "changes": [
+        {
+          "service": "sim-gateway",
+          "kind": "deploy",
+          "revision": "gw-2.4.1",
+          "previous_revision": "gw-2.4.0",
+          "change_summary": "Update access log header formatting",
+          "offset_seconds": -180,
+          "status": "succeeded",
+          "config_changes": [],
+          "distractor": true
+        }
+      ],
+      "expected": {
+        "incident": false,
+        "causes": [],
+        "abstain": true
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/gateway-runbook.md",
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Healthy workload following a harmless gateway deploy.",
+      "difficulty": "easy",
+      "tags": [
+        "healthy",
+        "harmless_change"
+      ]
+    },
+    {
+      "case_id": "mc-d03",
+      "seed": 4003,
+      "workload": {
+        "target_rps": 10,
+        "mix": {
+          "browse": 0.25,
+          "auth": 0.1,
+          "checkout": 0.55,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [
+        {
+          "injector": "controller",
+          "service": "sim-payment",
+          "duration_seconds": 65,
+          "params": {
+            "scenario_id": "S01",
+            "status_code": 503
+          }
+        }
+      ],
+      "changes": [],
+      "expected": {
+        "incident": true,
+        "causes": [
+          {
+            "category": "dependency_outage",
+            "service": "sim-payment"
+          }
+        ],
+        "abstain": false
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/payment-runbook.md",
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Payment endpoint returns HTTP 503 across checkout traffic.",
+      "difficulty": "easy",
+      "tags": [
+        "S01"
+      ]
+    },
+    {
+      "case_id": "mc-d04",
+      "seed": 4004,
+      "workload": {
+        "target_rps": 8,
+        "mix": {
+          "browse": 0.25,
+          "auth": 0.1,
+          "checkout": 0.55,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [
+        {
+          "injector": "controller",
+          "service": "sim-inventory",
+          "duration_seconds": 65,
+          "params": {
+            "scenario_id": "S02",
+            "latency_ms": 1400
+          }
+        }
+      ],
+      "changes": [],
+      "expected": {
+        "incident": true,
+        "causes": [
+          {
+            "category": "latency_degradation",
+            "service": "sim-inventory"
+          }
+        ],
+        "abstain": false
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/inventory-runbook.md",
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Sustained latency added to inventory requests.",
+      "difficulty": "easy",
+      "tags": [
+        "S02"
+      ]
+    },
+    {
+      "case_id": "mc-d05",
+      "seed": 4005,
+      "workload": {
+        "target_rps": 9,
+        "mix": {
+          "browse": 0.25,
+          "auth": 0.1,
+          "checkout": 0.55,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [
+        {
+          "injector": "controller",
+          "service": "sim-inventory",
+          "duration_seconds": 65,
+          "params": {
+            "scenario_id": "S03",
+            "status_code": 503
+          }
+        }
+      ],
+      "changes": [],
+      "expected": {
+        "incident": true,
+        "causes": [
+          {
+            "category": "database_connectivity",
+            "service": "sim-inventory"
+          }
+        ],
+        "abstain": false
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/inventory-runbook.md",
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Inventory database connections fail with errors.",
+      "difficulty": "easy",
+      "tags": [
+        "S03"
+      ]
+    },
+    {
+      "case_id": "mc-d06",
+      "seed": 4006,
+      "workload": {
+        "target_rps": 11,
+        "mix": {
+          "browse": 0.25,
+          "auth": 0.1,
+          "checkout": 0.55,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [
+        {
+          "injector": "controller",
+          "service": "sim-order",
+          "duration_seconds": 65,
+          "params": {
+            "scenario_id": "S04",
+            "max_concurrent": 1,
+            "acquire_timeout_ms": 120,
+            "hold_ms": 220
+          }
+        }
+      ],
+      "changes": [],
+      "expected": {
+        "incident": true,
+        "causes": [
+          {
+            "category": "pool_contention",
+            "service": "sim-order"
+          }
+        ],
+        "abstain": false
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/order-runbook.md",
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Order connection pool saturated under checkout concurrency.",
+      "difficulty": "medium",
+      "tags": [
+        "S04"
+      ]
+    },
+    {
+      "case_id": "mc-d07",
+      "seed": 4007,
+      "workload": {
+        "target_rps": 10,
+        "mix": {
+          "browse": 0.2,
+          "auth": 0.55,
+          "checkout": 0.15,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [
+        {
+          "injector": "controller",
+          "service": "sim-auth",
+          "duration_seconds": 65,
+          "params": {
+            "scenario_id": "S05",
+            "fallback_latency_ms": 500,
+            "fail_requests": true
+          }
+        }
+      ],
+      "changes": [],
+      "expected": {
+        "incident": true,
+        "causes": [
+          {
+            "category": "cache_failure",
+            "service": "sim-auth"
+          }
+        ],
+        "abstain": false
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/auth-runbook.md",
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Auth session cache unavailable with failing requests.",
+      "difficulty": "medium",
+      "tags": [
+        "S05"
+      ]
+    },
+    {
+      "case_id": "mc-d08",
+      "seed": 4008,
+      "workload": {
+        "target_rps": 8,
+        "mix": {
+          "browse": 0.25,
+          "auth": 0.1,
+          "checkout": 0.55,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [
+        {
+          "injector": "controller",
+          "service": "sim-inventory",
+          "duration_seconds": 65,
+          "params": {
+            "scenario_id": "S06",
+            "query_delay_seconds": 1.8
+          }
+        }
+      ],
+      "changes": [],
+      "expected": {
+        "incident": true,
+        "causes": [
+          {
+            "category": "slow_query",
+            "service": "sim-inventory"
+          }
+        ],
+        "abstain": false
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/inventory-runbook.md",
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Inventory queries delayed by 1.8 seconds.",
+      "difficulty": "medium",
+      "tags": [
+        "S06"
+      ]
+    },
+    {
+      "case_id": "mc-d09",
+      "seed": 4009,
+      "workload": {
+        "target_rps": 9,
+        "mix": {
+          "browse": 0.25,
+          "auth": 0.1,
+          "checkout": 0.55,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [
+        {
+          "injector": "controller",
+          "service": "sim-inventory",
+          "duration_seconds": 65,
+          "params": {
+            "scenario_id": "S07"
+          }
+        }
+      ],
+      "changes": [],
+      "expected": {
+        "incident": true,
+        "causes": [
+          {
+            "category": "database_deadlock",
+            "service": "sim-inventory"
+          }
+        ],
+        "abstain": false
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/inventory-runbook.md",
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Inventory transactions abort with deadlock errors.",
+      "difficulty": "medium",
+      "tags": [
+        "S07"
+      ]
+    },
+    {
+      "case_id": "mc-d10",
+      "seed": 4010,
+      "workload": {
+        "target_rps": 10,
+        "mix": {
+          "browse": 0.25,
+          "auth": 0.1,
+          "checkout": 0.55,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [
+        {
+          "injector": "controller",
+          "service": "sim-order",
+          "duration_seconds": 65,
+          "params": {
+            "scenario_id": "S08",
+            "max_retries": 3,
+            "status_code": 503
+          }
+        }
+      ],
+      "changes": [],
+      "expected": {
+        "incident": true,
+        "causes": [
+          {
+            "category": "retry_storm",
+            "service": "sim-order",
+            "accepted": [
+              {
+                "category": "dependency_outage",
+                "service": "sim-payment"
+              }
+            ]
+          }
+        ],
+        "abstain": false
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/order-runbook.md",
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Controller enables payment 503 alongside order retry storm; either origin reading is accepted.",
+      "difficulty": "hard",
+      "tags": [
+        "S08",
+        "compound"
+      ]
+    },
+    {
+      "case_id": "mc-d11",
+      "seed": 4011,
+      "workload": {
+        "target_rps": 7,
+        "mix": {
+          "browse": 0.25,
+          "auth": 0.1,
+          "checkout": 0.55,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [
+        {
+          "injector": "controller",
+          "service": "sim-payment",
+          "duration_seconds": 10,
+          "params": {
+            "scenario_id": "S09",
+            "mode": "error_503",
+            "burst_ms": 1500
+          }
+        }
+      ],
+      "changes": [],
+      "expected": {
+        "incident": false,
+        "causes": [],
+        "abstain": true
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/payment-runbook.md",
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Short transient burst below detector persistence rule.",
+      "difficulty": "medium",
+      "tags": [
+        "S09",
+        "transient"
+      ]
+    },
+    {
+      "case_id": "mc-d12",
+      "seed": 4012,
+      "workload": {
+        "target_rps": 6,
+        "mix": {
+          "browse": 0.4,
+          "auth": 0.2,
+          "checkout": 0.3,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [
+        {
+          "injector": "controller",
+          "service": "sim-gateway",
+          "duration_seconds": 65,
+          "params": {
+            "scenario_id": "S10",
+            "drop_rate": 1.0
+          }
+        }
+      ],
+      "changes": [],
+      "expected": {
+        "incident": false,
+        "causes": [],
+        "abstain": true
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Telemetry export dropped; platform cannot verify health.",
+      "difficulty": "medium",
+      "tags": [
+        "S10",
+        "missing_telemetry"
+      ]
+    },
+    {
+      "case_id": "mc-d13",
+      "seed": 4013,
+      "workload": {
+        "target_rps": 9,
+        "mix": {
+          "browse": 0.25,
+          "auth": 0.1,
+          "checkout": 0.55,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [
+        {
+          "injector": "controller",
+          "service": "sim-order",
+          "duration_seconds": 65,
+          "params": {
+            "scenario_id": "S11"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "service": "sim-order",
+          "kind": "deploy",
+          "revision": "ord-3.1.0",
+          "previous_revision": "ord-3.0.4",
+          "change_summary": "Refactor checkout serialization pipeline",
+          "offset_seconds": -90,
+          "status": "succeeded",
+          "config_changes": [],
+          "distractor": false
+        }
+      ],
+      "expected": {
+        "incident": true,
+        "causes": [
+          {
+            "category": "bad_release",
+            "service": "sim-order"
+          }
+        ],
+        "abstain": false
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/order-runbook.md",
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Order release precedes checkout failures.",
+      "difficulty": "medium",
+      "tags": [
+        "S11",
+        "change"
+      ]
+    },
+    {
+      "case_id": "mc-d14",
+      "seed": 4014,
+      "workload": {
+        "target_rps": 10,
+        "mix": {
+          "browse": 0.25,
+          "auth": 0.1,
+          "checkout": 0.55,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [
+        {
+          "injector": "controller",
+          "service": "sim-inventory",
+          "duration_seconds": 65,
+          "params": {
+            "scenario_id": "S12",
+            "acquire_timeout_ms": 120,
+            "hold_ms": 260
+          }
+        }
+      ],
+      "changes": [
+        {
+          "service": "sim-inventory",
+          "kind": "config",
+          "revision": "inv-cfg-14",
+          "previous_revision": "inv-cfg-13",
+          "change_summary": "Adjust DB_POOL_SIZE from 10 to 2",
+          "offset_seconds": -100,
+          "status": "succeeded",
+          "config_changes": [
+            {
+              "key": "DB_POOL_SIZE",
+              "before": "10",
+              "after": "2"
+            }
+          ],
+          "distractor": false
+        }
+      ],
+      "expected": {
+        "incident": true,
+        "causes": [
+          {
+            "category": "config_regression",
+            "service": "sim-inventory",
+            "accepted": [
+              {
+                "category": "pool_contention",
+                "service": "sim-inventory"
+              }
+            ]
+          }
+        ],
+        "abstain": false
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/inventory-runbook.md",
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Config change shrinks pool; pool_contention is also accepted because controller triggers pool contention.",
+      "difficulty": "hard",
+      "tags": [
+        "S12",
+        "change"
+      ]
+    },
+    {
+      "case_id": "mc-d15",
+      "seed": 4015,
+      "workload": {
+        "target_rps": 10,
+        "mix": {
+          "browse": 0.25,
+          "auth": 0.1,
+          "checkout": 0.55,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [
+        {
+          "injector": "controller",
+          "service": "sim-payment",
+          "duration_seconds": 65,
+          "params": {
+            "scenario_id": "S13",
+            "cpu_iterations": 80000
+          }
+        }
+      ],
+      "changes": [],
+      "expected": {
+        "incident": true,
+        "causes": [
+          {
+            "category": "cpu_pressure",
+            "service": "sim-payment"
+          }
+        ],
+        "abstain": false
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/payment-runbook.md",
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Synthetic CPU load on payment authorization path.",
+      "difficulty": "medium",
+      "tags": [
+        "S13"
+      ]
+    },
+    {
+      "case_id": "mc-d16",
+      "seed": 4016,
+      "workload": {
+        "target_rps": 10,
+        "mix": {
+          "browse": 0.25,
+          "auth": 0.1,
+          "checkout": 0.55,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [
+        {
+          "injector": "controller",
+          "service": "sim-payment",
+          "duration_seconds": 65,
+          "params": {
+            "scenario_id": "S14",
+            "memory_mb": 32,
+            "hold_ms": 200
+          }
+        }
+      ],
+      "changes": [],
+      "expected": {
+        "incident": true,
+        "causes": [
+          {
+            "category": "memory_pressure",
+            "service": "sim-payment"
+          }
+        ],
+        "abstain": false
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/payment-runbook.md",
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Synthetic memory allocation pressure on payment.",
+      "difficulty": "medium",
+      "tags": [
+        "S14"
+      ]
+    },
+    {
+      "case_id": "mc-d17",
+      "seed": 4017,
+      "workload": {
+        "target_rps": 12,
+        "mix": {
+          "browse": 0.25,
+          "auth": 0.1,
+          "checkout": 0.55,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [
+        {
+          "injector": "controller",
+          "service": "sim-payment",
+          "duration_seconds": 65,
+          "params": {
+            "scenario_id": "S15",
+            "error_rate": 0.14,
+            "seed": 4017,
+            "status_code": 502
+          }
+        }
+      ],
+      "changes": [],
+      "expected": {
+        "incident": true,
+        "causes": [
+          {
+            "category": "transient_error_rate",
+            "service": "sim-payment"
+          }
+        ],
+        "abstain": false
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/payment-runbook.md",
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Partial HTTP 502 error rate on payment.",
+      "difficulty": "hard",
+      "tags": [
+        "S15"
+      ]
+    },
+    {
+      "case_id": "mc-d18",
+      "seed": 4018,
+      "workload": {
+        "target_rps": 8,
+        "mix": {
+          "browse": 0.25,
+          "auth": 0.1,
+          "checkout": 0.55,
+          "order_lookup": 0.1
+        },
+        "baseline_seconds": 30,
+        "hold_seconds": 65
+      },
+      "faults": [
+        {
+          "injector": "toxiproxy",
+          "service": "sim-order",
+          "duration_seconds": 65,
+          "params": {
+            "proxy": "order_payment",
+            "toxic_type": "latency",
+            "latency_ms": 1300,
+            "jitter_ms": 80
+          }
+        }
+      ],
+      "changes": [],
+      "expected": {
+        "incident": true,
+        "causes": [
+          {
+            "category": "network_degradation",
+            "service": "sim-order",
+            "accepted": [
+              {
+                "category": "latency_degradation",
+                "service": "sim-order"
+              },
+              {
+                "category": "latency_degradation",
+                "service": "sim-payment"
+              }
+            ]
+          }
+        ],
+        "abstain": false
+      },
+      "relevant_docs": [
+        "simulation/fixtures/knowledge/order-runbook.md",
+        "simulation/fixtures/knowledge/architecture-overview.md"
+      ],
+      "label_note": "Latency added on the order to payment link via proxy.",
+      "difficulty": "hard",
+      "tags": [
+        "toxiproxy"
+      ]
+    }
+  ]
+}
