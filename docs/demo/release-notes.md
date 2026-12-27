@@ -46,7 +46,8 @@ On 84 independent cases with `gpt-4.1-mini`:
 - In the Kubernetes demonstration the platform detected the failure and the recovery, but named a failing dependency instead of the defective release.
 - Incident memory is available to the agent but was looked up in 1 of 84 cases, so its value is not measured.
 - Alerts from before this release do not say which infrastructure events triggered them.
-- Engine fixes made after the evaluation were tested, but the 84 cases were not run again.
+- Engine fixes made after the evaluation were tested, but the 84 cases were not run again. The causal analysis was repeated on the development and validation cases, which were used to build it: 22 of 24 failures detected and 22 of 24 causes named first.
+- A single stray error can outrank a measured cause. In one validation case, a leftover cache error came before the slow query that was the real cause.
 - All cases come from one simulated shop on one computer. Nothing is claimed about production systems, scale or time saved.
 - The Kubernetes lab needs a privileged container on the local machine. See [Infrastructure Lab](../infrastructure-lab.md).
 - Toxiproxy cannot simulate packet loss.
