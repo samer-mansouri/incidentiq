@@ -35,6 +35,8 @@ On 84 independent cases with `gpt-4.1-mini`:
 - Simulator logs contain measurements and no longer the name of an injected fault. Evaluation results of earlier releases may be too favourable because of that text.
 - Investigations record the strategy that really ran. Before, every one was labelled `agent`. Evaluation results are not affected.
 - The severity filter for infrastructure events uses the stored severities.
+- Telemetry sent with a project's own `x-ingestion-key` goes to that project. Before, the telemetry adapter used its configured key instead and filed the data under its default project. Check the default project for foreign services if you sent several projects through one adapter.
+- The telemetry adapter tells the sender how many records were refused.
 - Dependencies with known advisories were updated.
 
 ## Known Limitations

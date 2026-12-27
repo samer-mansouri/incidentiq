@@ -660,3 +660,53 @@ describe('ingestion key file', () => {
     }
   });
 });
+
+describe('project of the caller', () => {
+  async function run(rejectedCount: number, headers: Record<string, string>, namespace?: string) {
+    const seen: Array<string | undefined> = [];
+    const forward = async (_batch: unknown, key?: string) => {
+      seen.push(key);
+      return { ok: true, status: 202, body: { accepted_count: 1, rejected_count: rejectedCount } };
+    };
+    const server = createAdapterServer({
+      port: 0,
+      apiBaseUrl: 'http://127.0.0.1:1',
+      ingestionKey: 'default-project-key',
+      projectKeys: { shop: 'shop-key' },
+      defaultEnvironment: 'simulation',
+      maxBodyBytes: 1024 * 1024,
+      maxBatchEvents: 500,
+      maxBatchBytes: 1024 * 1024,
+      forwarder: forward,
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const attributes = [{ key: 'service.name', value: { stringValue: 'billing' } }];
+      if (namespace) attributes.push({ key: 'service.namespace', value: { stringValue: namespace } });
+      const response = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/v1/logs`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify({
+          resourceLogs: [{ resource: { attributes }, scopeLogs: [{ logRecords: [{ body: { stringValue: 'hello' }, severityNumber: 9 }] }] }],
+        }),
+      });
+      return { seen, body: (await response.json()) as { partialSuccess: Record<string, unknown> } };
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
+
+  it('sends telemetry to the project of the key in the request, not to a configured one', async () => {
+    assert.deepEqual((await run(0, { 'x-ingestion-key': 'caller-key' })).seen, ['caller-key']);
+    assert.deepEqual((await run(0, { 'x-ingestion-key': 'caller-key' }, 'shop')).seen, ['caller-key']);
+    assert.deepEqual((await run(0, {}, 'shop')).seen, ['shop-key']);
+    assert.deepEqual((await run(0, {})).seen, ['default-project-key']);
+  });
+
+  it('tells the sender how many records were refused', async () => {
+    assert.deepEqual((await run(0, {})).body.partialSuccess, {});
+    const { partialSuccess } = (await run(3, {})).body;
+    assert.equal(partialSuccess.rejectedLogRecords, '3');
+    assert.match(String(partialSuccess.errorMessage), /3 records/);
+  });
+});

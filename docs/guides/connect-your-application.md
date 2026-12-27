@@ -19,7 +19,7 @@ Use the same slug as the `service.name` in your telemetry. Telemetry of an unreg
 ```bash
 curl -X POST http://127.0.0.1:4000/api/v1/projects/$PROJECT/services \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"slug":"ledger","name":"Ledger"}'
+  -d '{"slug":"ledger","display_name":"Ledger","environment":"development"}'
 ```
 
 ## 3. Create an ingestion key
@@ -28,7 +28,9 @@ curl -X POST http://127.0.0.1:4000/api/v1/projects/$PROJECT/services \
 
 ## 4. Route the telemetry
 
-The telemetry adapter picks the key by `service.namespace`, so one adapter can serve several projects:
+If your exporter can set a header, send the key as `x-ingestion-key` to the adapter. That key always decides the project. The collector does not pass this header on.
+
+Without a header, the adapter picks the key by `service.namespace`, so one adapter can serve several projects:
 
 ```bash
 export PROJECT_KEYS='{"storefront":"<ingestion key>"}'
