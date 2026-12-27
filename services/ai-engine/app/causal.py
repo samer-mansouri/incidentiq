@@ -52,6 +52,8 @@ _SETTING_EFFECTS: list[tuple[re.Pattern[str], set[str]]] = [
     (re.compile(r"secret|token|credential|api_?key", re.I), {"auth_failure"}),
 ]
 _CHANGE_WINDOW = dt.timedelta(minutes=30)
+# The start of an incident is the start of a ten-second bucket, so its cause can lie up to that much later.
+_ONSET_RESOLUTION = dt.timedelta(seconds=10)
 _SEVERITIES = ("critical", "error", "warning", "info")
 _STOPS = {"kill", "die", "stop", "pause"}
 
@@ -292,12 +294,20 @@ def analyse(facts: Facts) -> dict[str, Any]:
 
     onset = _parse_time(facts.onset)
     involved = set(origins) | {c.service for c in candidates.values()}
+    released: dict[Any, dt.datetime] = {}
+    for change in facts.changes.values():
+        at = _parse_time(change.get("time"))
+        if onset and at and at <= onset + _ONSET_RESOLUTION and change.get("kind") in {"deploy", "rollback"}:
+            released[change.get("service")] = max(at, released.get(change.get("service"), at))
     for change in facts.changes.values():
         service, at = change.get("service"), _parse_time(change.get("time"))
-        if service not in involved or not onset or not at or not dt.timedelta(0) <= onset - at <= _CHANGE_WINDOW:
+        if service not in involved or not onset or not at or not -_ONSET_RESOLUTION <= onset - at <= _CHANGE_WINDOW:
             continue
         configured = change.get("kind") not in {"deploy", "rollback"}
-        minutes = round((onset - at).total_seconds() / 60)
+        if not configured and (at < released[service] or change.get("kind") == "rollback"):
+            # Another release replaced it before the incident, or it returned to a version that had already run.
+            continue
+        minutes = max(0, round((onset - at).total_seconds() / 60))
         # Timing alone is weak: a change ranks first only when the changed service is also where the failure starts.
         candidate(str(service), "config_regression" if configured else "bad_release").add(
             2.5 if service in origins else 1.5,

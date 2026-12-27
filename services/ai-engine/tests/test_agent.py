@@ -63,7 +63,7 @@ def log(service: str, message: str, **data: Any) -> dict[str, Any]:
 
 
 def change(service: str, at: str, kind: str = "deploy") -> dict[str, Any]:
-    return {"kind": "deployment", "source_ref": f"deployment:{service}", "service": service, "time": at, "excerpt": f"deploy of {service}", "data": {"kind": kind, "revision": "r2"}}
+    return {"kind": "deployment", "source_ref": f"deployment:{service}:{at}", "service": service, "time": at, "excerpt": f"deploy of {service}", "data": {"kind": kind, "revision": "r2"}}
 
 
 OUTAGE = {
@@ -162,6 +162,21 @@ def test_a_caller_that_gives_up_early_is_not_a_network_problem() -> None:
     # Calls that never reached the service, or that waited long, still point at the link.
     assert top(stat("order", 100, 70, 8), stat("payment", 5, 0, 4), edge("order", "payment", 60, 55, 3)) == ("order", "network_degradation")
     assert top(stat("order", 100, 70, 2100), stat("payment", 60, 0, 4), edge("order", "payment", 60, 55, 2000)) == ("order", "network_degradation")
+
+
+def test_a_release_inside_the_first_seconds_of_the_incident_is_a_cause() -> None:
+    # The incident starts at 10:00:00, which is the start of a ten-second bucket.
+    items = [stat("order", 100, 70, 8)]
+    assert top(*items, change("order", "2026-05-01T10:00:04Z")) == ("order", "bad_release")
+    assert top(*items, change("order", "2026-05-01T10:00:30Z")) != ("order", "bad_release")
+
+
+def test_a_release_that_was_rolled_back_before_the_incident_is_not_a_cause() -> None:
+    items = [stat("order", 100, 70, 8), change("order", "2026-05-01T09:50:00Z")]
+    assert top(*items) == ("order", "bad_release")
+    assert top(*items, change("order", "2026-05-01T09:55:00Z", "rollback")) != ("order", "bad_release")
+    # A rollback after the start is the repair, and does not clear the release.
+    assert top(*items, change("order", "2026-05-01T10:05:00Z", "rollback")) == ("order", "bad_release")
 
 
 def test_a_stopped_container_explains_unanswered_calls() -> None:
