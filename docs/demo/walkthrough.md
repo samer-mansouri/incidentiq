@@ -28,6 +28,29 @@ This executes:
 4. `S01` payment availability fault injection (`POST /demo/runs/:id/faults`) and failing checkouts (`502 Bad Gateway` with order compensation).
 5. Fault clearance (`DELETE /demo/runs/:id/faults/:faultId`) and healthy recovery checkouts (`201 Created`).
 
+### Longer Demonstrations
+
+```bash
+make demo-dependency   # payment outage: a failing dependency with failing callers
+make demo-release      # defective release, then an operator rollback in the simulation
+make demo-external     # storage failure in the separate application in examples/reference-app
+make demo-automation   # Ansible run that fails halfway and leaves the payment service stopped
+make demo-database     # PostgreSQL table lock that spreads from inventory to checkout
+make demo-kubernetes   # a release in a local cluster that passes its health check and still fails, then a rollback
+```
+
+Each one checks 15 steps, from healthy traffic to the exported report, and fails if the diagnosis is wrong. `demo-external` needs the telemetry adapter built once with `pnpm --filter @incidentiq/telemetry-adapter build`. `demo-automation` needs the observability profile, `ansible-playbook`, and `COLLECTOR_URL` and `COLLECTOR_INBOUND_TOKEN` of a collector that has an Ansible source key. `demo-database` needs `psql` and `DATABASE_URL_SIMULATION`. `demo-kubernetes` needs the [lab cluster](../infrastructure-lab.md) from `infrastructure/lab/lab.sh up k8s`.
+
+Wait a few minutes between two demonstrations. They share one project, and a recent failure is evidence the engine will consider.
+
+In the recorded run, five of the six named the right cause. `demo-kubernetes` completed every step, but the model named a failing dependency instead of the defective release, and the reviewer rejected it. Model answers can differ between runs.
+
+### Recorded Results
+
+`make demo-recorded` loads the real results of these runs into a read-only project, so they can be inspected without the lab. `python3 tests/e2e/recorded_demos.py verify` checks that the rows are still unchanged. Traces and logs are limited to those an investigation cited.
+
+For a guided four-minute version, see the [Interview Demo Script](interview-script.md).
+
 ## Step 2: Run the Full Automated E2E Suite
 
 ```bash
