@@ -1,0 +1,3 @@
+# Invalid upgrade values: breaks storefront readiness probe path deterministically.
+storefront:
+  readinessPath: /nonexistent-readiness

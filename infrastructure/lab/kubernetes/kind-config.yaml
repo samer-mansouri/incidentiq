@@ -1,0 +1,14 @@
+# Single-node kind cluster config for the IncidentIQ lab.
+# Binds Kubernetes API strictly to 127.0.0.1 on a dedicated high port.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: incidentiq-lab
+networking:
+  apiServerAddress: "127.0.0.1"
+  apiServerPort: 64430
+  disableDefaultCNI: false
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.32.0
+    labels:
+      incidentiq.lab: "true"

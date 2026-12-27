@@ -1,0 +1,33 @@
+image:
+  repository: incidentiq-reference-app
+  tag: lab
+  pullPolicy: Never
+
+environment: simulation
+serviceNamespace: reference-app
+
+ledger:
+  port: 4301
+  replicas: 1
+  readinessPath: /health
+  livenessPath: /health
+  resources:
+    requests:
+      cpu: 50m
+      memory: 48Mi
+    limits:
+      cpu: 200m
+      memory: 96Mi
+
+storefront:
+  port: 4300
+  replicas: 1
+  readinessPath: /health
+  livenessPath: /health
+  resources:
+    requests:
+      cpu: 50m
+      memory: 48Mi
+    limits:
+      cpu: 200m
+      memory: 96Mi

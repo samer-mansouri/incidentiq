@@ -1,0 +1,23 @@
+# Restricts the Argo CD lab project strictly to destination namespace lab-argocd.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: incidentiq-lab
+  namespace: argocd
+  labels:
+    incidentiq.lab: "true"
+spec:
+  description: "Restricted IncidentIQ lab project (namespace lab-argocd only)"
+  sourceRepos:
+    - "git://lab-git.lab-argocd.svc.cluster.local:9418/*"
+  destinations:
+    - namespace: lab-argocd
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Service
+    - group: apps
+      kind: Deployment

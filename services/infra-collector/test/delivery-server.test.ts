@@ -333,3 +333,23 @@ describe('HTTP receiver', () => {
     }
   });
 });
+
+describe('source key rotation', () => {
+  it('delivers queued events with the new key and ignores unknown sources', async () => {
+    const keys: string[] = [];
+    const client = new DeliveryClient({
+      apiBaseUrl: 'http://127.0.0.1:4000',
+      sourceKeys: { docker: 'old' },
+      fetchImpl: async (_url, init) => {
+        keys.push((init?.headers as Record<string, string>)['x-source-key']!);
+        return new Response('{}', { status: 202 });
+      },
+    });
+    client.enqueueEvents([makeEvent({ event_key: 'a' })]);
+    assert.deepEqual(client.rotateKeys({ docker: 'new', redis: 'other' }), ['docker']);
+    assert.deepEqual(client.rotateKeys({ docker: 'new' }), []);
+    await client.flush();
+    assert.deepEqual(keys, ['new']);
+    assert.deepEqual(client.configuredSourceTypes, ['docker']);
+  });
+});

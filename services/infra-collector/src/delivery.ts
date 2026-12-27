@@ -188,6 +188,21 @@ export class DeliveryClient {
     }
   }
 
+  /** Uses new keys for the sources that are already configured, without losing queued events. */
+  rotateKeys(keys: SourceKeysMap): SourceType[] {
+    const changed: SourceType[] = [];
+    for (const [rawType, rawKey] of Object.entries(keys)) {
+      const sourceType = routeToSourceType(rawType);
+      const lane = sourceType ? this.lanes.get(sourceType) : undefined;
+      const key = typeof rawKey === 'string' ? rawKey.trim() : '';
+      if (lane && key && key !== lane.sourceKey) {
+        lane.sourceKey = key;
+        changed.push(lane.sourceType);
+      }
+    }
+    return changed;
+  }
+
   get configuredSourceTypes(): SourceType[] {
     return [...this.lanes.keys()];
   }

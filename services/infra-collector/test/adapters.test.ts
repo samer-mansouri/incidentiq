@@ -189,6 +189,13 @@ describe('infra-collector adapters and contract validation', () => {
       time: 1766724728,
     });
 
+    assert.equal(normalizeDocker(makeEvt('prometheus', { 'incidentiq.monitored': 'false' }), mapCtx).length, 0);
+
+    const [paused] = normalizeDocker({ ...makeEvt('order-1', {}), Action: 'pause' }, mapCtx);
+    assert.equal(paused!.operation, 'pause');
+    assert.equal(paused!.severity, 'error');
+    assert.equal(normalizeDocker({ ...makeEvt('order-1', {}), Action: 'unpause' }, mapCtx)[0]!.severity, 'info');
+
     // 1. SERVICE_MAP beats compose and k8s labels
     const mapped = normalizeDocker(
       makeEvt('billing-worker-1', {
@@ -223,6 +230,30 @@ describe('infra-collector adapters and contract validation', () => {
     assert.equal(fromDash[0]!.service, 'worker-api');
     const fromUnderscore = normalizeDocker(makeEvt('worker-api_2', {}), mapCtx);
     assert.equal(fromUnderscore[0]!.service, 'worker-api');
+  });
+
+  it('kubernetes: names the workload instead of a generated pod or replica set name', () => {
+    const service = (kind: string, name: string) =>
+      (normalizeKubernetes({ kind: 'Event', reason: 'BackOff', type: 'Warning', involvedObject: { kind, name, namespace: 'lab' } }, baseCtx) as InfraEvent[])[0]!;
+    assert.equal(service('Pod', 'storefront-77fc49cd7b-m8trk').service, 'storefront');
+    assert.equal(service('Pod', 'storefront-77fc49cd7b-m8trk').resource_name, 'storefront-77fc49cd7b-m8trk');
+    assert.equal(service('Pod', 'node-agent-f7ggs').service, 'node-agent');
+    assert.equal(service('Pod', 'orders-db-0').service, 'orders-db');
+    assert.equal(service('ReplicaSet', 'storefront-6dd7747cc').service, 'storefront');
+    assert.equal(service('Deployment', 'payment-service').service, 'payment-service');
+    assert.equal(service('Pod', 'payment-service').service, 'payment-service');
+  });
+
+  it('kubernetes: reads list items that carry no kind, as the API server returns them', () => {
+    const killed = {
+      metadata: { name: 'storefront-65c574df97-nfprd', namespace: 'lab', labels: { 'app.kubernetes.io/name': 'storefront' } },
+      status: { containerStatuses: [{ name: 'storefront', restartCount: 3, state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: { terminated: { reason: 'OOMKilled', exitCode: 137 } } }] },
+    };
+    const events = normalizeKubernetes({ kind: 'PodList', apiVersion: 'v1', items: [killed] }, baseCtx) as InfraEvent[];
+    assert.deepEqual(events.map((e) => [e.operation, e.service]), [['CrashLoopBackOff', 'storefront'], ['OOMKilled', 'storefront']]);
+    const short = { metadata: { name: 'ledger', namespace: 'lab' }, spec: { replicas: 1 }, status: {} };
+    assert.equal((normalizeKubernetes({ kind: 'DeploymentList', items: [short] }, baseCtx) as InfraEvent[])[0]?.operation, 'ReplicaMismatch');
+    assert.deepEqual(normalizeKubernetes({ kind: 'SecretList', items: [{ metadata: { name: 'x' } }] }, baseCtx), []);
   });
 
   it('kubernetes: handles events, pods, deployments and ignores Secrets/ConfigMaps', () => {
