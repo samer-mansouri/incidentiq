@@ -54,6 +54,8 @@ _SETTING_EFFECTS: list[tuple[re.Pattern[str], set[str]]] = [
 _CHANGE_WINDOW = dt.timedelta(minutes=30)
 # The start of an incident is the start of a ten-second bucket, so its cause can lie up to that much later.
 _ONSET_RESOLUTION = dt.timedelta(seconds=10)
+# Messages that stopped earlier than this before the incident belong to an earlier problem.
+_LOG_LEAD = dt.timedelta(minutes=1)
 _SEVERITIES = ("critical", "error", "warning", "info")
 _STOPS = {"kill", "die", "stop", "pause"}
 
@@ -220,9 +222,13 @@ def analyse(facts: Facts) -> dict[str, Any]:
     def weight(service: str) -> float:
         return 1.0 if service in origins or service not in explained else 0.4
 
+    began = _parse_time(facts.onset)
     for log in facts.logs.values():
         service = log.get("service")
         if not service or str(log.get("severity")) not in {"WARN", "ERROR", "FATAL"}:
+            continue
+        ended = _parse_time(log.get("last_seen"))
+        if began and ended and began - ended > _LOG_LEAD:
             continue
         text = " ".join(str(log.get(k) or "") for k in ("message", "error_code", "error_message"))
         dependency = str(log.get("dependency") or "")
@@ -264,7 +270,6 @@ def analyse(facts: Facts) -> dict[str, Any]:
             related.add(called)
             queue.append(called)
     reported: set[tuple[str, str]] = set()
-    began = _parse_time(facts.onset)
     # The most severe event of a service speaks for it; the others only add a little.
     for event in sorted(facts.infra.values(), key=lambda e: _SEVERITIES.index(e["severity"]) if e.get("severity") in _SEVERITIES else 9):
         service = event.get("service")

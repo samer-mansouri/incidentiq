@@ -80,7 +80,7 @@ export async function groupedLogs(
       excerpt: `${r.severity} ${r.service_slug}: ${r.message} ${details ? `[${details}] ` : ''}seen ${r.count} time(s) from ${clock(r.first_at)} to ${clock(r.last_at)} UTC${r.trace_id ? `, example trace ${r.trace_id}` : ''}`.slice(0, 1500),
       time: iso(r.first_at),
       service: r.service_slug,
-      data: { count: r.count, severity: r.severity, error_code: r.error_code, error_message: r.error_message, dependency: r.dependency, cache_status: r.cache_status, status_code: r.status_code, message: r.message, cpu_share: cpuShare },
+      data: { count: r.count, last_seen: iso(r.last_at), severity: r.severity, error_code: r.error_code, error_message: r.error_message, dependency: r.dependency, cache_status: r.cache_status, status_code: r.status_code, message: r.message, cpu_share: cpuShare },
     };
   });
 }

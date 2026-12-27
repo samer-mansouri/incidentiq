@@ -171,6 +171,15 @@ def test_a_release_inside_the_first_seconds_of_the_incident_is_a_cause() -> None
     assert top(*items, change("order", "2026-05-01T10:00:30Z")) != ("order", "bad_release")
 
 
+def test_messages_that_stopped_before_the_incident_are_not_its_cause() -> None:
+    def locked(last_seen: str) -> dict[str, Any]:
+        return log("order", "canceling statement due to lock timeout", last_seen=last_seen)
+
+    assert top(stat("order", 100, 70, 8), locked("2026-05-01T10:02:00Z")) == ("order", "database_deadlock")
+    assert top(stat("order", 100, 70, 8), locked("2026-05-01T09:59:30Z")) == ("order", "database_deadlock")
+    assert top(stat("order", 100, 70, 8), locked("2026-05-01T09:41:00Z")) == ("order", "dependency_outage")
+
+
 def test_a_release_that_was_rolled_back_before_the_incident_is_not_a_cause() -> None:
     items = [stat("order", 100, 70, 8), change("order", "2026-05-01T09:50:00Z")]
     assert top(*items) == ("order", "bad_release")
