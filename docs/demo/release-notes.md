@@ -36,6 +36,7 @@ On 84 independent cases with `gpt-4.1-mini`:
 - Investigations record the strategy that really ran. Before, every one was labelled `agent`. Evaluation results are not affected.
 - The severity filter for infrastructure events uses the stored severities.
 - Telemetry sent with a project's own `x-ingestion-key` goes to that project. Before, the telemetry adapter used its configured key instead and filed the data under its default project. Check the default project for foreign services if you sent several projects through one adapter.
+- An outage of Tempo or Loki no longer costs telemetry. Before, the collector filled its memory with data for them and then refused the data that detection needs.
 - The telemetry adapter tells the sender how many records were refused.
 - Dependencies with known advisories were updated.
 
