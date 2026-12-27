@@ -61,6 +61,28 @@ describe('reliability operations on PostgreSQL', () => {
     await api().get(`${url}/report`).set(as(b)).expect((r) => expect([403, 404]).toContain(r.status));
   });
 
+  it('counts requests of a service that reports only through spans, and never counts one twice', async () => {
+    const span = (service: string, id: string, operation: string, kind: string, status: string, code: number | null) => db.query(
+      `INSERT INTO platform.trace_spans (project_id, trace_id, span_id, service_slug, environment, operation, kind, start_time, duration_ms, status, http_status)
+       VALUES ($1, 't', $2, $3, 'test', $4, $5, now() - interval '2 minutes', 40, $6, $7)`,
+      [b.project, id, service, operation, kind, status, code],
+    );
+    for (let i = 0; i < 8; i += 1) await span('ledger', `s${i}`, 'POST /entries', 'server', i < 2 ? 'error' : 'ok', i === 0 ? 503 : null);
+    await span('ledger', 'probe', 'GET /health', 'server', 'ok', 200);
+    await span('ledger', 'call', 'POST /elsewhere', 'client', 'error', null);
+    await span('shop', 'both', 'GET /shop', 'server', 'ok', 200);
+    await db.query(
+      `INSERT INTO platform.telemetry_events (project_id, event_id, service_slug, environment, event_time, severity, message, span_id, attributes)
+       VALUES ($1, 'log-both', 'shop', 'test', now() - interval '2 minutes', 'INFO', 'request', 'both', '{"status_code": 200, "duration_ms": 40}')`,
+      [b.project],
+    );
+    const { availability_per_service: services } = (await api().get(`/api/v1/projects/${b.project}/reliability?range=24h`).set(as(b)).expect(200)).body;
+    expect(services).toEqual([
+      expect.objectContaining({ service_slug: 'ledger', good: 6, total: 8 }),
+      expect.objectContaining({ service_slug: 'shop', good: 1, total: 1 }),
+    ]);
+  });
+
   it('stores only what a reviewer decided, and keeps the superseded revision', async () => {
     const url = `/api/v1/incidents/${a.incident}/memory`;
     await api().post(url).set(as(a)).send({}).expect(409);

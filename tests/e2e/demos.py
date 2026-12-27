@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""Three complete incident demonstrations against the running local stack.
+"""Six complete incident demonstrations against the running local stack.
 
   dependency  a payment outage, from healthy traffic to a resolved incident
   release     a release that breaks order handling, then an operator rollback in the simulation
   external    a storage failure in the separate reference application (examples/reference-app)
+  automation  an Ansible run that fails halfway and leaves the payment service stopped
+  database    a table lock in PostgreSQL that spreads from inventory to the shop's entry point
+  kubernetes  a release in the lab cluster that passes its health check and still fails, then a real rollback
+
+"kubernetes" needs the lab cluster (infrastructure/lab/lab.sh up k8s), kubectl and docker. "automation" needs ansible-playbook, COLLECTOR_URL and COLLECTOR_INBOUND_TOKEN of a collector with an Ansible source,
+"database" needs psql and DATABASE_URL_SIMULATION.
 
 Each one checks 15 steps and stops at the first that does not hold. Nothing is written to the platform except
 through its public API and the telemetry endpoint. With AI_PROVIDER=openai every demonstration makes one paid
@@ -129,10 +135,10 @@ class Demo:
 
         def opened() -> Any:
             items = self.get(f"projects/{project}/incidents?limit=20")["items"]
-            return next((i for i in items if i["id"] not in before and i["origin"] == "detector"), None)
+            return next((i for i in items if i["id"] not in before and i["origin"] == "detector" and services & set(i["affected_services"])), None)
 
         incident = self.wait(opened, 120)
-        self.need(incident, "the detector opened no incident within 120 seconds")
+        self.need(incident, "the detector opened no incident within 120 seconds; an unresolved incident about the same service takes the new failure in, so resolve it first")
         self.ok("by the detector, from telemetry alone")
         incident_id = incident["id"]
         self.ok(f"{incident['title']} ({incident['severity']}, {', '.join(incident['affected_services'])})")
@@ -213,7 +219,11 @@ class Demo:
             raise AssertionError(f"diagnosis: every step completed, but the engine's answer {'was an abstention' if verdict == 'abstained' else 'does not match the fault'}")
 
     # -- simulated services ------------------------------------------------------
-    def simulated(self, scenario: str, service: str, parameters: dict[str, Any] | None, expected: tuple[str, set[str]], release: bool = False) -> None:
+    def simulated(
+        self, scenario: str | None, service: str, expected: tuple[str, set[str]], release: bool = False,
+        fault: Callable[[], Callable[[], Any]] | None = None,
+    ) -> None:
+        """Breaks one simulated service, with a built-in scenario or with a function that returns how to undo it."""
         operator = {"authorization": "Bearer " + sign_hs256_jwt(
             {"sub": "demo-operator", "role": "demo-operator"},
             self.env.get("JWT_ACCESS_SECRET", "change-me-local-jwt-access-secret-min-32-chars"), 1800)}
@@ -239,27 +249,36 @@ class Demo:
 
         revision = f"1.8.{int(time.time()) % 1000}"
         if release:
-            self.record_release(service, revision, "deploy", "Rework order pricing")
-        status, fault = http_json("POST", f"{run_url}/faults", {
-            "scenario_id": scenario, "service": service, "duration_seconds": 300, **({"parameters": parameters} if parameters else {}),
-        }, headers=operator)
-        self.need(status == 201, f"the fault was refused: {status} {fault}")
-        fault_url = f"{run_url}/faults/{fault['fault_id']}"
-        self.cleanup.append(lambda: http_json("DELETE", fault_url, headers=operator))
+            self.record_release(f"sim-{service}", revision, "deploy", "Rework order pricing")
+        if fault:
+            undo = fault()
+            self.cleanup.append(undo)
+        else:
+            status, started = http_json("POST", f"{run_url}/faults", {
+                "scenario_id": scenario, "service": service, "duration_seconds": 300,
+            }, headers=operator)
+            self.need(status == 201, f"the fault was refused: {status} {started}")
+            fault_url = f"{run_url}/faults/{started['fault_id']}"
+            self.cleanup.append(lambda: http_json("DELETE", fault_url, headers=operator))
+
+            def undo() -> None:
+                status, _ = http_json("DELETE", fault_url, headers=operator)
+                self.need(status == 200, f"clearing returned {status}")
+
         time.sleep(3)
         codes = [checkout() for _ in range(6)]
         self.need(any(c >= 500 for c in codes), f"checkouts still returned {codes}")
         self.ok(f"{sum(c >= 500 for c in codes)} of 6 checkouts fail")
 
         def clear() -> str:
-            status, _ = http_json("DELETE", fault_url, headers=operator)
-            self.need(status == 200, f"clearing returned {status}")
+            undo()
             if release:
-                self.record_release(service, "1.7.9", "rollback", f"Return to the release before {revision}")
+                self.record_release(f"sim-{service}", "1.7.9", "rollback", f"Return to the release before {revision}")
             self.need(self.wait(lambda: checkout() == 201, 60), "checkouts still fail")
             return "rolled back, checkouts succeed" if release else "checkouts succeed"
 
-        self.investigate(DEMO_PROJECT_ID, before, {f"sim-{service}", service}, expected, clear)
+        # A stopped service sends nothing, so the traces of its callers count as well.
+        self.investigate(DEMO_PROJECT_ID, before, {f"sim-{service}", "sim-order"}, expected, clear)
 
     def record_release(self, service: str, revision: str, kind: str, summary: str) -> None:
         """Reports the change the way a delivery pipeline would, with a key that is deleted afterwards."""
@@ -273,10 +292,105 @@ class Demo:
             self.cleanup.append(lambda: http_json("DELETE", f"{self.api}/api/v1/{path}/{source}", headers=self.auth))
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         status, body = http_json("POST", f"{self.api}/api/v1/infrastructure/deployments", {
-            "schema_version": 1, "external_key": f"release-{uuid.uuid4().hex[:10]}", "service": f"sim-{service}", "environment": "simulation",
+            "schema_version": 1, "external_key": f"release-{uuid.uuid4().hex[:10]}", "service": service, "environment": "simulation",
             "kind": kind, "revision": revision, "status": "succeeded", "change_summary": summary, "started_at": now, "finished_at": now,
         }, headers={"x-source-key": str(self.source_key)})
         self.need(status in (200, 201, 202), f"the release was refused: {status} {body}")
+
+    def failed_maintenance(self) -> Callable[[], None]:
+        """Runs a real playbook with settings that cannot be read, then the same playbook with good ones."""
+        container = f"{self.env.get('CONTAINER_PREFIX', 'incidentiq')}-sim-payment"
+        folder = ROOT_DIR / "infrastructure" / "lab" / "ansible"
+        collector, token = os.environ.get("COLLECTOR_URL"), os.environ.get("COLLECTOR_INBOUND_TOKEN")
+        self.need(collector and token, "set COLLECTOR_URL and COLLECTOR_INBOUND_TOKEN")
+
+        settings_file = Path(tempfile.mkdtemp(prefix="maintenance-")) / "payment.json"
+
+        def run(settings: str) -> int:
+            settings_file.write_text(settings, encoding="utf-8")
+            done = subprocess.run(
+                ["ansible-playbook", "-i", "sim-payment,", "-c", "local", str(folder / "maintenance.yml"), "-e", json.dumps({"container": container, "settings_file": str(settings_file)})],
+                env={**os.environ, "ANSIBLE_CONFIG": str(folder / "ansible.cfg")}, capture_output=True, text=True, timeout=90, check=False)
+            status, body = http_json("POST", f"{collector}/v1/ansible", json.loads(done.stdout), headers={"authorization": f"Bearer {token}"})
+            self.need(status in (200, 202), f"the collector answered {status}: {body}")
+            return done.returncode
+
+        self.cleanup.append(lambda: subprocess.run(["docker", "start", container], capture_output=True, timeout=30, check=False))
+        self.need(run('{"currency": "EUR",') != 0, "the maintenance run did not fail")
+
+        def undo() -> None:
+            self.need(run('{"currency": "EUR"}') == 0, "the corrected maintenance run failed")
+
+        return undo
+
+    def locked_table(self) -> Callable[[], None]:
+        dsn = self.env.get("DATABASE_URL_SIMULATION") or os.environ.get("DATABASE_URL_SIMULATION")
+        self.need(dsn, "set DATABASE_URL_SIMULATION")
+        name = f"stock-report-{uuid.uuid4().hex[:8]}"
+        subprocess.Popen(
+            ["psql", str(dsn), "-c", "BEGIN", "-c", "LOCK TABLE simulation.inventory_reservations IN EXCLUSIVE MODE", "-c", "SELECT pg_sleep(280)"],
+            env={**os.environ, "PGAPPNAME": name}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def undo() -> None:
+            sql = f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = '{name}'"
+            subprocess.run(["psql", str(dsn), "-c", sql], capture_output=True, timeout=20, check=True)
+
+        return undo
+
+    # -- reference application in the lab cluster ---------------------------------
+    def kubernetes(self) -> None:
+        kubeconfig = os.environ.get("LAB_KUBECONFIG", str(ROOT_DIR / "infrastructure" / "lab" / "state" / "kubeconfig"))
+        self.need(Path(kubeconfig).is_file(), "start the lab cluster first: infrastructure/lab/lab.sh up k8s")
+        kubectl = ["kubectl", "--kubeconfig", kubeconfig, "-n", "lab"]
+
+        def run(*command: str) -> str:
+            done = subprocess.run(command, capture_output=True, text=True, timeout=150, check=False)
+            self.need(done.returncode == 0, f"{' '.join(command[:1] + command[-3:])} failed: {done.stderr.strip()[:300]}")
+            return done.stdout.strip()
+
+        def rollout(name: str) -> None:
+            run(*kubectl, "rollout", "status", f"deployment/{name}", "--timeout=120s")
+
+        # The pods send their telemetry to the adapter of the platform, which the node reaches on the platform's network.
+        adapter, node = f"{self.env.get('CONTAINER_PREFIX', 'incidentiq')}-telemetry-adapter", "incidentiq-lab-control-plane"
+        network, address = next(iter(json.loads(run("docker", "inspect", "-f", "{{json .NetworkSettings.Networks}}", adapter)).items()))
+        if network not in json.loads(run("docker", "inspect", "-f", "{{json .NetworkSettings.Networks}}", node)):
+            run("docker", "network", "connect", network, node)
+            self.cleanup.append(lambda: run("docker", "network", "disconnect", network, node))
+        manifest = ROOT_DIR / "infrastructure" / "lab" / "kubernetes" / "workloads.yaml"
+        self.cleanup.append(lambda: run(*kubectl, "replace", "-f", str(manifest)))
+        run(*kubectl, "set", "env", "deployment/ledger", "deployment/storefront", f"OTEL_EXPORTER_OTLP_ENDPOINT=http://{address['IPAddress']}:4319", "SERVICE_VERSION=1.0.0")
+        rollout("ledger")
+        rollout("storefront")
+        forward = subprocess.Popen([*kubectl, "port-forward", "--address", "127.0.0.1", "service/storefront", "14393:4300"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.cleanup.append(forward.terminate)
+        store = "http://127.0.0.1:14393"
+        self.need(self.wait(lambda: reachable(f"{store}/health"), 30, 0.5), "the storefront in the cluster cannot be reached")
+
+        def purchase() -> int:
+            return http_json("POST", f"{store}/storefront/orders", {"account": "acct-1", "amount_cents": 100}, timeout=10)[0]
+
+        before = {i["id"] for i in self.get(f"projects/{DEMO_PROJECT_ID}/incidents?limit=100")["items"]}
+        codes = [purchase() for _ in range(3)]
+        self.need(all(c < 300 for c in codes), f"purchases returned {codes}")
+        self.ok("3 of 3 purchases succeeded in the cluster")
+        self.ok(self.traffic(purchase, 4, 45))
+
+        self.record_release("ledger", "1.1.0", "deploy", "Move the data file of the ledger")
+        run(*kubectl, "set", "env", "deployment/ledger", "SERVICE_VERSION=1.1.0", "LEDGER_DATA_FILE_MODE=missing")
+        rollout("ledger")
+        codes = [purchase() for _ in range(5)]
+        self.need(all(c >= 500 for c in codes), f"purchases still returned {codes}")
+        self.ok("the rollout succeeded and its pod is ready, but 5 of 5 purchases fail")
+
+        def clear() -> str:
+            run(*kubectl, "rollout", "undo", "deployment/ledger")
+            rollout("ledger")
+            self.record_release("ledger", "1.0.0", "rollback", "Return to the release before 1.1.0")
+            self.need(self.wait(lambda: purchase() < 300, 30), "purchases still fail")
+            return "kubectl rollout undo, purchases succeed"
+
+        self.investigate(DEMO_PROJECT_ID, before, {"ledger"}, ("ledger", {"bad_release"}), clear)
 
     # -- reference application -----------------------------------------------------
     def external(self) -> None:
@@ -337,7 +451,7 @@ def reachable(url: str) -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("demo", choices=["dependency", "release", "external"])
+    parser.add_argument("demo", choices=["dependency", "release", "external", "automation", "database", "kubernetes"])
     parser.add_argument("--json", type=Path, help="write the checked steps to this file")
     args = parser.parse_args()
     demo = Demo(load_env_defaults(), args.demo)
@@ -345,9 +459,15 @@ def main() -> int:
     failure = None
     try:
         if args.demo == "dependency":
-            demo.simulated("S01", "payment", None, ("sim-payment", {"dependency_outage"}))
+            demo.simulated("S01", "payment", ("sim-payment", {"dependency_outage"}))
         elif args.demo == "release":
-            demo.simulated("S11", "order", None, ("sim-order", {"bad_release"}), release=True)
+            demo.simulated("S11", "order", ("sim-order", {"bad_release"}), release=True)
+        elif args.demo == "automation":
+            demo.simulated(None, "payment", ("sim-payment", {"infrastructure_failure"}), fault=demo.failed_maintenance)
+        elif args.demo == "database":
+            demo.simulated(None, "inventory", ("sim-inventory", {"database_deadlock"}), fault=demo.locked_table)
+        elif args.demo == "kubernetes":
+            demo.kubernetes()
         else:
             demo.external()
     except AssertionError as err:

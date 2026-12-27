@@ -233,11 +233,28 @@ export function createSpanHttpForwarder(
   );
 }
 
+/** Records that the platform refused, counted from its answer to one batch. */
+function rejectedIn(result: ForwardResult): number {
+  const count = (result.body as { rejected_count?: unknown } | undefined)?.rejected_count;
+  return typeof count === 'number' && count > 0 ? count : 0;
+}
+
+/** OTLP reports records that were refused in an accepted request, so a sender can notice them. */
+function partialSuccess(field: 'rejectedLogRecords' | 'rejectedSpans', rejected: number): Record<string, unknown> {
+  return rejected === 0
+    ? {}
+    : { [field]: String(rejected), errorMessage: `${rejected} records did not match the telemetry schema and were not stored` };
+}
+
 function resolveNamespaceKey(
   namespace: string | null,
   config: AdapterConfig,
   headerKey: string | undefined,
 ): { ok: true; key: string | undefined } | { ok: false; namespace: string } {
+  // The caller's own key names its project. The keys configured here are only for senders without one.
+  if (headerKey) {
+    return { ok: true, key: headerKey };
+  }
   if (namespace !== null && config.projectKeys) {
     const mapped = Object.prototype.hasOwnProperty.call(config.projectKeys, namespace)
       ? config.projectKeys[namespace]
@@ -248,7 +265,7 @@ function resolveNamespaceKey(
     return { ok: true, key: mapped };
   }
   const fileKey = config.ingestionKeyFile ? readKeyFile(config.ingestionKeyFile) : '';
-  return { ok: true, key: fileKey || config.ingestionKey || headerKey };
+  return { ok: true, key: fileKey || config.ingestionKey };
 }
 
 export function createAdapterServer(config: AdapterConfig): Server {
@@ -353,6 +370,7 @@ export function createAdapterServer(config: AdapterConfig): Server {
         }
 
         let forwarded = 0;
+        let rejected = 0;
         for (const group of resolvedGroups) {
           const batches = chunkTelemetryEvents(
             group.events,
@@ -370,10 +388,11 @@ export function createAdapterServer(config: AdapterConfig): Server {
               return;
             }
             forwarded += batch.events.length;
+            rejected += rejectedIn(result);
           }
         }
 
-        sendJson(res, 200, { partialSuccess: {} });
+        sendJson(res, 200, { partialSuccess: partialSuccess('rejectedLogRecords', rejected) });
         return;
       } catch (err) {
         const statusCode =
@@ -441,6 +460,7 @@ export function createAdapterServer(config: AdapterConfig): Server {
         }
 
         let forwarded = 0;
+        let rejected = 0;
         for (const group of resolvedGroups) {
           const batches = chunkTraceSpans(
             group.spans,
@@ -458,10 +478,11 @@ export function createAdapterServer(config: AdapterConfig): Server {
               return;
             }
             forwarded += batch.spans.length;
+            rejected += rejectedIn(result);
           }
         }
 
-        sendJson(res, 200, { partialSuccess: {} });
+        sendJson(res, 200, { partialSuccess: partialSuccess('rejectedSpans', rejected) });
         return;
       } catch (err) {
         const statusCode =

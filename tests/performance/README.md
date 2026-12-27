@@ -19,12 +19,23 @@ Or with custom bounded parameters:
 python3 tests/performance/benchmark.py --api-requests 30 --telemetry-batch 100
 ```
 
-## Reference Local Measurement (`fixture` mode)
+## Reference Measurement (`fixture` mode)
 
-Measured on `Linux-6.8.0-163-generic-x86_64` (`11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz`, 8 cores, 31,820.8 MB RAM):
+One laptop (11th Gen Intel Core i7-1165G7, 8 threads, 32 GB of memory) that also ran the simulator, the observability services and unrelated containers. The database held 2.6 million spans and 1.3 million log events. Raw data: [`latest-benchmark.json`](latest-benchmark.json).
 
-- `/health` (n=20): p50 `0.87 ms`, p95 `1.02 ms`, p99 `1.27 ms`
-- `GET /incidents` (n=20): p50 `3.03 ms`, p95 `3.79 ms`, p99 `4.55 ms`
-- `GET /logs` (n=20): p50 `4.74 ms`, p95 `5.64 ms`, p99 `6.09 ms`
-- Telemetry batch (50 OTLP events): `45.02 ms` HTTP ingest (`1,110.68 events/sec`), `49.49 ms` query freshness
-- Fixture investigation end-to-end: `522.45 ms` (`SUCCEEDED`)
+| Measurement | Samples | p50 | p95 |
+|---|---|---|---|
+| `GET /health` | 200 | 0.9 ms | 1.3 ms |
+| List incidents | 200 | 3.9 ms | 6.7 ms |
+| List logs | 200 | 4.5 ms | 6.3 ms |
+| Knowledge search | 200 | 3.9 ms | 5.2 ms |
+| Topology | 200 | 322 ms | 488 ms |
+| Batch of 500 log events until it can be queried | 10 | 725 ms | 951 ms |
+
+- **Ingestion:** 661 events per second with one client, 1,124 with four.
+- **Detection:** a window is evaluated about 16 s after it ends (p95 23 s), which includes the grace period of 10 s.
+- **Investigation:** the single run started by the benchmark took 1.6 s. Runs of the last 24 hours, of all strategies, took 0.2 s without a paid model (p50, 310 runs) and 6.7 s with `gpt-4.1-mini` (p50, 820 runs; p95 26.8 s).
+- **Tools:** each of the 23 tools used had a p95 below 150 ms. The slowest were service dependencies (145 ms) and database metrics (139 ms). The raw data has a maximum of 215 s for service dependencies. It comes from an earlier version, whose query was slow in new projects. After the fix, 652 such calls took 266 ms at most.
+- **Storage:** 1.5 GB of spans and 1.1 GB of log events, about 590 and 830 bytes per row with indexes.
+
+An earlier run on a nearly empty database had similar API latencies, with batches of 100 events. The two ingestion figures cannot be compared directly. These numbers describe one computer and say nothing about larger installations.

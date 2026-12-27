@@ -1,36 +1,55 @@
 # IncidentIQ
 
-IncidentIQ is an AI-powered incident investigation and DevOps observability platform designed as a modular monorepo. It combines OpenTelemetry ingestion, deterministic window-based incident detection, revisioned hybrid knowledge retrieval, evidence-grounded AI investigations, human lead review workflows, and a multi-service e-commerce fault simulator.
+IncidentIQ investigates production incidents. It collects telemetry and infrastructure events, detects failures with deterministic rules, and lets a bounded agent look for the cause with read-only tools. Every conclusion cites the evidence it rests on, and a person reviews it.
+
+It is built for local use with Docker Compose and includes a shop simulator with real, reversible faults, so that each claim about its accuracy can be measured.
+
+## The Problem
+
+When a service fails, its callers fail too. The loudest alert is often a symptom, and the most recent deployment is often blamed only because it is recent. An engineer has to join logs, traces, metrics, deployments, container events and runbooks before the origin is clear. A language model given a pile of logs repeats the same mistakes with more confidence.
+
+IncidentIQ separates the two jobs. Code measures who called whom, what failed first and what changed. The model plans further checks and explains the result, and code verifies what it says.
 
 ## Capabilities
 
-- **Telemetry Ingestion & Redaction:** Accepts OTLP/HTTP JSON logs through the OpenTelemetry Collector and Telemetry Adapter (`services/telemetry-adapter`), redacting sensitive fields and enforcing revocable `X-Ingestion-Key` authentication and batch size limits.
-- **Incident Detection:** Evaluates 30-second tumbling windows (`error_rate_5xx` and `dependency_unavailable`) with late-event grace periods, deduplicating alerts into incidents with optimistic concurrency control.
-- **Evidence-Grounded AI Investigation:** Executes bounded LangGraph workflows (`services/ai-engine`) in deterministic `fixture` mode (default for local tests and CI) or OpenAI mode (`gpt-4o-mini`, `text-embedding-3-small`) with strict citation grounding against an immutable evidence registry and safe `insufficient_evidence` abstention.
-- **Human-in-the-Loop Review & Reporting:** Supports `admin`, `incident_lead`, and `engineer` RBAC roles, review decisions (`accept`, `modify`, `reject`), lifecycle transitions (`OPEN` -> `INVESTIGATING` -> `REVIEW_REQUIRED` -> `MITIGATING` -> `RESOLVED`), and JSON/Markdown report exports.
-- **Web Console:** Covers service health, incident triage, cited investigations, logs and traces, knowledge sources, recorded evaluations and a guided fault simulator, with light and dark themes, keyboard navigation and layouts for desktop and mobile.
-- **Multi-Tenant & Schema Isolation:** Enforces `project_id` scoping across API, PostgreSQL, Redis, and Qdrant, alongside three isolated PostgreSQL schemas (`platform`, `simulation`, `benchmark`).
-- **Fault Simulation & Evaluation:** Provides a five-service e-commerce simulator (`gateway`, `auth`, `inventory`, `payment`, `order`) with bounded fault injection (`sim-controller`) and a reproducible evaluation harness (`evaluations/`).
+- **Telemetry:** OTLP/HTTP logs and traces, with redaction, revocable keys and limits per batch. A service map is built from the calls that were actually recorded.
+- **Infrastructure events:** adapters for Docker, Kubernetes, Helm, Argo CD, Terraform, Ansible, Nginx, Linux, PostgreSQL, Redis and Prometheus alerts, each with its own key and an allowlist of fields.
+- **Detection:** error rate, failing dependencies, latency compared with what is normal for the service, infrastructure failures and services that went silent. No language model is involved.
+- **Investigation:** a LangGraph workflow with 31 read-only tools and limits on calls, tokens, time and cost. It weighs competing hypotheses, looks for contradictions and abstains when the evidence is missing.
+- **Causal analysis:** follows failing and slow calls to their origin and links deployments or configuration changes only when they fit the failure that was measured.
+- **Knowledge retrieval:** vector and full-text search over source code and runbooks, with grading and a second attempt when the first results are weak.
+- **Human review:** accept, change or reject a finding, ask follow-up questions, write a postmortem, and keep validated findings as memory for later incidents. Nothing is changed in production automatically.
+- **Reliability:** objectives, error budgets, burn rates and webhook notifications to allowed hosts.
+- **Fault simulation and evaluation:** a five-service shop with bounded faults, an infrastructure lab, and a comparison of seven investigation strategies on the same incidents.
 
 ## Architecture
 
-```text
-Web UI (Next.js, :3000)
-  -> Platform API (NestJS, :4000, /api/v1)
-       -> PostgreSQL 16 (:5432, schemas: platform, simulation, benchmark)
-       -> Redis 7 + BullMQ (:6379) -> Background Processor (:4050)
-                                         -> AI Engine (Flask + LangGraph, :5000)
-                                              -> Qdrant (:6333, revision-scoped vectors)
-                                              -> Read-only internal evidence API (/internal/v1)
-                                              -> OpenAI or deterministic fixture mode
-                                              -> Langfuse (optional, disabled by default)
-
-OpenTelemetry Collector (OTLP/HTTP :4318, gRPC :4317)
-  -> Telemetry Adapter (Node.js, :4319)
-       -> Platform API ingestion endpoint (/api/v1/telemetry/logs)
+```mermaid
+flowchart LR
+  Apps[Applications] -->|OTLP| TA[Telemetry adapter]
+  Infra[Infrastructure sources] --> IC[Infrastructure collector]
+  TA --> API[Platform API<br/>NestJS]
+  IC --> API
+  Web[Web console<br/>Next.js] --> API
+  API --> PG[(PostgreSQL)]
+  API --> R[(Redis)]
+  R --> W[Worker<br/>detection, queues]
+  W --> PG
+  W --> AI[AI engine<br/>Flask, LangGraph]
+  AI -->|read-only tools| API
+  AI --> Q[(Qdrant)]
+  AI --> M[OpenAI or<br/>deterministic fixture]
 ```
 
-For detailed topology and operational procedures, see [Architecture Overview](docs/architecture/overview.md), [Web Console Guide](docs/architecture/web-ui.md) and [Operational Troubleshooting Runbook](docs/architecture/runbook.md).
+| Read more | |
+|---|---|
+| [Architecture overview](docs/architecture/overview.md) | Services, data stores, isolation |
+| [How an investigation works](docs/architecture/investigation.md) | Detection, tools, causal analysis, retrieval |
+| [Security model](docs/architecture/security.md) | Boundaries, untrusted content, known advisories |
+| [Connect your own application](docs/guides/connect-your-application.md) | From an empty project to objectives |
+| [Infrastructure lab](docs/infrastructure-lab.md) | Kubernetes, Terraform, Ansible, Argo CD and others |
+| [Evaluation method](docs/evaluation.md) and [results](docs/evaluation-results.md) | How accuracy is measured, and the numbers |
+| [Web console guide](docs/architecture/web-ui.md), [runbook](docs/architecture/runbook.md) | Daily use and troubleshooting |
 
 ## Technology Stack
 
@@ -53,26 +72,32 @@ apps/
 services/
   ai-engine/         # Flask + LangGraph investigation service
   telemetry-adapter/ # OTLP/HTTP JSON normalizer & redactor
+  infra-collector/   # Infrastructure event adapters and read-only pollers
+examples/
+  reference-app/     # Separate application that shows the integration steps
 simulation/
   gateway|auth|inventory|payment|order/  # E-commerce simulator services
   controller/        # Bounded fault injection & demo run controller
   fixtures/          # Idempotent SQL/JSON fixtures and runbooks
-evaluations/         # Datasets, scorers, runner CLI, and pytest suite
+evaluations/         # Datasets, matched comparison of strategies, scoring, pytest suite
 packages/
-  contracts/         # 18 JSON Schemas (Draft 2020-12) & 3 state machines
+  contracts/         # 24 JSON Schemas (Draft 2020-12) & 3 state machines
   config/            # Shared TypeScript presets
 infrastructure/
-  compose/           # Lightweight, full, and CI Compose overlays
+  compose/           # Base stack and overlays for observability, lab, evaluation and CI
+  observability/     # Prometheus, Loki and Tempo configuration
+  lab/               # Disposable infrastructure experiments
   migrations/        # Role bootstrap & schema migrations
   otel/              # OpenTelemetry Collector configuration
   scripts/           # Repository hygiene checks
 tests/
   e2e/               # Idempotent seed & fixture-mode E2E suite
   integration/       # Security & reliability integration tests
-  performance/       # Bounded API, telemetry, and Docker benchmark
+  performance/       # Latency, ingestion, tool and storage measurements
 docs/
-  architecture/      # Architecture overview, web console guide & troubleshooting runbook
-  demo/              # Demo walkthrough & release notes
+  architecture/      # Overview, investigation workflow, security, console, runbook
+  guides/            # Connecting an application
+  demo/              # Walkthrough, interview script, release notes
 ```
 
 ## Installation and Environment Configuration
@@ -97,6 +122,8 @@ Key environment variables in [`.env.example`](.env.example):
 - `APP_ENV=simulation`: Enables the simulation fault controller (`sim-controller`).
 - `AI_PROVIDER=fixture`: Default offline deterministic mode (zero paid API calls). Set `AI_PROVIDER=openai` and `OPENAI_API_KEY` only for controlled real-model runs.
 - `AI_MAX_RUN_BUDGET_USD=0.05` / `AI_TOTAL_DEMO_BUDGET_USD=2.00`: Hard USD spend caps.
+- `INVESTIGATION_DAILY_BUDGET_USD=0.25`: Daily limit for investigations that start automatically.
+- `NOTIFICATION_ALLOWED_HOSTS`: Hosts that may receive webhook notifications.
 - `DATABASE_URL_PLATFORM`, `DATABASE_URL_SIMULATION`, `DATABASE_URL_BENCHMARK`: Role-isolated PostgreSQL connection strings.
 
 ## Local Development and Usage
@@ -105,6 +132,7 @@ Start the full local stack (including the `telemetry` profile for `otel-collecto
 
 ```bash
 docker compose -p incidentiq -f compose.yaml --profile telemetry up -d --wait
+make migrate
 make seed
 ```
 
@@ -121,6 +149,13 @@ Stop containers while preserving persistent volumes:
 make down
 ```
 
+Add Prometheus, Loki, Tempo, cAdvisor and the exporters when you want resource metrics (about 1.4 GB more memory at most):
+
+```bash
+./infrastructure/observability/configure.sh <project-id>
+make up-full
+```
+
 Open `http://127.0.0.1:3000` or `http://localhost:3000` and sign in with a seeded account.
 
 ## Demo Instructions
@@ -131,15 +166,26 @@ Run a reproducible seeded traffic and `S01` payment outage/recovery demo:
 make demo
 ```
 
-Three longer demonstrations follow an incident from healthy traffic to the exported report and check each of the 15 steps in between:
+Six longer demonstrations follow an incident from healthy traffic to the exported report and check each of the 15 steps in between:
 
 ```bash
 make demo-dependency   # a payment outage
 make demo-release      # a release that breaks order handling, then an operator rollback in the simulation
 make demo-external     # a storage failure in the separate application in examples/reference-app
+make demo-automation   # an Ansible run that fails halfway and leaves the payment service stopped
+make demo-database     # a PostgreSQL table lock that spreads from inventory to checkout
+make demo-kubernetes   # a release in a local cluster that passes its health check and still fails, then a rollback
 ```
 
 `demo-external` creates its own project through the API and needs the telemetry adapter built once with `pnpm --filter @incidentiq/telemetry-adapter build`.
+
+To look at real results without running anything, load the recorded demonstrations:
+
+```bash
+make demo-recorded
+```
+
+This adds a read-only project with 15 incidents from earlier runs, including Kubernetes and Ansible failures and one wrong diagnosis. Choose **All time** under **Infrastructure > Events** to see their events.
 
 To drive a scenario from the console instead, sign in as an administrator, open **Simulator**, start a run, and send traffic from a terminal:
 
@@ -174,11 +220,23 @@ make test-e2e
 make test-perf
 ```
 
-## Evaluation Methodology
+## Evaluation
 
-The `evaluations/` harness benchmarks incident detection, root-cause accuracy, retrieval Recall@5, citation validity, `insufficient_evidence` abstention rate, and token/cost accounting across labeled `dev.json` and `held_out.json` datasets. Ground-truth labels reside exclusively in `benchmark` (`iq_bench`) and are inaccessible to the AI engine.
+Seven strategies investigate the same incident with the same telemetry: fixed rules, causal analysis without a model, a model with basic telemetry, a model with document retrieval, a model with causal evidence, the tool-using agent, and the agent with validated memory. The independent set has 84 cases that were frozen, together with the prompts and code, before the run. Expected causes live in a separate database schema that the platform and the AI engine cannot read.
 
-Run fixture-mode plumbing verification (zero paid calls):
+| Strategy | Correct cause named first | Median time |
+|---|---:|---:|
+| Fixed rules | 11 of 68 (16%) | 119 ms |
+| Causal analysis, no model | 59 of 68 (87%) | 231 ms |
+| Model, basic telemetry | 34 of 68 (50%) | 8.9 s |
+| Model with documents | 33 of 68 (49%) | 11.0 s |
+| Model with causal analysis | 59 of 68 (87%) | 9.3 s |
+| Tool-using agent | 59 of 68 (87%) | 19.6 s |
+| Agent with memory | 56 of 68 (82%) | 20.6 s |
+
+Detection raised 63 alerts for 68 failures and none for the 16 healthy cases. The causal analysis did the work: the model and the agent matched it and did not beat it, and the model hardly used memory, so its value is not measured. [Evaluation results](docs/evaluation-results.md) lists the intervals, the misses and the limits.
+
+The free fixture run checks the plumbing, not the quality of a model:
 
 ```bash
 make eval
@@ -192,3 +250,10 @@ pytest evaluations/tests
 - **Stuck simulation fault:** Faults expire automatically via bounded watchdog (`5..300s`), or clear immediately with `curl -X DELETE http://127.0.0.1:4103/internal/fault`.
 
 For full diagnostics, consult [Operational Troubleshooting Runbook](docs/architecture/runbook.md).
+
+## Limitations
+
+- Accuracy was measured on a simulated shop with injected faults, not on production incidents.
+- Detection needs traffic. A service with fewer than 20 requests in 30 seconds cannot raise an error rate alert.
+- The local setup uses example credentials and plain HTTP on `127.0.0.1`. It has not been tested at production scale.
+- Terraform, Ansible, Kubernetes, Helm and Argo CD are connected through a disposable lab on one machine.
