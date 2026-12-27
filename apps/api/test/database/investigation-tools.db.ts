@@ -91,7 +91,7 @@ describe('investigation data plane on PostgreSQL', () => {
   it('groups repeated log lines and keeps the rare one', async () => {
     const res = await call(a, 'search_logs').expect(200);
     expect(res.body.items).toHaveLength(2);
-    expect(res.body.items[0].data).toMatchObject({ count: 2, dependency: 'billing', error_code: 'UPSTREAM_REFUSED' });
+    expect(res.body.items[0].data).toMatchObject({ count: 2, last_seen: expect.any(String), dependency: 'billing', error_code: 'UPSTREAM_REFUSED' });
     expect(res.body.items[1].data.cache_status).toBe('unavailable');
     const match = await call(a, 'search_logs', { contains: 'refused payment gateway timeout' }).expect(200);
     expect(match.body.items).toHaveLength(1);

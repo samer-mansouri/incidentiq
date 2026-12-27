@@ -12,6 +12,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
 from app.config import Settings
+from app.openai_http import shared_http
 
 # USD per million tokens (input, output). Longest matching prefix wins.
 PRICES: dict[str, tuple[float, float]] = {
@@ -73,6 +74,7 @@ class JsonModel:
         chat = self._chat or ChatOpenAI(
             model=self.model_id, api_key=self.settings.openai_api_key, timeout=min(timeout, float(self.settings.request_timeout_seconds)),
             max_tokens=self.max_output, temperature=0, max_retries=0, model_kwargs={"response_format": {"type": "json_object"}},
+            **shared_http(),
         )
         started = time.monotonic()
         self.generations += 1
