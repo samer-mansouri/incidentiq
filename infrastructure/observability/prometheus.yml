@@ -1,0 +1,51 @@
+# Prometheus configuration for the optional observability profile.
+# Targets are loaded from generated file_sd JSON files produced by configure.sh <project-id>
+# so every scraped series carries the platform project label `iq_project`.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+
+scrape_configs:
+  - job_name: cadvisor
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/generated/cadvisor.json
+        refresh_interval: 30s
+    metric_relabel_configs:
+      # Keep scrape health (`up`) and container metrics belonging only to the `incidentiq` project.
+      - source_labels: [__name__, container_label_com_docker_compose_project]
+        regex: up;.*|container_.*;incidentiq
+        action: keep
+      # Derive the normalized `service` label queried by MetricsService.
+      - source_labels: [container_label_com_docker_compose_service]
+        regex: (.+)
+        target_label: service
+        replacement: $1
+        action: replace
+
+  - job_name: postgres
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/generated/postgres.json
+        refresh_interval: 30s
+
+  - job_name: redis
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/generated/redis.json
+        refresh_interval: 30s
+
+  - job_name: infra-collector
+    metrics_path: /metrics
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/generated/infra-collector.json
+        refresh_interval: 30s
+
+  - job_name: otel-collector
+    metrics_path: /metrics
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/generated/otel-collector.json
+        refresh_interval: 30s

@@ -16,6 +16,7 @@ from langchain_openai import OpenAIEmbeddings
 
 from app.auth import sign_internal_service_jwt
 from app.config import Settings
+from app.openai_http import shared_http
 from app.security import redact_secrets
 
 DEFAULT_EMBEDDING_DIM = 64
@@ -195,6 +196,7 @@ class OpenAIEmbeddingProvider:
             model=self.model_name,
             api_key=self.settings.openai_api_key,
             timeout=float(self.settings.request_timeout_seconds),
+            **shared_http(),
         )
 
     def embed_query(self, text: str) -> list[float]:

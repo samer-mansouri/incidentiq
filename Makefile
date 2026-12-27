@@ -9,7 +9,7 @@ help:
 	@echo "  make bootstrap        - Install workspace dependencies (Node via pnpm)"
 	@echo "  make verify-setup     - Verify clean-clone prerequisites, env template, and compose config"
 	@echo "  make up               - Start lightweight local infrastructure (project: $(COMPOSE_PROJECT_NAME))"
-	@echo "  make up-full          - Start with optional full observability profile"
+	@echo "  make up-full          - Start with metrics, logs, traces and collectors"
 	@echo "  make down             - Stop containers (preserves persistent volumes)"
 	@echo "  make ps               - Show container status and health"
 	@echo "  make logs             - Tail container logs"
@@ -43,7 +43,8 @@ up:
 	$(COMPOSE) up -d --wait
 
 up-full:
-	$(COMPOSE) -f infrastructure/compose/full.yaml up -d --wait
+	@test -f infrastructure/observability/generated/cadvisor.json || (echo "ERROR: run infrastructure/observability/configure.sh <project-id> first" && exit 1)
+	$(COMPOSE) -f infrastructure/compose/observability.yaml --profile observability up -d
 
 down:
 	$(COMPOSE) down

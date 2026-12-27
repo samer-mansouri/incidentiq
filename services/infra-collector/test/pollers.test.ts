@@ -42,6 +42,53 @@ describe('DockerPoller', () => {
     );
   });
 
+  it('reports CPU throttling only when it lasts two polls and takes a real share of the time', async () => {
+    let poll = 0;
+    // Throttled periods at each poll, 15 seconds apart: one burst, quiet, then held back most of the time.
+    const throttled = [0, 90, 92, 200, 320];
+    const server = createHttpServer((req, res) => {
+      const { pathname } = new URL(req.url ?? '/', 'http://127.0.0.1');
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (pathname === '/containers/json') {
+        res.end(JSON.stringify([{ Id: 'c0', Names: ['/svc-1'], Labels: { 'com.docker.compose.project': 'incidentiq' } }]));
+      } else if (pathname.endsWith('/stats')) {
+        const at = Date.parse('2026-12-26T04:55:00Z') + poll * 15_000;
+        res.end(
+          JSON.stringify({
+            read: new Date(at).toISOString(),
+            preread: new Date(at - 1000).toISOString(),
+            cpu_stats: { throttling_data: { periods: throttled[poll]! + 4, throttled_periods: throttled[poll] } },
+            precpu_stats: { throttling_data: { periods: 0, throttled_periods: 0 } },
+          }),
+        );
+      } else {
+        res.end('');
+      }
+    });
+    const apiUrl = await listenHttp(server);
+    const events: InfraEvent[] = [];
+    const errors: unknown[] = [];
+    const poller = new DockerPoller({
+      apiUrl,
+      ctx: { environment: 'test', serviceMap: {}, labelFilter: { 'com.docker.compose.project': 'incidentiq' } },
+      onEvents: (evts) => events.push(...evts),
+      onError: (err) => errors.push(err),
+    });
+    try {
+      const reported: number[] = [];
+      for (poll = 0; poll < throttled.length; poll += 1) {
+        await poller.pollOnce();
+        reported.push(events.length);
+      }
+      assert.deepEqual(errors, []);
+      assert.deepEqual(reported, [0, 0, 0, 0, 1]);
+      assert.equal(events[0]!.severity, 'error');
+      assert.equal(events[0]!.attributes?.cpu_throttled_percent, 80);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
   it('passes label filters, skips /containers/{id}/json, preserves since on error, caps stats concurrency at 5, and isolates failures', async () => {
     let failEvents = true;
     const requestedUrls: string[] = [];
@@ -151,8 +198,8 @@ describe('DockerPoller', () => {
       assert.equal(poller.currentSinceSec, 1000);
       assert.equal(inspectCalled, false);
       assert.ok(maxInFlightStats > 0 && maxInFlightStats <= 5, `maxInFlightStats=${maxInFlightStats}`);
-      // 7 healthy containers * 2 resource events = 14 events despite c2 failing
-      assert.equal(events.length, 14);
+      // 7 healthy containers with high memory despite c2 failing
+      assert.equal(events.length, 7);
 
       const expectedFilter = encodeURIComponent(
         JSON.stringify({ label: ['com.docker.compose.project=incidentiq'] }),

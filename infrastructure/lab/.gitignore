@@ -1,0 +1,8 @@
+state/
+*.tfstate
+*.tfstate.*
+*.tfplan
+.terraform/
+kubeconfig
+tokens/
+repos/

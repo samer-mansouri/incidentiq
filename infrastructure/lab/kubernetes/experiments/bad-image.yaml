@@ -1,0 +1,7 @@
+spec:
+  template:
+    spec:
+      containers:
+        - name: storefront
+          image: localhost:5000/incidentiq-nonexistent/storefront:missing-lab-tag
+          imagePullPolicy: Always

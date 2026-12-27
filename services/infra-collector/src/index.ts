@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { ingestNginxChunk, NginxAccessAggregator } from './adapters/nginx.js';
 import { normalizePostgresql } from './adapters/postgresql.js';
@@ -109,7 +110,16 @@ if (!inboundToken) {
 }
 
 const apiBaseUrl = (process.env.PLATFORM_API_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '');
-const sourceKeys = parseSourceKeys(process.env.SOURCE_KEYS);
+const sourceKeysFile = process.env.SOURCE_KEYS_FILE?.trim();
+const readSourceKeys = (): SourceKeysMap => {
+  if (!sourceKeysFile) return {};
+  try {
+    return parseSourceKeys(readFileSync(sourceKeysFile, 'utf8'));
+  } catch {
+    return {};
+  }
+};
+const sourceKeys = { ...parseSourceKeys(process.env.SOURCE_KEYS), ...readSourceKeys() };
 const queueSize = Number(process.env.COLLECTOR_MAX_QUEUE_SIZE ?? 2000);
 const batchSize = Number(process.env.COLLECTOR_MAX_BATCH_SIZE ?? 100);
 const heartbeatIntervalMs = Number(process.env.COLLECTOR_HEARTBEAT_INTERVAL_MS ?? 30_000);
@@ -142,6 +152,15 @@ const server = createCollectorServer({
 });
 
 const stopCallbacks: Array<() => void> = [];
+
+if (sourceKeysFile) {
+  const timer = setInterval(() => {
+    const changed = delivery.rotateKeys(readSourceKeys());
+    if (changed.length > 0) logJson('info', 'Source keys rotated', { sources: changed });
+  }, 2_000);
+  timer.unref();
+  stopCallbacks.push(() => clearInterval(timer));
+}
 
 if (process.env.DOCKER_API_URL?.trim()) {
   if (!context.labelFilter || Object.keys(context.labelFilter).length === 0) {

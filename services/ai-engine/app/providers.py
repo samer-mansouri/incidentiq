@@ -10,6 +10,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
 from app.config import Settings
+from app.openai_http import shared_http
 from app.security import delimit_untrusted_evidence, redact_secrets
 
 
@@ -196,6 +197,7 @@ class OpenAIProvider:
             max_tokens=max_output_tokens,
             temperature=0,
             model_kwargs={"response_format": {"type": "json_object"}},
+            **shared_http(),
         )
 
     def generate(

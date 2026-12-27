@@ -1,0 +1,8 @@
+[
+  {
+    "name": "order_payment",
+    "listen": "0.0.0.0:14103",
+    "upstream": "sim-payment:4103",
+    "enabled": true
+  }
+]

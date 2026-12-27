@@ -1,0 +1,22 @@
+# Observability overlay for OpenTelemetry Collector (merged after otel-collector.yaml).
+# Exports traces to Tempo and logs to Loki's native OTLP HTTP endpoint alongside telemetry-adapter.
+exporters:
+  otlphttp/tempo:
+    endpoint: http://tempo:4318
+    tls:
+      insecure: true
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/adapter, otlphttp/loki]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/adapter, otlphttp/tempo]
