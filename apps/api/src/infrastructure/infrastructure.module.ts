@@ -5,6 +5,7 @@ import { ProjectScope, Roles } from '../auth/roles.decorator';
 import { ApiException } from '../common/api-exception';
 import { MetricsService } from '../metrics/metrics.service';
 import { TopologyService } from '../topology/topology.service';
+import { EventLinksService } from './event-links.service';
 import { type EventFilters, InfrastructureService } from './infrastructure.service';
 import { type SourceAuthenticatedRequest, SourceKeyGuard } from './source-key.guard';
 
@@ -57,6 +58,7 @@ export class InfrastructureIngestController {
 export class InfrastructureController {
   constructor(
     private readonly infra: InfrastructureService,
+    private readonly links: EventLinksService,
     private readonly topology: TopologyService,
     private readonly metrics: MetricsService,
   ) {}
@@ -89,6 +91,11 @@ export class InfrastructureController {
     return this.infra.listEvents(projectId, query);
   }
 
+  @Get('infrastructure/events/:eventId')
+  event(@Param('id') projectId: string, @Param('eventId', ParseUUIDPipe) eventId: string) {
+    return this.links.eventWithIncidents(projectId, eventId);
+  }
+
   @Get('deployments')
   deployments(
     @Param('id') projectId: string,
@@ -118,9 +125,21 @@ export class InfrastructureController {
   }
 }
 
+@Controller('api/v1/incidents/:id/infrastructure-events')
+@UseGuards(JwtAuthGuard, ProjectRbacGuard)
+@ProjectScope('incident')
+export class IncidentEventsController {
+  constructor(private readonly links: EventLinksService) {}
+
+  @Get()
+  events(@Param('id') incidentId: string, @Req() req: AuthenticatedRequest) {
+    return this.links.eventsOfIncident(req.projectContext!.projectId, incidentId);
+  }
+}
+
 @Module({
-  controllers: [InfrastructureIngestController, InfrastructureController],
-  providers: [InfrastructureService, TopologyService, MetricsService],
+  controllers: [InfrastructureIngestController, InfrastructureController, IncidentEventsController],
+  providers: [InfrastructureService, EventLinksService, TopologyService, MetricsService],
   exports: [InfrastructureService, TopologyService, MetricsService],
 })
 export class InfrastructureModule {}

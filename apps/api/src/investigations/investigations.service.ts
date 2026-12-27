@@ -26,6 +26,8 @@ export interface InvestigationRecord {
   model_id: string | null;
   prompt_version: string | null;
   provider_mode: 'fixture' | 'openai';
+  /** What the engine ran. Null when nobody recorded it. */
+  strategy?: string | null;
   langfuse_trace_id: string | null;
   token_usage: Record<string, unknown> | null;
   latency_ms: number | null;
@@ -80,6 +82,7 @@ function formatInvestigation(row: InvestigationRecord): InvestigationRecord {
     model_id: row.model_id ?? null,
     prompt_version: row.prompt_version ?? null,
     provider_mode: row.provider_mode === 'openai' ? 'openai' : 'fixture',
+    strategy: row.strategy ?? null,
     langfuse_trace_id: row.langfuse_trace_id ?? null,
     token_usage: row.token_usage ?? null,
     latency_ms: row.latency_ms !== null && row.latency_ms !== undefined ? Number(row.latency_ms) : null,
@@ -369,7 +372,7 @@ export class InvestigationsService {
            input_window, pinned_revisions, model_id, provider_mode, created_by
          ) VALUES ($1, $2, $3, $4, 'QUEUED', 'queued', $5, $6::jsonb, $7::jsonb, $8, $9, $10)
          RETURNING id, project_id, incident_id, attempt, state, stage, config_hash,
-                   input_window, pinned_revisions, model_id, prompt_version, provider_mode,
+                   input_window, pinned_revisions, model_id, prompt_version, provider_mode, strategy,
                    langfuse_trace_id, token_usage, latency_ms, error_message, created_by,
                    started_at, finished_at, created_at`,
         [
@@ -477,7 +480,7 @@ export class InvestigationsService {
   ): Promise<{ items: InvestigationRecord[] }> {
     const res = await this.db.query<InvestigationRecord>(
       `SELECT id, project_id, incident_id, attempt, state, stage, config_hash,
-              input_window, pinned_revisions, model_id, prompt_version, provider_mode,
+              input_window, pinned_revisions, model_id, prompt_version, provider_mode, strategy,
               langfuse_trace_id, token_usage, latency_ms, error_message, created_by,
               started_at, finished_at, created_at
        FROM platform.investigations
@@ -516,7 +519,7 @@ export class InvestigationsService {
   ): Promise<InvestigationDetailRecord> {
     const invRes = await this.db.query<InvestigationRecord>(
       `SELECT id, project_id, incident_id, attempt, state, stage, config_hash,
-              input_window, pinned_revisions, model_id, prompt_version, provider_mode,
+              input_window, pinned_revisions, model_id, prompt_version, provider_mode, strategy,
               langfuse_trace_id, token_usage, latency_ms, error_message, created_by,
               started_at, finished_at, created_at
        FROM platform.investigations
@@ -582,7 +585,7 @@ export class InvestigationsService {
     return this.db.withTransaction(async (client) => {
       const invRes = await client.query<InvestigationRecord>(
         `SELECT id, project_id, incident_id, attempt, state, stage, config_hash,
-                input_window, pinned_revisions, model_id, prompt_version, provider_mode,
+                input_window, pinned_revisions, model_id, prompt_version, provider_mode, strategy,
                 langfuse_trace_id, token_usage, latency_ms, error_message, created_by,
                 started_at, finished_at, created_at
          FROM platform.investigations
@@ -619,7 +622,7 @@ export class InvestigationsService {
              finished_at = now()
          WHERE id = $1 AND project_id = $2
          RETURNING id, project_id, incident_id, attempt, state, stage, config_hash,
-                   input_window, pinned_revisions, model_id, prompt_version, provider_mode,
+                   input_window, pinned_revisions, model_id, prompt_version, provider_mode, strategy,
                    langfuse_trace_id, token_usage, latency_ms, error_message, created_by,
                    started_at, finished_at, created_at`,
         [investigationId, projectId, cancelReason],

@@ -40,6 +40,10 @@ export interface DeploymentInput {
   started_at: string; finished_at?: string | null;
 }
 
+export const EVENT_COLUMNS = `id, source_id, source_type, source_instance, environment, cluster, namespace, service_slug, resource_kind,
+              resource_name, workload, container, host, event_time, last_seen_at, observed_time, severity, category, operation, revision,
+              previous_revision, trace_id, message, attributes, occurrences`;
+
 export interface EventFilters {
   source_type?: string; service?: string; severity?: string; category?: string; q?: string;
   from?: string; to?: string; limit?: string; cursor?: string;
