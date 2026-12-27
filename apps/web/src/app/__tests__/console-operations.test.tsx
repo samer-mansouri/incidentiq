@@ -8,12 +8,17 @@ import ReliabilityPage from "@/app/reliability/page";
 import { ConversationPanel } from "@/components/incident/ConversationPanel";
 import { EvidenceDrawer } from "@/components/incident/EvidenceDrawer";
 import { Findings } from "@/components/incident/Findings";
+import { InfraEventDrawer } from "@/components/infrastructure/InfraEventDrawer";
+import { InfraEvents } from "@/components/incident/InfraEvents";
 import { MetricCard } from "@/components/infrastructure/MetricCard";
 import { SpanWaterfall, nestSpans, serviceColor } from "@/components/telemetry/SpanWaterfall";
 import { TopologyView } from "@/components/telemetry/TopologyView";
 import { ApiClientError, apiClient } from "@/lib/api-client";
 import type {
+  EventLink,
   EventSource,
+  Incident,
+  InfraEvent,
   InvestigationResponsePayload,
   MetricResult,
   SloReportItem,
@@ -49,6 +54,30 @@ describe("Console operations features", () => {
     window.sessionStorage.clear();
     window.localStorage.clear();
     search.params = new URLSearchParams();
+  });
+
+  it("leads from an incident to its recorded events and from an event back to the incident and investigation", async () => {
+    const event = { id: "e2", severity: "critical", message: "Container was OOMKilled", source_type: "kubernetes", category: "resource", operation: "OOMKilled", occurrences: 3, service_slug: "storefront", source_instance: "lab", event_time: "2026-05-01T09:58:00Z", last_seen_at: "2026-05-01T10:01:00Z", attributes: {} } as unknown as InfraEvent;
+    const links: EventLink[] = [
+      { type: "alert", alert_id: "a1", summary: "s", created_at: "2026-05-01T10:00:00Z" },
+      { type: "investigation", investigation_id: "run-1", attempt: 1, created_at: "2026-05-01T10:02:00Z", evidence_id: "E7", use: "supports", hypothesis: { rank: 1, state: null, cause_category: "memory_pressure", affected_service: "storefront" } },
+    ];
+    vi.spyOn(apiClient, "listIncidentInfraEvents").mockResolvedValue({ items: [{ event, links }], alerts_without_events: 2 });
+    const read = vi.spyOn(apiClient, "getInfraEvent").mockResolvedValue({ event, incidents: [{ id: "inc-1", title: "OOMKilled on storefront", state: "RESOLVED", severity: "high", opened_at: "2026-05-01T10:00:00Z", links }] });
+    render(<InfraEvents incident={{ id: "inc-1", project_id: "proj-1", version: 1, affected_services: ["storefront"] } as Incident} />);
+    expect(await screen.findByText(/2 infrastructure alerts of this incident did not record/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Container was OOMKilled" }));
+    const drawer = within(await screen.findByRole("dialog"));
+    expect(await drawer.findByRole("link", { name: "OOMKilled on storefront" })).toHaveAttribute("href", "/incidents/inc-1");
+    expect(drawer.getByRole("link", { name: "Investigation 1, evidence E7" })).toHaveAttribute("href", "/incidents/inc-1?run=run-1&evidence=E7");
+    expect(drawer.getByText(/Supports hypothesis 1, memory pressure/)).toBeInTheDocument();
+    expect(read).toHaveBeenCalledWith("proj-1", "e2");
+  });
+
+  it("claims no incident for an event without a recorded link", async () => {
+    vi.spyOn(apiClient, "getInfraEvent").mockResolvedValue({ event: { id: "e3", severity: "info", message: "Created pod", source_type: "kubernetes", event_time: "2026-05-01T09:58:00Z", last_seen_at: "2026-05-01T09:58:00Z" } as unknown as InfraEvent, incidents: [] });
+    render(<InfraEventDrawer projectId="proj-1" eventId="e3" onClose={() => undefined} />);
+    expect(await screen.findByText("No alert or investigation recorded a link to this event.")).toBeInTheDocument();
   });
 
   it("filters infrastructure events by the severities that events are stored with", async () => {

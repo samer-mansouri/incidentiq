@@ -158,6 +158,17 @@ export function RunPanel({
   const stepCost = stepItems.reduce((sum, s) => sum + (s.cost_usd ?? 0), 0);
   const stepInTok = stepItems.reduce((sum, s) => sum + (s.input_tokens ?? 0), 0);
   const stepOutTok = stepItems.reduce((sum, s) => sum + (s.output_tokens ?? 0), 0);
+  const strategy = run.result?.execution?.strategy ?? run.strategy ?? null;
+  const lookups = stepItems.filter((s) => s.name === "find_similar_incidents").length;
+  const memory = !strategy
+    ? "Not recorded"
+    : strategy !== "agent_memory"
+      ? "Not enabled"
+      : !steps.data
+        ? "Enabled"
+        : lookups === 0
+          ? "Enabled, not looked up"
+          : `Enabled, looked up ${lookups === 1 ? "once" : `${lookups} times`}`;
   const hasUsage = Boolean(usage?.total_tokens || stepInTok || stepOutTok);
   const cost =
     usage?.estimated_cost_usd ??
@@ -256,6 +267,8 @@ export function RunPanel({
               label: "Estimated cost",
               value: cost === null || cost === undefined ? "Not reported" : formatUsd(cost),
             },
+            { label: "Strategy", value: strategy ? humanize(strategy) : "Not recorded" },
+            { label: "Incident memory", value: memory },
             { label: "Prompt version", value: run.prompt_version ?? run.result?.model.prompt_version ?? "—" },
             {
               label: "Evidence collected",

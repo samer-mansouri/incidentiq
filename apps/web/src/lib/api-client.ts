@@ -27,7 +27,9 @@ import type {
   IncidentMemoryRecord,
   InjectFaultRequest,
   InfraEvent,
+  InfraEventDetail,
   InfraEventFilters,
+  IncidentInfraEvents,
   InvestigationRun,
   InvestigationStep,
   KnowledgeSearchParams,
@@ -828,6 +830,14 @@ export class ApiClient {
       `/projects/${encodeURIComponent(projectId)}/infrastructure/events${query ? `?${query}` : ""}`
     );
     return normalizeCursorPage<InfraEvent>(data);
+  }
+
+  async getInfraEvent(projectId: string, eventId: string): Promise<InfraEventDetail> {
+    return this.request<InfraEventDetail>(`/projects/${encodeURIComponent(projectId)}/infrastructure/events/${encodeURIComponent(eventId)}`);
+  }
+
+  async listIncidentInfraEvents(incidentId: string): Promise<IncidentInfraEvents> {
+    return this.request<IncidentInfraEvents>(`/incidents/${encodeURIComponent(incidentId)}/infrastructure-events`);
   }
 
   async listDeployments(

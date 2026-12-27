@@ -1,11 +1,13 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { humanize, shortId } from "@/lib/format";
 import type { EvidenceRegistryEntry, InvestigationResponsePayload } from "@/types/api";
 import { stripCitations } from "@/components/incident/citations";
-import { Button } from "@/components/ui/Button";
+import { eventHref } from "@/components/infrastructure/EventLinks";
+import { Button, buttonClass } from "@/components/ui/Button";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { Drawer } from "@/components/ui/Overlay";
 import { Facts, Notice } from "@/components/ui/Panel";
@@ -16,6 +18,7 @@ export interface EvidenceDrawerProps {
   evidenceId: string;
   result: InvestigationResponsePayload | null;
   extraEntries?: EvidenceRegistryEntry[];
+  projectId?: string;
   onSelect: (id: string) => void;
   onTrace: (traceId: string) => void;
   onClose: () => void;
@@ -25,6 +28,7 @@ export function EvidenceDrawer({
   evidenceId,
   result,
   extraEntries = [],
+  projectId,
   onSelect,
   onTrace,
   onClose,
@@ -38,6 +42,8 @@ export function EvidenceDrawer({
   const index = registry.findIndex((entry) => entry.local_id === evidenceId);
   const entry: EvidenceRegistryEntry | undefined = registry[index];
   const trace = entry ? traceIdIn(entry.excerpt) : null;
+
+  const event = projectId && entry?.source_ref.startsWith("infra:") ? entry.source_ref.slice(6) : null;
 
   const uses = result
     ? [
@@ -84,6 +90,11 @@ export function EvidenceDrawer({
             <Button onClick={() => onTrace(trace)} size="sm">
               Open trace {shortId(trace)}
             </Button>
+          )}
+          {event && (
+            <Link href={eventHref(projectId!, event)} className={buttonClass("secondary", "sm")}>
+              Open infrastructure event
+            </Link>
           )}
           <Facts
             className="grid-cols-1"

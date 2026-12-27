@@ -10,6 +10,7 @@ import type { Incident, InvestigationResponsePayload, TelemetryEvent } from "@/t
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
 import { traceIdIn } from "@/components/incident/EvidenceDrawer";
+import { InfraEvents } from "@/components/incident/InfraEvents";
 import { LogTable } from "@/components/telemetry/LogTable";
 import { ServiceGraph } from "@/components/telemetry/ServiceGraph";
 import { TraceWaterfall } from "@/components/telemetry/TraceWaterfall";
@@ -93,6 +94,7 @@ export function Signals({ incident, result, onTrace }: { incident: Incident; res
   const trace = traces.find((t) => t.id === chosen) ?? traces[0];
   return (
     <div className="space-y-4">
+      <InfraEvents incident={incident} />
       <Panel title="Failure path" description={`How ${topology.traces} sampled ${topology.traces === 1 ? "trace" : "traces"} moved between services`}>
         {topology.nodes.length > 0 ? <ServiceGraph topology={topology} /> : <EmptyState title="No traces to map" description="No request traces were recorded for this incident's services and time window." />}
       </Panel>

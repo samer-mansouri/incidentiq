@@ -31,7 +31,7 @@ export function Tabs<T extends string>({ label, idBase, items, value, onChange }
     refs.current[next.id]?.focus();
   };
   return (
-    <div role="tablist" aria-label={label} onKeyDown={move} className="thin-scroll flex gap-1 overflow-x-auto border-b border-line">
+    <div role="tablist" aria-label={label} onKeyDown={move} className="thin-scroll flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line">
       {items.map((item) => {
         const active = item.id === value;
         return (

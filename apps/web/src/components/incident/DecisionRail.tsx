@@ -145,11 +145,13 @@ export interface DecisionRailProps {
   incident: Incident;
   reviews: ReviewDecisionRecord[];
   canLead: boolean;
+  /** Whether an investigation produced findings to decide on. */
+  canReview: boolean;
   onChanged: () => void;
 }
 
 /** Everything a person decides about the incident, kept apart from model output. */
-export function DecisionRail({ incident, reviews, canLead, onChanged }: DecisionRailProps) {
+export function DecisionRail({ incident, reviews, canLead, canReview, onChanged }: DecisionRailProps) {
   const [changing, setChanging] = useState(false);
   return (
     <div className="space-y-4">
@@ -179,7 +181,9 @@ export function DecisionRail({ incident, reviews, canLead, onChanged }: Decision
       </Panel>
 
       <Panel title="Human review" description="Your decision on the latest investigation">
-        {canLead ? (
+        {canLead && !canReview ? (
+          <p className="text-sm text-ink-2">There is nothing to review until an investigation has finished.</p>
+        ) : canLead ? (
           <ReviewForm incident={incident} onSaved={onChanged} />
         ) : (
           <p className="text-sm text-ink-2">

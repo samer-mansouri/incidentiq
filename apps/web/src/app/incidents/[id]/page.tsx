@@ -19,6 +19,7 @@ import { DeploymentsStrip } from "@/components/incident/DeploymentsStrip";
 import { EvidenceDrawer } from "@/components/incident/EvidenceDrawer";
 import { Findings } from "@/components/incident/Findings";
 import { FollowUp } from "@/components/incident/FollowUp";
+import { InfraEvents } from "@/components/incident/InfraEvents";
 import { MemoryPanel } from "@/components/incident/MemoryPanel";
 import { PostmortemPanel } from "@/components/incident/PostmortemPanel";
 import { RunPanel, isActiveRun } from "@/components/incident/RunPanel";
@@ -38,7 +39,7 @@ type View = "investigation" | "signals" | "conversation" | "postmortem" | "timel
 
 const TABS: Array<TabItem<View>> = [
   { id: "investigation", label: "Investigation" },
-  { id: "signals", label: "Traces and logs" },
+  { id: "signals", label: "Signals" },
   { id: "conversation", label: "Conversation" },
   { id: "postmortem", label: "Postmortem" },
   { id: "timeline", label: "Chronology" },
@@ -54,8 +55,8 @@ function IncidentDetail() {
   const [params, setParams] = useQueryState();
   const view = TABS.find((tab) => tab.id === params.get("view"))?.id ?? "investigation";
 
-  const [selectedRun, setSelectedRun] = useState<string | null>(null);
-  const [evidenceId, setEvidenceId] = useState<string | null>(null);
+  const [selectedRun, setSelectedRun] = useState<string | null>(() => params.get("run"));
+  const [evidenceId, setEvidenceId] = useState<string | null>(() => params.get("evidence"));
   const [extraEvidence, setExtraEvidence] = useState<EvidenceRegistryEntry[]>([]);
   const [traceId, setTraceId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -233,6 +234,7 @@ function IncidentDetail() {
                         }
                       />
                     </Panel>
+                    <InfraEvents incident={incident} />
                     <SimilarIncidents incident={incident} />
                   </div>
                 ) : (
@@ -257,7 +259,7 @@ function IncidentDetail() {
               </TabPanel>
             </div>
             <div className="space-y-4">
-              <DecisionRail incident={incident} reviews={reviews.data ?? []} canLead={lead} onChanged={() => void reload()} />
+              <DecisionRail incident={incident} canReview={Boolean(latest?.result)} reviews={reviews.data ?? []} canLead={lead} onChanged={() => void reload()} />
               <MemoryPanel incident={incident} hasReview={(reviews.data?.length ?? 0) > 0} canLead={lead} onRecorded={() => void reload()} />
             </div>
           </div>
@@ -270,10 +272,12 @@ function IncidentDetail() {
           result={result}
           extraEntries={extraEvidence}
           onSelect={setEvidenceId}
+          projectId={incident?.project_id}
           onTrace={setTraceId}
           onClose={() => {
             setEvidenceId(null);
             setExtraEvidence([]);
+            if (params.get("evidence")) setParams({ evidence: null, run: null });
           }}
         />
       )}

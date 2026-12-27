@@ -505,6 +505,7 @@ export interface InvestigationRun {
   prompt_version?: string | null;
   provider_mode?: "fixture" | "openai";
   latency_ms?: number | null;
+  strategy?: string | null;
   token_usage?: InvestigationTokenUsage | null;
   input_window?: { start: string; end: string } | null;
   pinned_revisions?: string[];
@@ -809,6 +810,29 @@ export interface InfraEvent {
   message: string;
   attributes: Record<string, unknown>;
   occurrences: number;
+}
+
+/** A stored reason why an event belongs to an incident. */
+export type EventLink =
+  | { type: "alert"; alert_id: string; summary: string; created_at: string }
+  | {
+      type: "investigation";
+      investigation_id: string;
+      attempt: number;
+      created_at: string;
+      evidence_id: string;
+      use: "supports" | "contradicts" | "collected";
+      hypothesis: { rank: number; state: string | null; cause_category: string; affected_service: string | null } | null;
+    };
+
+export interface InfraEventDetail {
+  event: InfraEvent;
+  incidents: Array<{ id: string; title: string; state: IncidentState; severity: string; opened_at: string; links: EventLink[] }>;
+}
+
+export interface IncidentInfraEvents {
+  items: Array<{ event: InfraEvent; links: EventLink[] }>;
+  alerts_without_events: number;
 }
 
 export interface InfraEventFilters {

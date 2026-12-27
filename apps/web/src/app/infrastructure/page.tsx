@@ -1,12 +1,11 @@
 "use client";
 
 import React, { Suspense, useMemo, useState } from "react";
-import Link from "next/link";
 import { AlertTriangle, KeyRound, Plus, RotateCw, Trash2 } from "lucide-react";
 import { isAdmin, roleOf } from "@/lib/access";
 import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
-import { formatNumber, humanize, shortId } from "@/lib/format";
+import { formatNumber, humanize } from "@/lib/format";
 import { useQueryState } from "@/lib/query";
 import { type ResourceError, toResourceError, useResource } from "@/lib/use-resource";
 import type {
@@ -22,14 +21,15 @@ import type {
 import { AppShell } from "@/components/AppShell";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
+import { InfraEventDrawer } from "@/components/infrastructure/InfraEventDrawer";
 import { MetricCard } from "@/components/infrastructure/MetricCard";
 import { LogLevel } from "@/components/SeverityBadge";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/Button";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { SearchField, SelectField, TextField } from "@/components/ui/Field";
-import { Dialog, Drawer } from "@/components/ui/Overlay";
-import { Facts, Notice, Panel } from "@/components/ui/Panel";
+import { Dialog } from "@/components/ui/Overlay";
+import { Notice, Panel } from "@/components/ui/Panel";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { Table, Td, Th } from "@/components/ui/Table";
 import { Segmented, TabPanel, Tabs } from "@/components/ui/Tabs";
@@ -504,7 +504,8 @@ function EventsTab({ projectId }: { projectId: string }) {
   const q = params.get("q") ?? "";
   const range = (RANGE_OPTIONS.find((r) => r.value === params.get("range"))?.value ??
     "24h") as TimeRange;
-  const [selected, setSelected] = useState<InfraEvent | null>(null);
+  const all = params.get("range") === "all";
+  const eventId = params.get("event");
   const [more, setMore] = useState<{ busy: boolean; error: ResourceError | null }>({
     busy: false,
     error: null,
@@ -518,13 +519,13 @@ function EventsTab({ projectId }: { projectId: string }) {
       severity: severity || undefined,
       category: category || undefined,
       q: q || undefined,
-      from: new Date(Date.now() - RANGE_MINUTES[range] * 60_000).toISOString(),
+      from: all ? undefined : new Date(Date.now() - RANGE_MINUTES[range] * 60_000).toISOString(),
       limit: 50,
     }),
-    [sourceType, service, severity, category, q, range]
+    [sourceType, service, severity, category, q, range, all]
   );
 
-  const key = JSON.stringify([projectId, sourceType, service, severity, category, q, range]);
+  const key = JSON.stringify([projectId, sourceType, service, severity, category, q, range, all]);
   const events = useResource<CursorPage<InfraEvent>>(key, () =>
     apiClient.listInfraEvents(projectId, query)
   );
@@ -603,9 +604,9 @@ function EventsTab({ projectId }: { projectId: string }) {
         <SelectField
           label="Time range"
           hideLabel
-          value={range}
+          value={all ? "all" : range}
           onChange={(v) => setParams({ range: v === "24h" ? null : v })}
-          options={RANGE_OPTIONS.map((r) => ({ value: r.value, label: `Last ${r.label}` }))}
+          options={[...RANGE_OPTIONS.map((r) => ({ value: r.value, label: `Last ${r.label}` })), { value: "all", label: "All time" }]}
         />
         <div className="col-span-2 flex gap-2 lg:col-span-1">
           <Button variant="ghost" onClick={clear} disabled={!filtered}>
@@ -658,7 +659,7 @@ function EventsTab({ projectId }: { projectId: string }) {
               {items.map((ev) => (
                 <tr key={ev.id} className="hover:bg-sunken">
                   <Td className="whitespace-nowrap font-mono text-xs">
-                    <Time value={ev.last_seen_at} format="clock" />
+                    <Time value={ev.last_seen_at} format={all || range === "7d" ? undefined : "clock"} />
                   </Td>
                   <Td>
                     <LogLevel level={ev.severity.toUpperCase()} />
@@ -673,7 +674,7 @@ function EventsTab({ projectId }: { projectId: string }) {
                   <Td>
                     <button
                       type="button"
-                      onClick={() => setSelected(ev)}
+                      onClick={() => setParams({ event: ev.id })}
                       className="max-w-md truncate rounded text-left text-ink hover:underline"
                     >
                       {ev.message}
@@ -698,50 +699,7 @@ function EventsTab({ projectId }: { projectId: string }) {
         </>
       )}
 
-      {selected && (
-        <Drawer
-          title="Infrastructure event"
-          description={`${humanize(selected.source_type)} · ${selected.category} / ${selected.operation}`}
-          onClose={() => setSelected(null)}
-          footer={
-            selected.trace_id ? (
-              <Link
-                href={`/evidence?trace=${encodeURIComponent(selected.trace_id)}`}
-                className="inline-flex h-8 items-center rounded border border-line-strong bg-surface px-3 text-sm font-medium text-ink hover:bg-sunken"
-              >
-                Open trace {shortId(selected.trace_id, 12)}
-              </Link>
-            ) : undefined
-          }
-        >
-          <div className="space-y-4">
-            <pre className="whitespace-pre-wrap break-words rounded border border-line bg-sunken p-3 font-mono text-xs text-ink">
-              {selected.message}
-            </pre>
-            <Facts
-              className="grid-cols-2"
-              items={[
-                { label: "Severity", value: <LogLevel level={selected.severity.toUpperCase()} /> },
-                { label: "Occurrences", value: formatNumber(selected.occurrences) },
-                { label: "First seen", value: <Time value={selected.event_time} /> },
-                { label: "Last seen", value: <Time value={selected.last_seen_at} /> },
-                { label: "Service", value: selected.service_slug ?? "—", mono: true },
-                { label: "Instance", value: selected.source_instance, mono: true },
-                { label: "Resource", value: selected.resource_name ?? selected.resource_kind ?? "—", mono: true },
-                { label: "Host / container", value: [selected.host, selected.container].filter(Boolean).join(" / ") || "—", mono: true },
-                { label: "Revision", value: selected.revision ?? "—", mono: true },
-                { label: "Previous revision", value: selected.previous_revision ?? "—", mono: true },
-              ]}
-            />
-            <div>
-              <h3 className="eyebrow mb-1">Attributes</h3>
-              <pre className="thin-scroll overflow-x-auto rounded border border-line bg-sunken p-3 font-mono text-xs text-ink">
-                {JSON.stringify(selected.attributes ?? {}, null, 2)}
-              </pre>
-            </div>
-          </div>
-        </Drawer>
-      )}
+      {eventId && <InfraEventDrawer projectId={params.get("project") ?? projectId} eventId={eventId} onClose={() => setParams({ event: null, project: null })} />}
     </Panel>
   );
 }
