@@ -177,6 +177,8 @@ ensure_kind_cluster() {
       --config "${SCRIPT_DIR}/kubernetes/kind-config.yaml" \
       --kubeconfig "$LAB_KUBECONFIG" \
       --wait 120s
+    # kind sets no limits of its own.
+    docker update --memory 3g --memory-swap 3g incidentiq-lab-control-plane >/dev/null
   else
     kind export kubeconfig --name incidentiq-lab --kubeconfig "$LAB_KUBECONFIG"
   fi

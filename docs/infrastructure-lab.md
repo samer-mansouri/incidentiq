@@ -5,7 +5,7 @@ This guide describes the optional observability stack (`infrastructure/compose/o
 ## Host Budget and Safety Rules
 
 - Designed for a single host with roughly 8 CPU threads and ~5 GB free RAM. Run one heavy profile at a time (for example, stop the `k8s`/`argocd` cluster when idle).
-- Every container defines `mem_limit`, `cpus`, `security_opt: ["no-new-privileges:true"]`, and binds published ports to `127.0.0.1` only. No container runs with `privileged: true`.
+- Every container defines `mem_limit`, `cpus`, `security_opt: ["no-new-privileges:true"]`, and binds published ports to `127.0.0.1` only. No container of the Compose profiles runs with `privileged: true`. The one exception in this lab is the kind node of the `k8s`, `helm` and `argocd` profiles: kind cannot run otherwise, and such a container has nearly full access to the host. Start those profiles only on a machine where that is acceptable and remove them with `lab.sh down k8s`, or use `control-plane`, which needs no privileges.
 - Lab resources carry the label `incidentiq.lab=true`, use container names prefixed with `incidentiq-`, and join the existing `incidentiq_net` bridge network (except `docker-socket-proxy`, which sits on the internal-only `incidentiq_docker_proxy` network).
 - Scripts use `bash` with `set -euo pipefail`, bounded timeouts, and label-scoped cleanup. They never run `docker system prune`, never alter host packages, and always pass `--kubeconfig` pointing at `infrastructure/lab/state/kubeconfig`.
 
@@ -145,8 +145,10 @@ export DATABASE_URL_SIMULATION="postgresql://iq_sim:<password>@127.0.0.1:5432/in
 ./infrastructure/lab/lab.sh run redis-outage
 ./infrastructure/lab/lab.sh run toxiproxy-latency  # or timeout | limit-data | slow-close | reset
 
-# Optional: mint short-lived Kubernetes collector token and CA file (mode 0600, git-ignored)
+# Mint a short-lived Kubernetes collector token and CA file (mode 0600, git-ignored), then let the collector read the cluster
 ./infrastructure/lab/kubernetes/mint-collector-creds.sh
+docker compose -f compose.yaml -f infrastructure/compose/observability.yaml -f infrastructure/compose/lab-kubernetes.yaml \
+  --profile observability up -d infra-collector
 ```
 
 To route `sim-order` through Toxiproxy, start `sim-order` with `PAYMENT_SERVICE_URL=http://toxiproxy:14103`.
@@ -183,6 +185,7 @@ Working memory reported by `docker stats` on a host with 32 GB of memory. One re
 | `lab` | 4 | 23 | 256 |
 | `control-plane` | 4 | 552 | 1408 |
 | `control-plane-argocd` (in addition) | 4 | 154 | 1024 |
-| `k8s`, `helm`, `argocd` with kind | | not measured | |
+| `observability` | 8 | 437 | 1344 |
+| `k8s` with two small applications | 1 | 1063 | 3072 |
 
-The kind profiles were not run on that host: its 128 inotify instances per user were all taken by other software, and kind's node stops with "too many open files". Their manifests are checked, but image pull errors, failing probes, crash loops and OOM kills are therefore unverified.
+The kind node also needs about 40 free inotify instances. Hosts with much other software reach the usual limit of 128 per user, and the node then stops with "too many open files". The preflight check reports this. An administrator can raise `fs.inotify.max_user_instances`.
