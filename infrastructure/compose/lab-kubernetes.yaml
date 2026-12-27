@@ -1,0 +1,22 @@
+# Lets infra-collector read events, pods and deployments of the lab cluster through its read-only account.
+# Needs a running cluster (infrastructure/lab/lab.sh up k8s). Its credentials expire after an hour; renew them with
+# infrastructure/lab/kubernetes/mint-collector-creds.sh.
+services:
+  infra-collector:
+    # The credential files are readable by their owner only.
+    user: "${LAB_UID:-1000}:${LAB_GID:-1000}"
+    environment:
+      KUBE_API_URL: "https://incidentiq-lab-control-plane:6443"
+      KUBE_TOKEN_FILE: "/run/kubernetes/collector.token"
+      KUBE_CA_FILE: "/run/kubernetes/ca.crt"
+      KUBE_NAMESPACES: "${KUBE_NAMESPACES:-lab}"
+    volumes:
+      - ./infrastructure/lab/state/k8s:/run/kubernetes:ro
+    networks:
+      - incidentiq_net
+      - lab_kind
+
+networks:
+  lab_kind:
+    external: true
+    name: incidentiq-lab-kind
