@@ -52,7 +52,8 @@ case "$ACTION" in
     fi
     ;;
   restore)
-    "${K[@]}" apply -f "${SCRIPT_DIR}/workloads.yaml"
+    # "apply" keeps fields that a patch added, such as another command, so the manifest replaces the whole object.
+    "${K[@]}" replace -f "${SCRIPT_DIR}/workloads.yaml"
     "${K[@]}" rollout status deployment/storefront --timeout=90s
     "${K[@]}" rollout status deployment/ledger --timeout=90s
     echo "OK: Restored storefront and ledger deployments in namespace lab."
